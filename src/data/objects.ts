@@ -1,0 +1,458 @@
+// =============================================================================
+// Adventure Map Objects Metadata — All 46 MapObjectType Definitions
+// =============================================================================
+
+import type { MapObjectType } from '../core/types';
+
+export type ObjectVisitPolicy =
+  | 'one_time'
+  | 'once_per_hero'
+  | 'once_per_player'
+  | 'weekly'
+  | 'repeatable'
+  | 'flaggable'
+  | 'combat'
+  | 'portal';
+
+export type MapObjectCategory =
+  | 'settlement'
+  | 'economy'
+  | 'creature'
+  | 'treasure'
+  | 'magic'
+  | 'stat_boost'
+  | 'navigation'
+  | 'quest';
+
+export interface MapObjectDefinition {
+  type: MapObjectType;
+  name: string;
+  description: string;
+  category: MapObjectCategory;
+  visitPolicy: ObjectVisitPolicy;
+  /** Whether a hero can step onto this tile directly to trigger/visit it. */
+  visitable: boolean;
+  /** Heuristic AI desirability value used by RMG & AI exploration scoring. */
+  aiValue: number;
+}
+
+export const MAP_OBJECTS: Record<MapObjectType, MapObjectDefinition> = {
+  town: {
+    type: 'town',
+    name: 'Town',
+    description: 'Fortified settlement generating daily gold, troops, and spells.',
+    category: 'settlement',
+    visitPolicy: 'flaggable',
+    visitable: true,
+    aiValue: 10000,
+  },
+  mine: {
+    type: 'mine',
+    name: 'Mine',
+    description: 'Produces daily resources for the controlling kingdom.',
+    category: 'economy',
+    visitPolicy: 'flaggable',
+    visitable: true,
+    aiValue: 3000,
+  },
+  dwelling: {
+    type: 'dwelling',
+    name: 'Creature Dwelling',
+    description: 'Allows recruiting faction troops and boosts weekly town growth by +1 when flagged.',
+    category: 'creature',
+    visitPolicy: 'flaggable',
+    visitable: true,
+    aiValue: 2200,
+  },
+  neutral_stack: {
+    type: 'neutral_stack',
+    name: 'Wandering Creatures',
+    description: 'Neutral guardians blocking territory or treasures.',
+    category: 'creature',
+    visitPolicy: 'combat',
+    visitable: true,
+    aiValue: 0,
+  },
+  resource_pile: {
+    type: 'resource_pile',
+    name: 'Resource Pile',
+    description: 'Unclaimed stash of gold, wood, ore, or precious resources.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 900,
+  },
+  treasure_chest: {
+    type: 'treasure_chest',
+    name: 'Treasure Chest',
+    description: 'Choose between a purse of Gold or Experience Points for your hero.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 1500,
+  },
+  artifact: {
+    type: 'artifact',
+    name: 'Artifact',
+    description: 'Magical heirloom granting permanent bonuses while equipped.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 3500,
+  },
+  shrine_1: {
+    type: 'shrine_1',
+    name: 'Shrine of Magic Incantation',
+    description: 'Teaches a Level 1 spell to any hero carrying a Spellbook.',
+    category: 'magic',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 600,
+  },
+  shrine_2: {
+    type: 'shrine_2',
+    name: 'Shrine of Magic Gesture',
+    description: 'Teaches a Level 2 spell to any hero carrying a Spellbook.',
+    category: 'magic',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 1100,
+  },
+  shrine_3: {
+    type: 'shrine_3',
+    name: 'Shrine of Magic Thought',
+    description: 'Teaches a Level 3 spell to heroes with Basic Wisdom or higher.',
+    category: 'magic',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 2000,
+  },
+  witch_hut: {
+    type: 'witch_hut',
+    name: 'Witch Hut',
+    description: 'Offers to teach a Secondary Skill to visiting heroes with an open slot.',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1400,
+  },
+  learning_stone: {
+    type: 'learning_stone',
+    name: 'Learning Stone',
+    description: 'Grants +1000 Experience Points once per hero.',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1500,
+  },
+  windmill: {
+    type: 'windmill',
+    name: 'Windmill',
+    description: 'Grants 3–6 of a random non-wood resource once per week.',
+    category: 'economy',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 1200,
+  },
+  water_wheel: {
+    type: 'water_wheel',
+    name: 'Water Wheel',
+    description: 'Grants 500 Gold (Week 1) or 1000 Gold (Week 2+) once per week.',
+    category: 'economy',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 1000,
+  },
+  obelisk: {
+    type: 'obelisk',
+    name: 'Obelisk',
+    description: 'Reveals a fragment of the Puzzle Map leading to the buried Grail.',
+    category: 'quest',
+    visitPolicy: 'once_per_player',
+    visitable: true,
+    aiValue: 2500,
+  },
+  dragon_utopia: {
+    type: 'dragon_utopia',
+    name: 'Dragon Utopia',
+    description: 'Guarded by mighty Dragons; rewards vast gold and 4 Relic/Major artifacts.',
+    category: 'treasure',
+    visitPolicy: 'combat',
+    visitable: true,
+    aiValue: 12000,
+  },
+  creature_bank: {
+    type: 'creature_bank',
+    name: 'Creature Bank',
+    description: 'Guarded vault awarding gold, precious resources, artifacts, or rare troops.',
+    category: 'treasure',
+    visitPolicy: 'combat',
+    visitable: true,
+    aiValue: 5500,
+  },
+  subterranean_gate: {
+    type: 'subterranean_gate',
+    name: 'Subterranean Gate',
+    description: 'Stairway linking the Surface realm and the Underground caverns.',
+    category: 'navigation',
+    visitPolicy: 'portal',
+    visitable: true,
+    aiValue: 500,
+  },
+  shipyard: {
+    type: 'shipyard',
+    name: 'Shipyard',
+    description: 'Constructs a seaworthy Boat for 1000 Gold and 10 Wood.',
+    category: 'navigation',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 1200,
+  },
+  whirlpool: {
+    type: 'whirlpool',
+    name: 'Whirlpool',
+    description: 'Transports sailing heroes to a paired whirlpool across the ocean.',
+    category: 'navigation',
+    visitPolicy: 'portal',
+    visitable: true,
+    aiValue: 400,
+  },
+  monolith_one_way_in: {
+    type: 'monolith_one_way_in',
+    name: 'One-Way Monolith Entrance',
+    description: 'Teleports the hero instantly to a linked One-Way Monolith Exit.',
+    category: 'navigation',
+    visitPolicy: 'portal',
+    visitable: true,
+    aiValue: 500,
+  },
+  monolith_one_way_out: {
+    type: 'monolith_one_way_out',
+    name: 'One-Way Monolith Exit',
+    description: 'Exit point of a One-Way Monolith teleportation link.',
+    category: 'navigation',
+    visitPolicy: 'portal',
+    visitable: false,
+    aiValue: 0,
+  },
+  monolith_two_way: {
+    type: 'monolith_two_way',
+    name: 'Two-Way Monolith',
+    description: 'Bidirectional arcane gate linking matching monoliths across the realm.',
+    category: 'navigation',
+    visitPolicy: 'portal',
+    visitable: true,
+    aiValue: 600,
+  },
+  keymaster_tent: {
+    type: 'keymaster_tent',
+    name: "Keymaster's Tent",
+    description: 'Grants your kingdom the secret password to pass matching Border Guards.',
+    category: 'quest',
+    visitPolicy: 'once_per_player',
+    visitable: true,
+    aiValue: 2600,
+  },
+  border_guard: {
+    type: 'border_guard',
+    name: 'Border Guard',
+    description: 'Blocks passage until your kingdom visits the matching Keymaster’s Tent.',
+    category: 'quest',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 800,
+  },
+  garrison: {
+    type: 'garrison',
+    name: 'Garrison',
+    description: 'Fortified chokepoint housing troops that defend a strategic pass.',
+    category: 'settlement',
+    visitPolicy: 'flaggable',
+    visitable: true,
+    aiValue: 2000,
+  },
+  tavern: {
+    type: 'tavern',
+    name: 'Wayside Tavern',
+    description: 'Recruit heroes and hear rumors of the realm.',
+    category: 'settlement',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 600,
+  },
+  trading_post: {
+    type: 'trading_post',
+    name: 'Trading Post',
+    description: 'Exchange resources at favorable 5-Marketplace merchant rates.',
+    category: 'economy',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 1000,
+  },
+  boat: {
+    type: 'boat',
+    name: 'Boat',
+    description: 'Vessel allowing a hero to embark and navigate open water.',
+    category: 'navigation',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 800,
+  },
+  campfire: {
+    type: 'campfire',
+    name: 'Campfire',
+    description: 'Awards 400–600 Gold and 4–6 units of a random resource.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 1200,
+  },
+  magic_well: {
+    type: 'magic_well',
+    name: 'Magic Well',
+    description: 'Replenishes all of a visiting hero’s Spell Points (once per day).',
+    category: 'magic',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 750,
+  },
+  stables: {
+    type: 'stables',
+    name: 'Stables',
+    description: 'Grants +400 land movement points for the rest of the week.',
+    category: 'navigation',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 1200,
+  },
+  temple: {
+    type: 'temple',
+    name: 'Temple',
+    description: 'Grants +1 Morale (+2 on Day 7) until the hero’s next battle.',
+    category: 'stat_boost',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 450,
+  },
+  fountain_of_youth: {
+    type: 'fountain_of_youth',
+    name: 'Fountain of Youth',
+    description: 'Grants +400 movement points and +1 Morale until next battle.',
+    category: 'stat_boost',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 900,
+  },
+  arena: {
+    type: 'arena',
+    name: 'Arena',
+    description: 'Permanently trains a visiting hero for +2 Attack or +2 Defense (once per hero).',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 2600,
+  },
+  mercenary_camp: {
+    type: 'mercenary_camp',
+    name: 'Mercenary Camp',
+    description: 'Permanently increases visiting hero’s Attack by +1 (once per hero).',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1800,
+  },
+  marletto_tower: {
+    type: 'marletto_tower',
+    name: 'Marletto Tower',
+    description: 'Permanently increases visiting hero’s Defense by +1 (once per hero).',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1800,
+  },
+  star_axis: {
+    type: 'star_axis',
+    name: 'Star Axis',
+    description: 'Permanently increases visiting hero’s Spell Power by +1 (once per hero).',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1800,
+  },
+  garden_of_revelation: {
+    type: 'garden_of_revelation',
+    name: 'Garden of Revelation',
+    description: 'Permanently increases visiting hero’s Knowledge by +1 (once per hero).',
+    category: 'stat_boost',
+    visitPolicy: 'once_per_hero',
+    visitable: true,
+    aiValue: 1800,
+  },
+  observation_tower: {
+    type: 'observation_tower',
+    name: 'Redwood Observatory',
+    description: 'Permanently lifts a 20-tile radius of Fog of War around the tower.',
+    category: 'navigation',
+    visitPolicy: 'once_per_player',
+    visitable: true,
+    aiValue: 1000,
+  },
+  lighthouse: {
+    type: 'lighthouse',
+    name: 'Lighthouse',
+    description: 'Grants +500 daily sea movement points while flagged.',
+    category: 'navigation',
+    visitPolicy: 'flaggable',
+    visitable: true,
+    aiValue: 900,
+  },
+  buoy: {
+    type: 'buoy',
+    name: 'Buoy',
+    description: 'Grants +1 Morale to sailing heroes until their next battle.',
+    category: 'stat_boost',
+    visitPolicy: 'weekly',
+    visitable: true,
+    aiValue: 300,
+  },
+  flotsam: {
+    type: 'flotsam',
+    name: 'Flotsam',
+    description: 'Floating wreckage yielding Wood and/or Gold.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 700,
+  },
+  sea_chest: {
+    type: 'sea_chest',
+    name: 'Sea Chest',
+    description: 'Sunken coffer containing Gold and sometimes a Treasure Artifact.',
+    category: 'treasure',
+    visitPolicy: 'one_time',
+    visitable: true,
+    aiValue: 1600,
+  },
+  signpost: {
+    type: 'signpost',
+    name: 'Signpost',
+    description: 'Carved wooden marker sharing lore or directional hints.',
+    category: 'quest',
+    visitPolicy: 'repeatable',
+    visitable: true,
+    aiValue: 0,
+  },
+  grail_dig_site: {
+    type: 'grail_dig_site',
+    name: 'Excavation Hole',
+    description: 'Freshly dug earth where a hero searched for the Holy Grail.',
+    category: 'quest',
+    visitPolicy: 'repeatable',
+    visitable: false,
+    aiValue: 0,
+  },
+};
+
+export function getMapObjectDef(type: MapObjectType): MapObjectDefinition {
+  return MAP_OBJECTS[type];
+}
