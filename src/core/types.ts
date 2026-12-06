@@ -1,0 +1,1301 @@
+// =============================================================================
+// Heroes of Might & Magic — Canonical TypeScript Contracts
+// =============================================================================
+// Owned by @architect. All modules (data, map, engine, renderer, ui, audio)
+// import shared types from '@/core' or '@/core/types'.
+
+// -----------------------------------------------------------------------------
+// 1. Factions, Player Colors & Resources
+// -----------------------------------------------------------------------------
+
+export type FactionId = 'castle' | 'necropolis';
+
+export type FactionOrNeutral = FactionId | 'neutral';
+
+export type PlayerColor =
+  | 'red'
+  | 'blue'
+  | 'tan'
+  | 'green'
+  | 'orange'
+  | 'purple'
+  | 'teal'
+  | 'pink';
+
+export type ResourceType =
+  | 'gold'
+  | 'wood'
+  | 'ore'
+  | 'mercury'
+  | 'sulfur'
+  | 'crystal'
+  | 'gems';
+
+export type ResourceBundle = Record<ResourceType, number>;
+export type PartialResourceBundle = Partial<ResourceBundle>;
+
+// -----------------------------------------------------------------------------
+// 2. Difficulties (Celestial Heavens AI) & Decoupled Resource Scarcity
+// -----------------------------------------------------------------------------
+
+export type DifficultyId =
+  | 'imp'
+  | 'intermediate'
+  | 'intimidating'
+  | 'insane'
+  | 'impossible';
+
+export interface DifficultyConfig {
+  id: DifficultyId;
+  label: string;
+  classicRank: string;
+  description: string;
+  /** Classic HoMM III final score multiplier (0.8 / 1.0 / 1.3 / 1.6 / 2.0). */
+  scoreMultiplier: number;
+  /** Minimum days between AI town construction actions (lower = faster build). */
+  aiBuildCadenceDays: number;
+  /** Maximum active heroes AI will recruit simultaneously. */
+  aiMaxHeroes: number;
+  /** Daily bonus gold granted to AI players. */
+  aiDailyGoldBonus: number;
+  /** Daily bonus to each non-gold resource granted to AI players (fractional accumulated or per-week). */
+  aiDailyWoodOreBonus: number;
+  aiDailyRareResourceBonus: number;
+  /** AI combat & expansion aggression (0.0 = cautious, 1.0 = fearless). */
+  aiAggression: number;
+  /** Fraction of obelisks (0..1) an AI visits before digging for the Grail. */
+  aiGrailSearchThreshold: number;
+  /** Multiplier applied to neutral stack guard strength. */
+  neutralStrengthMultiplier: number;
+}
+
+export type ResourceScarcityId = 'abundant' | 'ample' | 'abysmal';
+
+export interface ResourceScarcityConfig {
+  id: ResourceScarcityId;
+  label: string;
+  description: string;
+  /** Symmetric starting resources granted to every player (human & AI equally). */
+  startingResources: ResourceBundle;
+  /** Multiplier for adventure map resource pile density & amounts. */
+  mapResourceDensity: number;
+  /** Multiplier for treasure chest density & gold/XP rewards. */
+  treasureDensity: number;
+}
+
+// -----------------------------------------------------------------------------
+// 3. Adventure Map: Sizes, Layers, Terrain, Roads & Objects
+// -----------------------------------------------------------------------------
+
+export type MapSizeId = 'small' | 'medium' | 'large' | 'xlarge';
+
+export interface MapSizeConfig {
+  id: MapSizeId;
+  label: string;
+  shortLabel: string;
+  width: number;
+  height: number;
+  recommendedPlayers: number;
+}
+
+/** 0 = Surface, 1 = Underground. */
+export type MapLayer = 0 | 1;
+
+export interface TilePos {
+  x: number;
+  y: number;
+}
+
+export interface MapCoord extends TilePos {
+  layer: MapLayer;
+}
+
+export type TerrainType =
+  | 'grass'
+  | 'dirt'
+  | 'sand'
+  | 'snow'
+  | 'swamp'
+  | 'rough'
+  | 'lava'
+  | 'subterranean'
+  | 'water'
+  | 'rock';
+
+export type RoadType = 'none' | 'dirt' | 'gravel' | 'cobblestone';
+
+export type BorderGuardColor =
+  | 'light_blue'
+  | 'green'
+  | 'red'
+  | 'dark_blue'
+  | 'brown'
+  | 'purple'
+  | 'white'
+  | 'black';
+
+export type FogState = 0 | 1 | 2; // 0 = unexplored shroud, 1 = explored fog, 2 = visible
+
+export type MapTemplateId = 'starter_balanced' | 'random_generated';
+
+export type MapObjectType =
+  | 'town'
+  | 'mine'
+  | 'dwelling'
+  | 'neutral_stack'
+  | 'resource_pile'
+  | 'treasure_chest'
+  | 'artifact'
+  | 'shrine_1'
+  | 'shrine_2'
+  | 'shrine_3'
+  | 'witch_hut'
+  | 'learning_stone'
+  | 'windmill'
+  | 'water_wheel'
+  | 'obelisk'
+  | 'dragon_utopia'
+  | 'creature_bank'
+  | 'subterranean_gate'
+  | 'shipyard'
+  | 'whirlpool'
+  | 'monolith_one_way_in'
+  | 'monolith_one_way_out'
+  | 'monolith_two_way'
+  | 'keymaster_tent'
+  | 'border_guard'
+  | 'garrison'
+  | 'tavern'
+  | 'trading_post'
+  | 'boat'
+  | 'campfire'
+  | 'magic_well'
+  | 'stables'
+  | 'temple'
+  | 'fountain_of_youth'
+  | 'arena'
+  | 'mercenary_camp'
+  | 'marletto_tower'
+  | 'star_axis'
+  | 'garden_of_revelation'
+  | 'observation_tower'
+  | 'lighthouse'
+  | 'buoy'
+  | 'flotsam'
+  | 'sea_chest'
+  | 'signpost'
+  | 'grail_dig_site';
+
+export type NeutralDisposition =
+  | 'compliant'
+  | 'friendly'
+  | 'aggressive'
+  | 'hostile'
+  | 'savage';
+
+export type CreatureBankType =
+  | 'dragon_utopia'
+  | 'griffin_conservatory'
+  | 'crypt'
+  | 'naga_bank'
+  | 'dwarven_treasury';
+
+export interface MapTile {
+  x: number;
+  y: number;
+  layer: MapLayer;
+  terrain: TerrainType;
+  road: RoadType;
+  passable: boolean;
+  /** Decorative impassable obstacle variant (trees, mountains, cliffs) if any. */
+  obstacleKind?: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef';
+  /** Reference to an AdventureObject.id anchored or occupying this tile. */
+  objectId?: string;
+  /** True if a hero has already dug for the Grail on this tile. */
+  dug?: boolean;
+  /** Zone index from RMG (useful for AI / balance verification). */
+  zoneId?: number;
+}
+
+export interface AdventureObjectBase {
+  id: string;
+  type: MapObjectType;
+  coord: MapCoord;
+  name: string;
+  /** Tiles occupied by multi-tile objects relative to coord (default [{x:0,y:0}]). */
+  footprint?: TilePos[];
+  /** Interactive entry tile (defaults to coord). */
+  visitCoord?: MapCoord;
+  /** Owner player ID if flaggable (mines, dwellings, garrisons, towns, lighthouses). */
+  ownerId?: string | null;
+  /** Hero IDs that have permanently visited this one-time object. */
+  visitedByHeroIds?: string[];
+  /** True if a weekly object (windmill, water wheel) has already been looted this week. */
+  lootedThisWeek?: boolean;
+  /** True if one-time consumable object has been picked up / cleared. */
+  consumed?: boolean;
+}
+
+export interface AdventureObjectData {
+  // Town
+  townId?: string;
+  // Mine / Resource Pile
+  resourceType?: ResourceType;
+  resourceAmount?: number;
+  // Secondary campfire / chest rewards
+  secondaryResourceType?: ResourceType;
+  secondaryResourceAmount?: number;
+  goldAmount?: number;
+  xpAmount?: number;
+  // Dwelling
+  creatureId?: CreatureId;
+  availableCount?: number;
+  // Neutral Stack
+  stackCount?: number;
+  disposition?: NeutralDisposition;
+  neverFlee?: boolean;
+  // Artifact
+  artifactId?: ArtifactId;
+  // Shrine
+  spellId?: SpellId;
+  // Witch Hut
+  skillId?: SecondarySkillId;
+  // Obelisk
+  obeliskIndex?: number;
+  visitedByPlayerIds?: string[];
+  // Creature Bank / Dragon Utopia
+  bankType?: CreatureBankType;
+  guardArmy?: Army;
+  rewardGold?: number;
+  rewardResources?: PartialResourceBundle;
+  rewardArtifacts?: ArtifactId[];
+  rewardCreatures?: ArmySlot;
+  // Portals & Subterranean Gates
+  targetCoord?: MapCoord;
+  portalChannel?: number;
+  // Keymaster & Border Guard
+  keyColor?: BorderGuardColor;
+  // Garrison
+  garrisonArmy?: Army;
+  antiMagic?: boolean;
+  // Boat
+  boatHeroId?: string | null;
+  // Signpost
+  message?: string;
+}
+
+export interface AdventureObject extends AdventureObjectBase {
+  data: AdventureObjectData;
+}
+
+export interface GrailLocation {
+  coord: MapCoord;
+  found: boolean;
+  foundByPlayerId?: string;
+  builtInTownId?: string;
+}
+
+export interface AdventureMap {
+  width: number;
+  height: number;
+  hasUnderground: boolean;
+  seed: number;
+  mapTemplate: MapTemplateId;
+  /** layers[0] = Surface tiles [y][x], layers[1] = Underground tiles [y][x]. */
+  layers: [MapTile[][], MapTile[][]];
+  objects: Record<string, AdventureObject>;
+  grail: GrailLocation;
+  totalObelisks: number;
+}
+
+// -----------------------------------------------------------------------------
+// 4. Creatures (28 Castle/Necropolis + Neutral Dragon Utopia Guards)
+// -----------------------------------------------------------------------------
+
+export type CreatureTier = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export type CastleCreatureId =
+  | 'pikeman'
+  | 'halberdier'
+  | 'archer'
+  | 'marksman'
+  | 'griffin'
+  | 'royal_griffin'
+  | 'swordsman'
+  | 'crusader'
+  | 'monk'
+  | 'zealot'
+  | 'cavalier'
+  | 'champion'
+  | 'angel'
+  | 'archangel';
+
+export type NecropolisCreatureId =
+  | 'skeleton'
+  | 'skeleton_warrior'
+  | 'walking_dead'
+  | 'zombie'
+  | 'wight'
+  | 'wraith'
+  | 'vampire'
+  | 'vampire_lord'
+  | 'lich'
+  | 'power_lich'
+  | 'black_knight'
+  | 'dread_knight'
+  | 'bone_dragon'
+  | 'ghost_dragon';
+
+export type NeutralCreatureId =
+  | 'green_dragon'
+  | 'red_dragon'
+  | 'gold_dragon'
+  | 'black_dragon';
+
+export type FactionCreatureId = CastleCreatureId | NecropolisCreatureId;
+export type CreatureId = FactionCreatureId | NeutralCreatureId;
+
+export type CreatureAbilityId =
+  | 'undead'
+  | 'flying'
+  | 'shooter'
+  | 'no_melee_penalty'
+  | 'no_obstacle_penalty'
+  | 'no_retaliation'
+  | 'extra_retaliation'
+  | 'unlimited_retaliation'
+  | 'double_strike'
+  | 'double_shot'
+  | 'jousting'
+  | 'immune_to_jousting'
+  | 'archangel_resurrect'
+  | 'morale_aura'
+  | 'negative_morale_aura'
+  | 'hates_devils'
+  | 'disease'
+  | 'regenerate_top'
+  | 'mana_drain'
+  | 'life_drain'
+  | 'death_cloud'
+  | 'curse'
+  | 'death_blow'
+  | 'aging'
+  | 'fear'
+  | 'dragon_breath'
+  | 'magic_immunity'
+  | 'spell_immunity_1_3'
+  | 'spell_immunity_1_4'
+  | 'mind_immunity';
+
+export interface CreatureDefinition {
+  id: CreatureId;
+  name: string;
+  pluralName: string;
+  faction: FactionOrNeutral;
+  tier: CreatureTier;
+  upgraded: boolean;
+  baseCreatureId: CreatureId;
+  upgradesTo?: CreatureId;
+  /** 1 = single-hex creature, 2 = wide two-hex creature (Cavaliers, Dragons, etc.). */
+  size: 1 | 2;
+  attack: number;
+  defense: number;
+  minDamage: number;
+  maxDamage: number;
+  hp: number;
+  speed: number;
+  shots: number;
+  weeklyGrowth: number;
+  aiValue: number;
+  fightValue: number;
+  cost: PartialResourceBundle;
+  abilities: CreatureAbilityId[];
+  description: string;
+}
+
+export interface ArmySlot {
+  creatureId: CreatureId;
+  count: number;
+}
+
+/** Fixed-length 7-slot army representation (null = empty slot). */
+export type Army = (ArmySlot | null)[];
+
+// -----------------------------------------------------------------------------
+// 5. Secondary Skills (All 28 Classic HoMM III Skills), Artifacts & Heroes
+// -----------------------------------------------------------------------------
+
+export type SecondarySkillId =
+  | 'air_magic'
+  | 'archery'
+  | 'armorer'
+  | 'artillery'
+  | 'ballistics'
+  | 'diplomacy'
+  | 'eagle_eye'
+  | 'earth_magic'
+  | 'estates'
+  | 'fire_magic'
+  | 'first_aid'
+  | 'intelligence'
+  | 'leadership'
+  | 'learning'
+  | 'logistics'
+  | 'luck'
+  | 'mysticism'
+  | 'navigation'
+  | 'necromancy'
+  | 'offense'
+  | 'pathfinding'
+  | 'resistance'
+  | 'scholar'
+  | 'scouting'
+  | 'sorcery'
+  | 'tactics'
+  | 'water_magic'
+  | 'wisdom';
+
+export type SkillLevel = 'basic' | 'advanced' | 'expert';
+export type SkillMastery = 'none' | SkillLevel;
+
+export interface SecondarySkillDefinition {
+  id: SecondarySkillId;
+  name: string;
+  descriptions: Record<SkillLevel, string>;
+  values: Record<SkillLevel, number>;
+}
+
+export interface HeroSecondarySkill {
+  skillId: SecondarySkillId;
+  level: SkillLevel;
+}
+
+export type ArtifactSlot =
+  | 'helm'
+  | 'cape'
+  | 'neck'
+  | 'weapon'
+  | 'shield'
+  | 'torso'
+  | 'ring1'
+  | 'ring2'
+  | 'feet'
+  | 'misc1'
+  | 'misc2'
+  | 'misc3'
+  | 'misc4';
+
+export type ArtifactSlotType =
+  | 'helm'
+  | 'cape'
+  | 'neck'
+  | 'weapon'
+  | 'shield'
+  | 'torso'
+  | 'ring'
+  | 'feet'
+  | 'misc';
+
+export type ArtifactRarity = 'treasure' | 'minor' | 'major' | 'relic';
+
+export type ArtifactId = string;
+
+export interface ArtifactEffect {
+  kind:
+    | 'primary_stat'
+    | 'morale'
+    | 'luck'
+    | 'speed'
+    | 'movement'
+    | 'sea_movement'
+    | 'mana_regen'
+    | 'spell_duration'
+    | 'spell_power_pct'
+    | 'necromancy_pct'
+    | 'magic_resistance_pct'
+    | 'daily_resource'
+    | 'grant_all_spells_school'
+    | 'grant_spell'
+    | 'archer_damage_pct'
+    | 'no_range_penalty'
+    | 'prevent_morale_penalty'
+    | 'shackles_of_war';
+  stat?: keyof PrimaryStats;
+  resource?: ResourceType;
+  school?: SpellSchool;
+  spellId?: SpellId;
+  value: number;
+}
+
+export interface ArtifactDefinition {
+  id: ArtifactId;
+  name: string;
+  slotType: ArtifactSlotType;
+  rarity: ArtifactRarity;
+  cost: number;
+  description: string;
+  effects: ArtifactEffect[];
+}
+
+export type HeroEquipment = Record<ArtifactSlot, ArtifactId | null>;
+
+export type WarMachineType =
+  | 'ballista'
+  | 'first_aid_tent'
+  | 'ammo_cart'
+  | 'catapult';
+
+export interface HeroWarMachines {
+  ballista: boolean;
+  firstAidTent: boolean;
+  ammoCart: boolean;
+  catapult: boolean;
+}
+
+export type HeroClassId = 'knight' | 'cleric' | 'death_knight' | 'necromancer';
+
+export interface PrimaryStats {
+  attack: number;
+  defense: number;
+  power: number;
+  knowledge: number;
+}
+
+export interface HeroSpecialty {
+  kind: 'creature' | 'spell' | 'skill' | 'resource' | 'speed' | 'stats';
+  targetId?: string;
+  label: string;
+  description: string;
+  flatBonus?: number;
+  perLevelBonus?: number;
+}
+
+export interface HeroTemplate {
+  id: string;
+  name: string;
+  title: string;
+  faction: FactionId;
+  heroClass: HeroClassId;
+  biography: string;
+  startingStats: PrimaryStats;
+  startingSkills: HeroSecondarySkill[];
+  startingSpells: SpellId[];
+  startingArmy: ArmySlot[];
+  startingWarMachines?: Partial<HeroWarMachines>;
+  specialty: HeroSpecialty;
+  portraitPalette: [string, string, string];
+}
+
+export interface HeroTemporaryBonuses {
+  moraleUntilNextBattle: number;
+  luckUntilNextBattle: number;
+  movementBonusThisWeek: number;
+  visitedStablesThisWeek: boolean;
+  visitedFountainThisWeek: boolean;
+}
+
+export interface LevelUpChoice {
+  heroId: string;
+  newLevel: number;
+  primaryStatIncreased: keyof PrimaryStats;
+  skillOptions: Array<{
+    skillId: SecondarySkillId;
+    nextLevel: SkillLevel;
+  }>;
+}
+
+export interface HeroState {
+  id: string;
+  templateId: string;
+  name: string;
+  title: string;
+  faction: FactionId;
+  heroClass: HeroClassId;
+  ownerId: string;
+  level: number;
+  xp: number;
+  stats: PrimaryStats;
+  mana: number;
+  maxMana: number;
+  movement: number;
+  maxMovement: number;
+  coord: MapCoord;
+  facing: 'left' | 'right';
+  army: Army;
+  secondarySkills: HeroSecondarySkill[];
+  hasSpellbook: boolean;
+  spellbook: SpellId[];
+  equipment: HeroEquipment;
+  backpack: ArtifactId[];
+  warMachines: HeroWarMachines;
+  specialty: HeroSpecialty;
+  inBoat: boolean;
+  boatObjectId?: string;
+  garrisonedTownId: string | null;
+  visitingTownId: string | null;
+  alive: boolean;
+  temporaryBonuses: HeroTemporaryBonuses;
+  /** Active plotted movement path on the adventure map. */
+  plannedPath?: MapCoord[];
+  /** Pending level-up choices waiting for player selection. */
+  pendingLevelUps?: LevelUpChoice[];
+}
+
+// -----------------------------------------------------------------------------
+// 6. Spells (4 Schools, Tiers 1-5, Combat & Adventure Spells)
+// -----------------------------------------------------------------------------
+
+export type SpellSchool = 'air' | 'earth' | 'fire' | 'water';
+export type SpellTier = 1 | 2 | 3 | 4 | 5;
+export type SpellContext = 'combat' | 'adventure';
+
+export type SpellTargetType =
+  | 'single_enemy'
+  | 'single_ally'
+  | 'all_enemies'
+  | 'all_allies'
+  | 'all_units'
+  | 'hex_area_1'
+  | 'hex_area_2'
+  | 'empty_hex'
+  | 'dead_ally'
+  | 'obstacle'
+  | 'self'
+  | 'map_tile'
+  | 'town';
+
+export type SpellId =
+  // Air Magic (12)
+  | 'haste'
+  | 'magic_arrow'
+  | 'view_air'
+  | 'disrupting_ray'
+  | 'fortune'
+  | 'lightning_bolt'
+  | 'precision'
+  | 'air_shield'
+  | 'destroy_undead'
+  | 'chain_lightning'
+  | 'counterstrike'
+  | 'dimension_door'
+  | 'fly'
+  // Earth Magic (14)
+  | 'shield'
+  | 'slow'
+  | 'stone_skin'
+  | 'view_earth'
+  | 'death_ripple'
+  | 'quicksand'
+  | 'animate_dead'
+  | 'anti_magic'
+  | 'earthquake'
+  | 'force_field'
+  | 'meteor_shower'
+  | 'resurrection'
+  | 'sorrow'
+  | 'town_portal'
+  | 'implosion'
+  // Fire Magic (12)
+  | 'bloodlust'
+  | 'curse'
+  | 'blind'
+  | 'fire_wall'
+  | 'fireball'
+  | 'land_mine'
+  | 'misfortune'
+  | 'armageddon'
+  | 'berserk'
+  | 'fire_shield'
+  | 'frenzy'
+  | 'inferno'
+  | 'slayer'
+  // Water Magic (12)
+  | 'bless'
+  | 'cure'
+  | 'dispel'
+  | 'summon_boat'
+  | 'ice_bolt'
+  | 'remove_obstacle'
+  | 'weakness'
+  | 'forgetfulness'
+  | 'frost_ring'
+  | 'mirth'
+  | 'teleport'
+  | 'clone'
+  | 'prayer'
+  | 'water_walk';
+
+export interface SpellLevelScaling {
+  manaCost: number;
+  /** Damage or effect base constant (before spell power * powerMultiplier). */
+  baseValue: number;
+  /** Multiplier applied to hero's Spell Power. */
+  powerMultiplier: number;
+  /** Duration in combat rounds (if undefined, defaults to hero Spell Power). */
+  durationRounds?: number;
+  /** Hex radius for AoE spells. */
+  aoeRadius?: number;
+  /** When true, upgrades single-target spell to affect all allies/enemies. */
+  massTarget?: boolean;
+  description: string;
+}
+
+export interface SpellDefinition {
+  id: SpellId;
+  name: string;
+  school: SpellSchool;
+  tier: SpellTier;
+  context: SpellContext;
+  targetType: SpellTargetType;
+  scaling: Record<SkillMastery, SpellLevelScaling>;
+  isDamageSpell?: boolean;
+  isMindSpell?: boolean;
+  affectsUndead?: boolean;
+  onlyUndead?: boolean;
+  statusEffect?: StatusEffectType;
+}
+
+// -----------------------------------------------------------------------------
+// 7. Towns & Buildings (Castle & Necropolis)
+// -----------------------------------------------------------------------------
+
+export type CommonBuildingId =
+  | 'village_hall'
+  | 'town_hall'
+  | 'city_hall'
+  | 'capitol'
+  | 'fort'
+  | 'citadel'
+  | 'castle'
+  | 'tavern'
+  | 'marketplace'
+  | 'resource_silo'
+  | 'blacksmith'
+  | 'shipyard'
+  | 'mage_guild_1'
+  | 'mage_guild_2'
+  | 'mage_guild_3'
+  | 'mage_guild_4'
+  | 'mage_guild_5'
+  | 'grail_building'
+  | 'dwelling_1'
+  | 'dwelling_1_upg'
+  | 'dwelling_2'
+  | 'dwelling_2_upg'
+  | 'dwelling_3'
+  | 'dwelling_3_upg'
+  | 'dwelling_4'
+  | 'dwelling_4_upg'
+  | 'dwelling_5'
+  | 'dwelling_5_upg'
+  | 'dwelling_6'
+  | 'dwelling_6_upg'
+  | 'dwelling_7'
+  | 'dwelling_7_upg';
+
+export type CastleSpecialBuildingId =
+  | 'lighthouse'
+  | 'stables'
+  | 'griffin_bastion'
+  | 'brotherhood_of_the_sword';
+
+export type NecropolisSpecialBuildingId =
+  | 'cover_of_darkness'
+  | 'necromancy_amplifier'
+  | 'skeleton_transformer'
+  | 'unearthed_graves';
+
+export type BuildingId =
+  | CommonBuildingId
+  | CastleSpecialBuildingId
+  | NecropolisSpecialBuildingId;
+
+export type BuildingCategory =
+  | 'hall'
+  | 'fortification'
+  | 'mage_guild'
+  | 'economy'
+  | 'special'
+  | 'dwelling'
+  | 'grail';
+
+export interface BuildingDefinition {
+  id: BuildingId;
+  name: string;
+  faction: FactionId | 'common';
+  category: BuildingCategory;
+  description: string;
+  cost: PartialResourceBundle;
+  prerequisites: BuildingId[];
+  /** Dwelling tier (1..7) if this building unlocks/upgrades creature recruitment. */
+  dwellingTier?: CreatureTier;
+  upgradedDwelling?: boolean;
+  creatureId?: CreatureId;
+  /** Extra weekly growth granted to a specific creature (e.g. Griffin Bastion, Unearthed Graves). */
+  weeklyGrowthBonus?: {
+    creatureId: CreatureId;
+    amount: number;
+  };
+  dailyGoldIncome?: number;
+  dailyResourceIncome?: PartialResourceBundle;
+}
+
+export interface TownState {
+  id: string;
+  name: string;
+  faction: FactionId;
+  ownerId: string | null;
+  coord: MapCoord;
+  buildings: BuildingId[];
+  builtToday: boolean;
+  /** Spells per Mage Guild level (index 0 = L1, up to index 4 = L5). */
+  mageGuildSpells: SpellId[][];
+  /** Creatures currently available to recruit this week. */
+  availableCreatures: Partial<Record<CreatureId, number>>;
+  garrisonArmy: Army;
+  garrisonHeroId: string | null;
+  visitingHeroId: string | null;
+  /** True if adjacent to water so Shipyard can be built and boats launched. */
+  hasWaterAccess: boolean;
+  /** Water tile coordinate where constructed boats spawn. */
+  shipyardSpawnCoord?: MapCoord;
+  hasGrail: boolean;
+  /** Up to 2 recruitable hero template IDs currently in this town's tavern. */
+  tavernHeroTemplateIds: string[];
+}
+
+// -----------------------------------------------------------------------------
+// 8. Tactical Combat (15x11 Hex Grid + Castle Sieges)
+// -----------------------------------------------------------------------------
+
+export interface HexCoord {
+  /** 0..14 (15 columns). */
+  col: number;
+  /** 0..10 (11 rows). */
+  row: number;
+}
+
+export type CombatSide = 'attacker' | 'defender';
+
+export type StatusEffectType =
+  | 'haste'
+  | 'slow'
+  | 'bless'
+  | 'curse'
+  | 'shield'
+  | 'air_shield'
+  | 'stone_skin'
+  | 'bloodlust'
+  | 'precision'
+  | 'prayer'
+  | 'mirth'
+  | 'fortune'
+  | 'misfortune'
+  | 'sorrow'
+  | 'weakness'
+  | 'blind'
+  | 'berserk'
+  | 'frenzy'
+  | 'counterstrike'
+  | 'anti_magic'
+  | 'forgetfulness'
+  | 'fire_shield'
+  | 'disrupting_ray'
+  | 'slayer'
+  | 'aging'
+  | 'disease'
+  | 'defending';
+
+export interface ActiveStatusEffect {
+  type: StatusEffectType;
+  remainingRounds: number;
+  power: number;
+  mastery: SkillMastery;
+  sourceSpellId?: SpellId;
+}
+
+export interface CombatUnit {
+  id: string;
+  side: CombatSide;
+  slotIndex: number;
+  creatureId: CreatureId;
+  initialCount: number;
+  count: number;
+  /** Remaining HP of the top creature in the stack. */
+  currentHp: number;
+  maxHp: number;
+  /** Head hex position (always valid). */
+  hex: HexCoord;
+  /** Tail hex for 2-hex creatures (behind head based on facing). */
+  tailHex?: HexCoord;
+  facing: 'right' | 'left';
+  shotsRemaining: number;
+  retaliationsRemaining: number;
+  maxRetaliations: number;
+  hasActedThisRound: boolean;
+  hasWaitedThisRound: boolean;
+  isDefending: boolean;
+  isClone?: boolean;
+  isSummoned?: boolean;
+  /** Archangel once-per-battle resurrection tracking. */
+  resurrectionUsed?: boolean;
+  statusEffects: ActiveStatusEffect[];
+  attackBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
+  moraleBonus: number;
+  luckBonus: number;
+}
+
+export type WallSectionId =
+  | 'upper_wall'
+  | 'upper_mid_wall'
+  | 'gate'
+  | 'lower_mid_wall'
+  | 'lower_wall';
+
+export interface WallSectionState {
+  id: WallSectionId;
+  hex: HexCoord;
+  hp: number;
+  maxHp: number;
+  state: 'intact' | 'damaged' | 'destroyed';
+}
+
+export interface ArrowTowerState {
+  id: 'keep' | 'upper_tower' | 'lower_tower';
+  hex: HexCoord;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  minDamage: number;
+  maxDamage: number;
+}
+
+export interface SiegeState {
+  fortificationLevel: 'fort' | 'citadel' | 'castle';
+  townFaction: FactionId;
+  walls: Record<WallSectionId, WallSectionState>;
+  hasMoat: boolean;
+  moatHexes: HexCoord[];
+  moatDamage: number;
+  drawbridgeOpen: boolean;
+  arrowTowers: ArrowTowerState[];
+  catapultAlive: boolean;
+  catapultHp: number;
+  catapultShotsPerRound: number;
+}
+
+export interface CombatObstacle {
+  id: string;
+  kind: 'rock' | 'tree' | 'quicksand' | 'land_mine' | 'force_field' | 'fire_wall';
+  hexes: HexCoord[];
+  blocksMovement: boolean;
+  blocksLineOfSight?: boolean;
+  ownerSide?: CombatSide;
+  remainingRounds?: number;
+  damage?: number;
+}
+
+export interface CombatLogEntry {
+  id: string;
+  round: number;
+  text: string;
+  kind: 'attack' | 'spell' | 'morale' | 'luck' | 'ability' | 'siege' | 'system';
+}
+
+export interface CombatOutcome {
+  winner: CombatSide | 'draw';
+  reason: 'victory' | 'retreat' | 'surrender';
+  attackerLosses: ArmySlot[];
+  defenderLosses: ArmySlot[];
+  attackerXpGained: number;
+  defenderXpGained: number;
+  raisedUndead?: ArmySlot;
+  ransomPaid?: number;
+  artifactsCaptured: ArtifactId[];
+}
+
+export interface CombatState {
+  id: string;
+  terrain: TerrainType;
+  round: number;
+  phase: 'tactics' | 'active' | 'ended';
+  attackerPlayerId: string;
+  defenderPlayerId: string | null;
+  attackerHeroId: string | null;
+  defenderHeroId: string | null;
+  townId?: string;
+  neutralObjectId?: string;
+  units: CombatUnit[];
+  /** Ordered list of CombatUnit.id for the current round. */
+  turnOrder: string[];
+  activeUnitId: string | null;
+  attackerCastThisRound: boolean;
+  defenderCastThisRound: boolean;
+  obstacles: CombatObstacle[];
+  siege: SiegeState | null;
+  autoCombat: boolean;
+  log: CombatLogEntry[];
+  outcome: CombatOutcome | null;
+  surrenderCost?: number;
+}
+
+export interface CombatAction {
+  type:
+    | 'move'
+    | 'melee_attack'
+    | 'ranged_attack'
+    | 'cast_spell'
+    | 'wait'
+    | 'defend'
+    | 'archangel_resurrect'
+    | 'retreat'
+    | 'surrender'
+    | 'toggle_auto_combat';
+  unitId?: string;
+  targetHex?: HexCoord;
+  /** For melee attacks, the hex the attacker moves to before striking. */
+  attackFromHex?: HexCoord;
+  targetUnitId?: string;
+  spellId?: SpellId;
+}
+
+// -----------------------------------------------------------------------------
+// 9. Players, Calendar, GameState, Config, Persistence & Hall of Fame
+// -----------------------------------------------------------------------------
+
+export type PlayerType = 'human' | 'ai';
+export type AiPersona = 'warrior' | 'builder' | 'explorer';
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  color: PlayerColor;
+  faction: FactionId;
+  type: PlayerType;
+  team: number;
+  resources: ResourceBundle;
+  heroIds: string[];
+  townIds: string[];
+  mineIds: string[];
+  visitedKeymasterColors: BorderGuardColor[];
+  obelisksVisited: number;
+  /** Flat row-major FogState array (length = width * height) for surface (0) and underground (1). */
+  visibility: [FogState[], FogState[]];
+  eliminated: boolean;
+  /** Classic HoMM III 7-day countdown when a player owns zero towns. */
+  daysWithoutTown: number;
+  aiPersona?: AiPersona;
+}
+
+export interface GameDate {
+  /** Day of week: 1..7. */
+  day: number;
+  /** Week of month: 1..4. */
+  week: number;
+  /** Month: 1..N. */
+  month: number;
+  /** Total elapsed days (starts at 1). */
+  totalDays: number;
+}
+
+export interface NewGamePlayerConfig {
+  name: string;
+  color: PlayerColor;
+  faction: FactionId;
+  type: PlayerType;
+  team: number;
+  startingHeroTemplateId?: string;
+}
+
+export interface NewGameConfig {
+  mapTemplate: MapTemplateId;
+  mapSize: MapSizeId;
+  hasUnderground: boolean;
+  seed: number;
+  difficulty: DifficultyId;
+  resourceScarcity: ResourceScarcityId;
+  grailVictoryEnabled: boolean;
+  players: NewGamePlayerConfig[];
+}
+
+export type GameScreen =
+  | 'main_menu'
+  | 'new_game'
+  | 'adventure'
+  | 'town'
+  | 'combat'
+  | 'hall_of_fame';
+
+export type TurnPhase =
+  | 'player_turn'
+  | 'ai_turn'
+  | 'hotseat_handoff'
+  | 'game_over';
+
+export interface GameLogEntry {
+  id: string;
+  day: number;
+  playerId?: string;
+  text: string;
+  kind: 'info' | 'resource' | 'combat' | 'town' | 'hero' | 'quest' | 'warning';
+}
+
+export interface WeekEvent {
+  name: string;
+  description: string;
+  bonusCreatureId?: CreatureId;
+  bonusGrowth?: number;
+  isPlague?: boolean;
+}
+
+export interface GameVictoryState {
+  winnerPlayerId: string;
+  winnerName: string;
+  winnerFaction: FactionId;
+  reason: 'conquest' | 'grail';
+  baseScore: number;
+  finalScore: number;
+  rankCreatureId: CreatureId;
+  rankTitle: string;
+  totalDays: number;
+}
+
+export interface GameState {
+  schemaVersion: number;
+  id: string;
+  config: NewGameConfig;
+  date: GameDate;
+  currentPlayerIndex: number;
+  turnPhase: TurnPhase;
+  players: PlayerState[];
+  map: AdventureMap;
+  heroes: Record<string, HeroState>;
+  towns: Record<string, TownState>;
+  /** Unrecruited hero template IDs remaining in the global pool. */
+  heroPoolTemplateIds: string[];
+  activeHeroId: string | null;
+  activeTownId: string | null;
+  combat: CombatState | null;
+  victory: GameVictoryState | null;
+  currentWeekEvent: WeekEvent;
+  eventLog: GameLogEntry[];
+  /** Deterministic PRNG state for reproducible saves & combat/map rolls. */
+  rngState: number;
+}
+
+export interface SaveSlotMeta {
+  id: string;
+  name: string;
+  savedAt: string;
+  mapTemplate: MapTemplateId;
+  mapSize: MapSizeId;
+  difficulty: DifficultyId;
+  resourceScarcity: ResourceScarcityId;
+  date: GameDate;
+  currentPlayerName: string;
+  currentPlayerFaction: FactionId;
+  currentPlayerColor: PlayerColor;
+  isAutoSave?: boolean;
+}
+
+export interface SerializedGameState {
+  schemaVersion: number;
+  meta: SaveSlotMeta;
+  state: GameState;
+}
+
+export interface HallOfFameEntry {
+  id: string;
+  playerName: string;
+  faction: FactionId;
+  difficulty: DifficultyId;
+  resourceScarcity: ResourceScarcityId;
+  mapSize: MapSizeId;
+  victoryReason: 'conquest' | 'grail';
+  days: number;
+  townsOwned: number;
+  grailBuilt: boolean;
+  allEnemiesDefeated: boolean;
+  baseScore: number;
+  finalScore: number;
+  rankCreatureId: CreatureId;
+  rankTitle: string;
+  achievedAt: string;
+}
+
+// -----------------------------------------------------------------------------
+// 10. Audio Hook Contracts (aligned with src/audio)
+// -----------------------------------------------------------------------------
+
+export type MusicMood =
+  | 'menu'
+  | 'adventure_castle'
+  | 'adventure_necropolis'
+  | 'town_castle'
+  | 'town_necropolis'
+  | 'combat_castle'
+  | 'combat_necropolis'
+  | 'victory'
+  | 'defeat';
+
+/** Alias for MusicMood. */
+export type MusicTheme = MusicMood;
+
+export type SfxName =
+  | 'click'
+  | 'hover'
+  | 'path_plot'
+  | 'horse_step'
+  | 'boat_sail'
+  | 'pickup_resource'
+  | 'pickup_treasure'
+  | 'build_structure'
+  | 'recruit_unit'
+  | 'new_day'
+  | 'new_week'
+  | 'level_up'
+  | 'spell_cast'
+  | 'spell_buff'
+  | 'spell_damage'
+  | 'sword_hit'
+  | 'arrow_shoot'
+  | 'undead_hit'
+  | 'dragon_breath'
+  | 'unit_die'
+  | 'morale_good'
+  | 'morale_bad'
+  | 'luck_good'
+  | 'siege_catapult'
+  | 'combat_start'
+  | 'combat_win'
+  | 'combat_lose'
+  | 'portal'
+  | 'dig_grail'
+  | 'error';
+
+/** Alias for SfxName. */
+export type SfxId = SfxName;
+
+export interface AudioSettings {
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  muted: boolean;
+}
+
+export type AudioCue =
+  | { type: 'music'; theme: MusicTheme }
+  | { type: 'sfx'; sfx: SfxId };
+
+export interface AudioController {
+  unlock(): Promise<boolean>;
+  setMood(mood: MusicMood | null): void;
+  getCurrentMood(): MusicMood | null;
+  playSfx(name: SfxName): void;
+  updateSettings(partial: Partial<AudioSettings>): AudioSettings;
+  getSettings(): AudioSettings;
+  isUnlocked(): boolean;
+  dispose(): void;
+}
