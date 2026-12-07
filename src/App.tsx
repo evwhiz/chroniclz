@@ -1,28 +1,2036 @@
-// Placeholder root component created by @architect so tsc & vite build pass.
-// @ui will replace this file with the full game shell.
-import { DIFFICULTY_ORDER, FACTIONS, MAP_SIZE_ORDER } from '@/core';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import './ui/ui.css';
+import {
+  DIFFICULTY_CONFIGS,
+  RESOURCE_SCARCITY_CONFIGS,
+  type ArtifactSlot,
+  type AudioSettings,
+  type BuildingId,
+  type CreatureId,
+  type GameState,
+  type HallOfFameEntry,
+  type HexCoord,
+  type MapCoord,
+  type MapLayer,
+  type MusicMood,
+  type NewGameConfig,
+  type ResourceType,
+  type SaveSlotMeta,
+  type SecondarySkillId,
+  type SfxName,
+  type SpellId,
+  type WarMachineType,
+} from './core';
+import {
+  ARTIFACTS,
+  CREATURES,
+  HEROES,
+  SECONDARY_SKILLS,
+  SPELLS,
+  getFactionBuildings,
+} from './data';
+import { findPath, updateFogOfWar } from './map';
+import {
+  buildShip,
+  buildStructure,
+  buySpellbook,
+  buyWarMachine,
+  canUnitShoot,
+  castAdventureSpell,
+  completeCombatAndAwardXp,
+  confirmHotseatHandoff,
+  countPlayerMarketplaces,
+  createNewGame,
+  deleteSaveSlot,
+  digForGrail,
+  endTurn,
+  equipArtifact,
+  evaluateVictory,
+  exportSaveJson,
+  getHallOfFame,
+  getMarketplaceRate,
+  getReachableHexes,
+  hireHeroAtTavern,
+  importSaveJson,
+  interactWithObject,
+  listSaveSlots,
+  loadGameFromSlot,
+  moveHeroAlongPath,
+  performCombatAction,
+  recordVictoryToHallOfFame,
+  recruitCreature,
+  resolveChestChoice,
+  resolveDiplomacyChoice,
+  resolveLevelUp,
+  runAiTurn,
+  saveAutosave,
+  saveGameToSlot,
+  splitArmyStack,
+  stepAutoCombat,
+  swapArmySlots,
+  swapTownHeroes,
+  tradeMarketResource,
+  transferTownArmy,
+  transformSkeletons,
+  unequipArtifact,
+  upgradeCreatureInTown,
+  type AdventurePrompt,
+} from './engine';
+import {
+  AdventureCanvasController,
+  CombatCanvasController,
+  TownCanvasController,
+  getArtifactIconUrl,
+  getBuildingIconUrl,
+  getCreaturePortraitUrl,
+  getHeroPortraitUrl,
+  getSpellIconUrl,
+  minimapClientToTile,
+  renderMinimap,
+  type CameraViewport,
+  type SpellPreviewSpec,
+} from './renderer';
+import { audioEngine, ALL_SFX_NAMES } from './audio';
+import {
+  AdventureHud,
+  CombatOverlay,
+  DiplomacyModal,
+  HallOfFameModal,
+  HeroModal,
+  HotseatHandoffModal,
+  InfoPromptModal,
+  KingdomOverviewModal,
+  LevelUpModal,
+  ObeliskPuzzleModal,
+  PauseMenuModal,
+  RightClickInspectTooltip,
+  SaveLoadModal,
+  SpellbookModal,
+  StartScreen,
+  TownModal,
+  TownPortalModal,
+  TreasureChestModal,
+  VictoryDefeatModal,
+  getSpellMasteryForHero,
+  useHotkeys,
+  type InspectTooltipData,
+  type TownTabId,
+  type UiAssetResolver,
+} from './ui';
 
-export default function App() {
+const VALID_SFX_SET = new Set<string>(ALL_SFX_NAMES);
+
+function playSfxSafe(name?: string | null): void {
+  if (!name) return;
+  if (VALID_SFX_SET.has(name)) {
+    audioEngine.playSfx(name as SfxName);
+  }
+}
+
+function mapBuildingToTownTab(buildingId: BuildingId): TownTabId {
+  if (buildingId.startsWith('mage_guild_')) return 'mage_guild';
+  if (buildingId === 'marketplace' || buildingId === 'resource_silo') return 'marketplace';
+  if (buildingId === 'tavern') return 'tavern';
+  if (buildingId === 'blacksmith') return 'blacksmith';
+  if (buildingId === 'shipyard') return 'shipyard';
+  if (buildingId === 'skeleton_transformer') return 'transformer';
+  if (buildingId.startsWith('dwelling_')) return 'recruit';
+  return 'build';
+}
+
+export function App(): React.ReactElement {
+  // Core GameState (mutable engine state wrapped with revision counter for React sync)
+  const gameRef = useRef<GameState | null>(null);
+  const [rev, setRev] = useState(0);
+  const bump = useCallback(() => setRev((r) => r + 1), []);
+
+  // View / Modal state
+  const [currentLayer, setCurrentLayer] = useState<MapLayer>(0);
+  const [openTownId, setOpenTownId] = useState<string | null>(null);
+  const [townTab, setTownTab] = useState<TownTabId>('build');
+  const [openHeroId, setOpenHeroId] = useState<string | null>(null);
+  const [spellbookOpen, setSpellbookOpen] = useState(false);
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
+  const [hofOpen, setHofOpen] = useState(false);
+  const [kingdomOpen, setKingdomOpen] = useState(false);
+  const [puzzleOpen, setPuzzleOpen] = useState(false);
+  const [townPortalOpen, setTownPortalOpen] = useState(false);
+  const [pendingDimensionDoor, setPendingDimensionDoor] = useState(false);
+  const [selectedCombatSpellId, setSelectedCombatSpellId] = useState<SpellId | null>(null);
+  const [activePrompt, setActivePrompt] = useState<AdventurePrompt | null>(null);
+  const [inspectTooltip, setInspectTooltip] = useState<InspectTooltipData | null>(null);
+
+  // Persistence caches
+  const [saveSlots, setSaveSlots] = useState<SaveSlotMeta[]>([]);
+  const [hofEntries, setHofEntries] = useState<HallOfFameEntry[]>([]);
+  const victoryRecordedRef = useRef<string | null>(null);
+
+  // Audio settings state
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
+    audioEngine.getSettings(),
+  );
+
+  // Pointer position tracking (used for right-click inspect popover placement)
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 300, y: 200 });
+
+  // Canvas Hosts (callback-ref state guarantees mount effects always fire) & PixiJS Controllers
+  const [adventureHostEl, setAdventureHostEl] = useState<HTMLDivElement | null>(null);
+  const adventureControllerRef = useRef<AdventureCanvasController | null>(null);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraViewportRef = useRef<CameraViewport | null>(null);
+
+  const [townHostEl, setTownHostEl] = useState<HTMLDivElement | null>(null);
+  const townControllerRef = useRef<TownCanvasController | null>(null);
+
+  const [combatHostEl, setCombatHostEl] = useState<HTMLDivElement | null>(null);
+  const combatControllerRef = useRef<CombatCanvasController | null>(null);
+
+  const isMovingHeroRef = useRef(false);
+
+  // Memoized HD Painterly Asset URL Resolver for React UI
+  const assets: UiAssetResolver = useMemo(
+    () => ({
+      getCreaturePortraitUrl: (creatureId) => getCreaturePortraitUrl(creatureId),
+      getHeroPortraitUrl: (templateId, faction) => {
+        const tpl = HEROES[templateId];
+        return getHeroPortraitUrl(templateId, faction, tpl?.portraitPalette);
+      },
+      getArtifactIconUrl: (artifactId) => {
+        const art = ARTIFACTS[artifactId];
+        return getArtifactIconUrl(artifactId, art?.slotType, art?.rarity);
+      },
+      getSpellIconUrl: (spellId) => {
+        const sp = SPELLS[spellId as SpellId];
+        return getSpellIconUrl(spellId as SpellId, sp?.school);
+      },
+      getBuildingIconUrl: (buildingId, faction) =>
+        getBuildingIconUrl(buildingId as BuildingId, faction),
+    }),
+    [],
+  );
+
+  // Snapshot for current render
+  const game = gameRef.current;
+  const currentPlayer = game
+    ? game.players[game.currentPlayerIndex] ?? game.players[0]
+    : null;
+  const activeHero =
+    game && game.activeHeroId ? game.heroes[game.activeHeroId] ?? null : null;
+  const openTown = game && openTownId ? game.towns[openTownId] ?? null : null;
+  const openHero = game && openHeroId ? game.heroes[openHeroId] ?? null : null;
+  const combat = game?.combat ?? null;
+
+  // Refresh saved slots & Hall of Fame on mount
+  const refreshPersistence = useCallback(async () => {
+    try {
+      const [slots, hof] = await Promise.all([listSaveSlots(), getHallOfFame()]);
+      setSaveSlots(slots);
+      setHofEntries(hof);
+    } catch {
+      // Safe fallback in restricted environments
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPersistence();
+  }, [refreshPersistence]);
+
+  // Track pointer position globally & unlock Web Audio on first user gesture
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      pointerPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+    const onFirstGesture = () => {
+      void audioEngine.unlock();
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onFirstGesture, { once: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+    };
+  }, []);
+
+  // Audio Mood synchronization across Menu / Adventure / Town / Combat / Victory / Defeat
+  useEffect(() => {
+    let mood: MusicMood = 'menu';
+    if (game) {
+      if (game.victory) {
+        const winner = game.players.find((p) => p.id === game.victory?.winnerPlayerId);
+        mood = winner?.type === 'human' ? 'victory' : 'defeat';
+      } else if (game.combat) {
+        const attacker = game.players.find((p) => p.id === game.combat?.attackerPlayerId);
+        const f = attacker?.faction ?? currentPlayer?.faction ?? 'castle';
+        mood = f === 'necropolis' ? 'combat_necropolis' : 'combat_castle';
+      } else if (openTown) {
+        mood = openTown.faction === 'necropolis' ? 'town_necropolis' : 'town_castle';
+      } else {
+        const f = currentPlayer?.faction ?? 'castle';
+        mood = f === 'necropolis' ? 'adventure_necropolis' : 'adventure_castle';
+      }
+    }
+    audioEngine.setMood(mood);
+  }, [game, game?.victory, game?.combat, openTown, currentPlayer?.faction, rev]);
+
+  // Record Victory into Hall of Fame once per game victory
+  useEffect(() => {
+    if (!game?.victory) return;
+    const key = `${game.id}_${game.victory.totalDays}_${game.victory.winnerPlayerId}`;
+    if (victoryRecordedRef.current === key) return;
+    victoryRecordedRef.current = key;
+    void recordVictoryToHallOfFame(game).then(() => refreshPersistence());
+  }, [game, game?.victory, refreshPersistence, rev]);
+
+  const handleUpdateAudio = useCallback((partial: Partial<AudioSettings>) => {
+    const updated = audioEngine.updateSettings(partial);
+    setAudioSettings({ ...updated });
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const curr = audioEngine.getSettings();
+    const updated = audioEngine.updateSettings({ muted: !curr.muted });
+    setAudioSettings({ ...updated });
+  }, []);
+
+  // Helper: sync AdventureCanvas & Minimap
+  const syncAdventureViews = useCallback(
+    (state: GameState, layerOverride?: MapLayer) => {
+      const layer = layerOverride ?? currentLayer;
+      const viewer = state.players[state.currentPlayerIndex] ?? state.players[0];
+      const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+      const plannedPath =
+        hero && hero.alive && hero.ownerId === viewer?.id ? hero.plannedPath ?? [] : [];
+
+      if (adventureControllerRef.current) {
+        adventureControllerRef.current.updateState(state, {
+          activeLayer: layer,
+          viewerPlayerId: viewer?.id,
+          plannedPath,
+        });
+      }
+      if (minimapCanvasRef.current) {
+        renderMinimap(minimapCanvasRef.current, state, {
+          layer,
+          viewerPlayerId: viewer?.id,
+          viewport:
+            cameraViewportRef.current ??
+            adventureControllerRef.current?.getViewport() ??
+            null,
+        });
+      }
+    },
+    [currentLayer],
+  );
+
+  // Helper: inspect any pending level ups for current human player
+  const checkPendingLevelUps = useCallback((state: GameState) => {
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp || cp.type !== 'human') return;
+    for (const hid of cp.heroIds) {
+      const h = state.heroes[hid];
+      if (h && h.alive && h.pendingLevelUps && h.pendingLevelUps.length > 0) {
+        setActivePrompt({ kind: 'level_up', choice: h.pendingLevelUps[0] });
+        return;
+      }
+    }
+  }, []);
+
+  // Handle adventure prompt returned by engine
+  const handleAdventurePrompt = useCallback(
+    (state: GameState, prompt?: AdventurePrompt) => {
+      if (!prompt) {
+        checkPendingLevelUps(state);
+        return;
+      }
+      if (prompt.kind === 'enter_town') {
+        setOpenTownId(prompt.townId);
+        setTownTab('build');
+        return;
+      }
+      if (prompt.kind === 'level_up') {
+        playSfxSafe('level_up');
+      }
+      setActivePrompt(prompt);
+    },
+    [checkPendingLevelUps],
+  );
+
+  // Move active hero along its plotted plannedPath with animation
+  const handleMoveActiveHero = useCallback(async () => {
+    const state = gameRef.current;
+    if (!state || isMovingHeroRef.current || state.combat || state.turnPhase !== 'player_turn') {
+      return;
+    }
+    const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    if (!hero || !hero.alive || !hero.plannedPath || hero.plannedPath.length === 0) {
+      return;
+    }
+
+    isMovingHeroRef.current = true;
+    setInspectTooltip(null);
+    const startCoord = { ...hero.coord };
+    const prevPlanned = [...hero.plannedPath];
+
+    try {
+      const res = moveHeroAlongPath(state, hero.id);
+      playSfxSafe(res.sfx ?? (res.stepsMoved > 0 ? 'horse_step' : 'error'));
+
+      // Hold newly triggered combat until adventure movement animation finishes
+      // so CombatOverlay mounts cleanly in one atomic transition.
+      const deferredCombat = res.combatStarted ? state.combat : null;
+      if (deferredCombat) {
+        state.combat = null;
+      }
+
+      // Animate visual hero path on AdventureCanvas if steps moved on same layer
+      if (
+        res.stepsMoved > 0 &&
+        adventureControllerRef.current &&
+        hero.coord.layer === startCoord.layer
+      ) {
+        const animCoords: MapCoord[] = [
+          startCoord,
+          ...prevPlanned
+            .slice(0, res.stepsMoved)
+            .filter((c) => c.layer === startCoord.layer),
+        ];
+        if (animCoords.length >= 2) {
+          await adventureControllerRef.current.animateHeroMove(
+            hero.id,
+            animCoords,
+            105,
+          );
+        }
+      }
+
+      if (deferredCombat) {
+        state.combat = deferredCombat;
+      }
+
+      // Switch visible layer if hero traversed a Subterranean Gate
+      if (hero.coord.layer !== currentLayer) {
+        setCurrentLayer(hero.coord.layer);
+        adventureControllerRef.current?.setLayer(hero.coord.layer);
+      }
+
+      adventureControllerRef.current?.centerOnTile(hero.coord.x, hero.coord.y, false);
+
+      if (res.combatStarted) {
+        playSfxSafe('combat_start');
+        setSelectedCombatSpellId(null);
+      } else if (res.message && res.stepsMoved > 0) {
+        adventureControllerRef.current?.showFloatingText(hero.coord, res.message);
+      }
+
+      handleAdventurePrompt(state, res.prompt);
+      evaluateVictory(state);
+      bump();
+    } finally {
+      isMovingHeroRef.current = false;
+    }
+  }, [bump, currentLayer, handleAdventurePrompt]);
+
+  // Ref for latest tile click handler (avoid remounting PixiJS when state updates)
+  const tileClickHandlerRef = useRef<(coord: MapCoord, button: 'left' | 'right') => void>(() => {});
+  tileClickHandlerRef.current = (coord: MapCoord, button: 'left' | 'right') => {
+    const state = gameRef.current;
+    if (!state || state.combat || state.turnPhase !== 'player_turn') return;
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp || cp.type !== 'human') return;
+
+    const tile = state.map.layers[coord.layer]?.[coord.y]?.[coord.x];
+    if (!tile) return;
+
+    if (button === 'right') {
+      const fogIdx = coord.y * state.map.width + coord.x;
+      const fogState = cp.visibility[coord.layer]?.[fogIdx] ?? 0;
+      const obj = tile.objectId ? state.map.objects[tile.objectId] ?? null : null;
+      const heroOnTile =
+        Object.values(state.heroes).find(
+          (h) =>
+            h.alive &&
+            !h.garrisonedTownId &&
+            h.coord.layer === coord.layer &&
+            h.coord.x === coord.x &&
+            h.coord.y === coord.y,
+        ) ?? null;
+      const townOnTile =
+        obj?.type === 'town' && obj.data.townId
+          ? state.towns[obj.data.townId] ?? null
+          : Object.values(state.towns).find(
+              (t) =>
+                t.coord.layer === coord.layer &&
+                t.coord.x === coord.x &&
+                t.coord.y === coord.y,
+            ) ?? null;
+      const ownerId = heroOnTile?.ownerId ?? townOnTile?.ownerId ?? obj?.ownerId ?? null;
+      const owner = ownerId ? state.players.find((p) => p.id === ownerId) ?? null : null;
+
+      setInspectTooltip({
+        screenX: pointerPosRef.current.x,
+        screenY: pointerPosRef.current.y,
+        tile,
+        object: obj,
+        hero: heroOnTile,
+        town: townOnTile,
+        owner,
+        fogState,
+      });
+      return;
+    }
+
+    // Left click dismisses tooltip
+    setInspectTooltip(null);
+
+    // If casting Dimension Door adventure spell, teleport to clicked tile!
+    if (pendingDimensionDoor && state.activeHeroId) {
+      const res = castAdventureSpell(state, state.activeHeroId, 'dimension_door', {
+        targetCoord: coord,
+      });
+      playSfxSafe(res.sfx ?? (res.ok ? 'portal' : 'error'));
+      setPendingDimensionDoor(false);
+      if (res.ok) {
+        adventureControllerRef.current?.centerOnTile(coord.x, coord.y, false);
+        adventureControllerRef.current?.showFloatingText(coord, 'Dimension Door!', '#93c5fd');
+      } else {
+        setActivePrompt({ kind: 'info', title: 'Dimension Door', message: res.message });
+      }
+      bump();
+      return;
+    }
+
+    // Clicking own hero selects it
+    const clickedFriendlyHero = Object.values(state.heroes).find(
+      (h) =>
+        h.alive &&
+        !h.garrisonedTownId &&
+        h.ownerId === cp.id &&
+        h.coord.layer === coord.layer &&
+        h.coord.x === coord.x &&
+        h.coord.y === coord.y,
+    );
+    if (clickedFriendlyHero && clickedFriendlyHero.id !== state.activeHeroId) {
+      state.activeHeroId = clickedFriendlyHero.id;
+      playSfxSafe('click');
+      bump();
+      return;
+    }
+
+    // Clicking own town opens town screen if hero is already there or no active hero
+    const clickedOwnedTown = Object.values(state.towns).find(
+      (t) =>
+        t.ownerId === cp.id &&
+        t.coord.layer === coord.layer &&
+        Math.abs(t.coord.x - coord.x) <= 1 &&
+        Math.abs(t.coord.y - coord.y) <= 1 &&
+        (tile.objectId === t.id ||
+          (t.coord.x === coord.x && t.coord.y === coord.y)),
+    );
+    const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    if (
+      clickedOwnedTown &&
+      (!hero ||
+        (hero.coord.x === clickedOwnedTown.coord.x &&
+          hero.coord.y === clickedOwnedTown.coord.y &&
+          hero.coord.layer === clickedOwnedTown.coord.layer))
+    ) {
+      state.activeTownId = clickedOwnedTown.id;
+      setOpenTownId(clickedOwnedTown.id);
+      setTownTab('build');
+      playSfxSafe('click');
+      bump();
+      return;
+    }
+
+    if (!hero || !hero.alive) return;
+
+    // Clicking the hero's own tile revisits object under hero
+    if (
+      hero.coord.layer === coord.layer &&
+      hero.coord.x === coord.x &&
+      hero.coord.y === coord.y
+    ) {
+      if (tile.objectId && state.map.objects[tile.objectId]) {
+        const res = interactWithObject(state, hero, state.map.objects[tile.objectId]);
+        playSfxSafe(res.sfx);
+        handleAdventurePrompt(state, res.prompt);
+        bump();
+      }
+      return;
+    }
+
+    // Classic HoMM III: if clicking same destination as current planned path -> move!
+    const existingPath = hero.plannedPath ?? [];
+    const lastStep = existingPath[existingPath.length - 1];
+    if (
+      lastStep &&
+      lastStep.layer === coord.layer &&
+      lastStep.x === coord.x &&
+      lastStep.y === coord.y
+    ) {
+      void handleMoveActiveHero();
+      return;
+    }
+
+    // Otherwise plot new A* path
+    const result = findPath(state, hero, coord);
+    if (result.reachable && result.coords.length > 0) {
+      hero.plannedPath = result.coords;
+      playSfxSafe('path_plot');
+      bump();
+    } else {
+      hero.plannedPath = [];
+      playSfxSafe('error');
+      bump();
+    }
+  };
+
+  // Mount AdventureCanvasController whenever a game is active & host mounts
+  const hasGame = Boolean(game);
+  useEffect(() => {
+    if (!hasGame || !adventureHostEl) return;
+
+    const controller = new AdventureCanvasController({
+      onTileClick: (coord, button) => tileClickHandlerRef.current(coord, button),
+      onCameraChange: (vp) => {
+        cameraViewportRef.current = vp;
+        const st = gameRef.current;
+        if (st && minimapCanvasRef.current) {
+          const viewer = st.players[st.currentPlayerIndex] ?? st.players[0];
+          renderMinimap(minimapCanvasRef.current, st, {
+            layer: vp.layer,
+            viewerPlayerId: viewer?.id,
+            viewport: vp,
+          });
+        }
+      },
+    });
+    adventureControllerRef.current = controller;
+
+    let cancelled = false;
+    void controller
+      .mount(adventureHostEl)
+      .then(() => {
+        if (cancelled) return;
+        const st = gameRef.current;
+        if (!st) return;
+        const activeH = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
+        const activeT = st.activeTownId ? st.towns[st.activeTownId] : null;
+        const startCoord = activeH?.coord ?? activeT?.coord ?? { x: 8, y: 8, layer: 0 as MapLayer };
+        setCurrentLayer(startCoord.layer);
+        controller.setLayer(startCoord.layer);
+        syncAdventureViews(st, startCoord.layer);
+        controller.centerOnTile(startCoord.x, startCoord.y, true);
+      })
+      .catch((err) => {
+        console.error('[AdventureCanvas] mount failed:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.destroy();
+      if (adventureControllerRef.current === controller) {
+        adventureControllerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasGame, adventureHostEl]);
+
+  // Sync AdventureCanvas & Minimap on state/layer revisions
+  useEffect(() => {
+    if (!game) return;
+    syncAdventureViews(game, currentLayer);
+  }, [game, rev, currentLayer, syncAdventureViews]);
+
+  // Mount TownCanvasController when TownModal is open & host mounts
+  useEffect(() => {
+    if (!openTownId || !townHostEl || !gameRef.current) return;
+    const controller = new TownCanvasController({
+      onBuildingClick: (buildingId) => {
+        playSfxSafe('click');
+        setTownTab(mapBuildingToTownTab(buildingId));
+      },
+    });
+    townControllerRef.current = controller;
+
+    let cancelled = false;
+    void controller
+      .mount(townHostEl)
+      .then(() => {
+        if (cancelled) return;
+        const town = gameRef.current?.towns[openTownId];
+        if (town) controller.updateTown(town);
+      })
+      .catch((err) => {
+        console.error('[TownCanvas] mount failed:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.destroy();
+      if (townControllerRef.current === controller) {
+        townControllerRef.current = null;
+      }
+    };
+  }, [openTownId, townHostEl]);
+
+  // Keep TownCanvas updated when structures are built
+  useEffect(() => {
+    if (openTown && townControllerRef.current) {
+      townControllerRef.current.updateTown(openTown);
+    }
+  }, [openTown, rev]);
+
+  // Determine if human controls current combat unit
+  const isHumanCombatTurn = useMemo(() => {
+    if (!game || !combat || combat.phase !== 'active') return false;
+    const unit = combat.units.find((u) => u.id === combat.activeUnitId);
+    if (!unit) return false;
+    const sidePlayerId =
+      unit.side === 'attacker' ? combat.attackerPlayerId : combat.defenderPlayerId;
+    if (!sidePlayerId) return false;
+    const p = game.players.find((pl) => pl.id === sidePlayerId);
+    return p?.type === 'human';
+  }, [game, combat, rev]);
+
+  // Combat hex click handler ref
+  const combatClickHandlerRef = useRef<
+    (hex: HexCoord, attackFromHex?: HexCoord, targetUnitId?: string) => void
+  >(() => {});
+  combatClickHandlerRef.current = (hex, attackFromHex, targetUnitId) => {
+    const state = gameRef.current;
+    if (!state || !state.combat || state.combat.phase !== 'active' || state.combat.autoCombat) {
+      return;
+    }
+    if (!isHumanCombatTurn) return;
+
+    const c = state.combat;
+    const activeUnit = c.units.find((u) => u.id === c.activeUnitId);
+    if (!activeUnit) return;
+
+    // 1. Casting armed spell
+    if (selectedCombatSpellId) {
+      const res = performCombatAction(state, {
+        type: 'cast_spell',
+        spellId: selectedCombatSpellId,
+        targetHex: hex,
+        targetUnitId,
+      });
+      playSfxSafe(res.sfx ?? (res.ok ? 'spell_cast' : 'error'));
+      if (res.ok) {
+        void combatControllerRef.current?.animateSpellCast(
+          selectedCombatSpellId,
+          [hex],
+          activeUnit.side,
+        );
+        setSelectedCombatSpellId(null);
+        bump();
+      }
+      return;
+    }
+
+    // 2. Attacking an enemy unit
+    if (targetUnitId) {
+      const target = c.units.find((u) => u.id === targetUnitId);
+      if (target && target.side !== activeUnit.side && target.count > 0) {
+        const shooterReady = canUnitShoot(c, activeUnit);
+        const beforeCount = target.count;
+        const actionType = shooterReady ? 'ranged_attack' : 'melee_attack';
+        const res = performCombatAction(state, {
+          type: actionType,
+          unitId: activeUnit.id,
+          targetUnitId: target.id,
+          targetHex: hex,
+          attackFromHex,
+        });
+        playSfxSafe(res.sfx ?? (shooterReady ? 'arrow_shoot' : 'sword_hit'));
+        if (res.ok) {
+          const kills = Math.max(0, beforeCount - target.count);
+          if (kills > 0) {
+            combatControllerRef.current?.showFloatingDamage(
+              target.hex,
+              `-${kills}`,
+              '#f87171',
+            );
+          }
+          if (res.ended) {
+            playSfxSafe(res.outcome?.winner === 'attacker' ? 'combat_win' : 'combat_lose');
+          }
+          bump();
+        }
+        return;
+      }
+    }
+
+    // 3. Moving to a reachable hex
+    const res = performCombatAction(state, {
+      type: 'move',
+      unitId: activeUnit.id,
+      targetHex: hex,
+    });
+    if (res.ok) {
+      playSfxSafe(res.sfx ?? 'horse_step');
+      bump();
+    }
+  };
+
+  // Mount CombatCanvasController when combat starts & host mounts
+  const combatId = combat?.id ?? null;
+  useEffect(() => {
+    if (!combatId || !combatHostEl || !gameRef.current?.combat) return;
+    const controller = new CombatCanvasController({
+      onHexClick: (hex, attackFromHex, targetUnitId) =>
+        combatClickHandlerRef.current(hex, attackFromHex, targetUnitId),
+    });
+    combatControllerRef.current = controller;
+
+    let cancelled = false;
+    void controller
+      .mount(combatHostEl)
+      .then(() => {
+        if (cancelled || !gameRef.current?.combat) return;
+        const st = gameRef.current;
+        const c = st.combat!;
+        const active = c.units.find((u) => u.id === c.activeUnitId);
+        const sidePlayerId = active
+          ? active.side === 'attacker'
+            ? c.attackerPlayerId
+            : c.defenderPlayerId
+          : null;
+        const humanActive = Boolean(
+          sidePlayerId &&
+            st.players.find((pl) => pl.id === sidePlayerId)?.type === 'human',
+        );
+        controller.updateState(c, {
+          reachableHexes:
+            humanActive && !c.autoCombat && active
+              ? getReachableHexes(st, c, active.id)
+              : [],
+          activeUnitCanShoot: active ? canUnitShoot(c, active) : false,
+        });
+      })
+      .catch((err) => {
+        console.error('[CombatCanvas] mount failed:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.destroy();
+      if (combatControllerRef.current === controller) {
+        combatControllerRef.current = null;
+      }
+    };
+  }, [combatId, combatHostEl]);
+
+  // Keep CombatCanvas synced with combat state, reachable hexes & spell preview
+  useEffect(() => {
+    if (!game || !combat || !combatControllerRef.current) return;
+    const active = combat.units.find((u) => u.id === combat.activeUnitId);
+    const reachable =
+      isHumanCombatTurn && !combat.autoCombat && active && !selectedCombatSpellId
+        ? getReachableHexes(game, combat, active.id)
+        : [];
+    const activeHeroForSpell =
+      active?.side === 'attacker'
+        ? combat.attackerHeroId
+          ? game.heroes[combat.attackerHeroId]
+          : null
+        : combat.defenderHeroId
+          ? game.heroes[combat.defenderHeroId]
+          : null;
+    const spellDef = selectedCombatSpellId ? SPELLS[selectedCombatSpellId] : null;
+    const spellPreview: SpellPreviewSpec | null = spellDef
+      ? {
+          spellId: spellDef.id,
+          targetType: spellDef.targetType,
+          aoeRadius:
+            spellDef.scaling[getSpellMasteryForHero(activeHeroForSpell, spellDef)]
+              .aoeRadius,
+        }
+      : null;
+
+    combatControllerRef.current.updateState(combat, {
+      reachableHexes: reachable,
+      activeUnitCanShoot: active ? canUnitShoot(combat, active) : false,
+      spellPreview,
+    });
+  }, [game, combat, rev, isHumanCombatTurn, selectedCombatSpellId]);
+
+  // Automated combat step runner (Auto-Combat or AI/Neutral side)
+  useEffect(() => {
+    if (!game || !combat || combat.phase !== 'active') return;
+    const shouldStepAi = combat.autoCombat || !isHumanCombatTurn;
+    if (!shouldStepAi) return;
+
+    const timer = window.setTimeout(() => {
+      const st = gameRef.current;
+      if (!st || !st.combat || st.combat.phase !== 'active') return;
+      const res = stepAutoCombat(st);
+      if (res.sfx) playSfxSafe(res.sfx);
+      if (res.ended) {
+        playSfxSafe(res.outcome?.winner === 'attacker' ? 'combat_win' : 'combat_lose');
+      }
+      bump();
+    }, 320);
+
+    return () => window.clearTimeout(timer);
+  }, [game, combat, isHumanCombatTurn, rev, bump]);
+
+  // AI Turn Runner on Adventure Map
+  useEffect(() => {
+    if (!game || game.combat || game.victory || game.turnPhase !== 'ai_turn') return;
+
+    const timer = window.setTimeout(() => {
+      const st = gameRef.current;
+      if (!st || st.combat || st.victory || st.turnPhase !== 'ai_turn') return;
+      runAiTurn(st);
+      const endRes = endTurn(st);
+      if (endRes.dayAdvanced) {
+        playSfxSafe(st.date.day === 1 ? 'new_week' : 'new_day');
+        void saveAutosave(st).then(() => refreshPersistence());
+      }
+      if (endRes.victory) {
+        playSfxSafe('combat_win');
+      }
+      // Center on next human hero if it's now a human's turn
+      const nextP = st.players[st.currentPlayerIndex];
+      if (nextP?.type === 'human') {
+        const h = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
+        if (h) {
+          setCurrentLayer(h.coord.layer);
+          adventureControllerRef.current?.setLayer(h.coord.layer);
+          adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, false);
+        }
+      }
+      bump();
+    }, 280);
+
+    return () => window.clearTimeout(timer);
+  }, [game, game?.turnPhase, game?.combat, game?.victory, rev, bump, refreshPersistence]);
+
+  // ---------------------------------------------------------------------------
+  // Game Lifecycle Handlers
+  // ---------------------------------------------------------------------------
+
+  const handleStartGame = useCallback(
+    (config: NewGameConfig) => {
+      const nextState = createNewGame(config);
+      gameRef.current = nextState;
+      victoryRecordedRef.current = null;
+      setOpenTownId(null);
+      setOpenHeroId(null);
+      setSpellbookOpen(false);
+      setPauseOpen(false);
+      setSaveLoadMode(null);
+      setHofOpen(false);
+      setKingdomOpen(false);
+      setPuzzleOpen(false);
+      setActivePrompt(null);
+      setInspectTooltip(null);
+      setSelectedCombatSpellId(null);
+      setPendingDimensionDoor(false);
+      setCurrentLayer(0);
+      playSfxSafe('new_day');
+      void saveAutosave(nextState).then(() => refreshPersistence());
+      bump();
+    },
+    [bump, refreshPersistence],
+  );
+
+  const handleReturnToMenu = useCallback(() => {
+    gameRef.current = null;
+    setOpenTownId(null);
+    setOpenHeroId(null);
+    setSpellbookOpen(false);
+    setPauseOpen(false);
+    setSaveLoadMode(null);
+    setKingdomOpen(false);
+    setPuzzleOpen(false);
+    setActivePrompt(null);
+    setInspectTooltip(null);
+    setSelectedCombatSpellId(null);
+    setPendingDimensionDoor(false);
+    bump();
+  }, [bump]);
+
+  const handleEndTurn = useCallback(() => {
+    const state = gameRef.current;
+    if (!state || state.combat || state.turnPhase !== 'player_turn') return;
+    setInspectTooltip(null);
+    setPendingDimensionDoor(false);
+    const res = endTurn(state);
+    if (res.dayAdvanced) {
+      playSfxSafe(state.date.day === 1 ? 'new_week' : 'new_day');
+      void saveAutosave(state).then(() => refreshPersistence());
+    } else {
+      playSfxSafe('click');
+    }
+    const nextPlayer = state.players[state.currentPlayerIndex];
+    if (nextPlayer?.type === 'human') {
+      const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+      if (hero) {
+        setCurrentLayer(hero.coord.layer);
+        adventureControllerRef.current?.setLayer(hero.coord.layer);
+        adventureControllerRef.current?.centerOnTile(hero.coord.x, hero.coord.y, false);
+      }
+    }
+    bump();
+  }, [bump, refreshPersistence]);
+
+  const handleSelectHero = useCallback(
+    (heroId: string) => {
+      const state = gameRef.current;
+      if (!state) return;
+      const hero = state.heroes[heroId];
+      if (!hero || !hero.alive) return;
+      state.activeHeroId = heroId;
+      playSfxSafe('click');
+      if (hero.coord.layer !== currentLayer) {
+        setCurrentLayer(hero.coord.layer);
+        adventureControllerRef.current?.setLayer(hero.coord.layer);
+      }
+      adventureControllerRef.current?.centerOnTile(hero.coord.x, hero.coord.y, false);
+      bump();
+    },
+    [bump, currentLayer],
+  );
+
+  const handleNextHero = useCallback(() => {
+    const state = gameRef.current;
+    if (!state) return;
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp) return;
+    const aliveIds = cp.heroIds.filter((id) => state.heroes[id]?.alive);
+    if (aliveIds.length === 0) return;
+    const currIdx = state.activeHeroId ? aliveIds.indexOf(state.activeHeroId) : -1;
+    const nextId = aliveIds[(currIdx + 1) % aliveIds.length];
+    handleSelectHero(nextId);
+  }, [handleSelectHero]);
+
+  const handleSelectTown = useCallback(
+    (townId: string) => {
+      const state = gameRef.current;
+      if (!state) return;
+      const town = state.towns[townId];
+      if (!town) return;
+      state.activeTownId = townId;
+      playSfxSafe('click');
+      if (town.coord.layer !== currentLayer) {
+        setCurrentLayer(town.coord.layer);
+        adventureControllerRef.current?.setLayer(town.coord.layer);
+      }
+      adventureControllerRef.current?.centerOnTile(town.coord.x, town.coord.y, false);
+      bump();
+    },
+    [bump, currentLayer],
+  );
+
+  const handleNextTown = useCallback(() => {
+    const state = gameRef.current;
+    if (!state) return;
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp || cp.townIds.length === 0) return;
+    const currIdx = state.activeTownId ? cp.townIds.indexOf(state.activeTownId) : -1;
+    const nextId = cp.townIds[(currIdx + 1) % cp.townIds.length];
+    if (openTownId) {
+      state.activeTownId = nextId;
+      setOpenTownId(nextId);
+      playSfxSafe('click');
+      bump();
+    } else {
+      handleSelectTown(nextId);
+    }
+  }, [bump, handleSelectTown, openTownId]);
+
+  const handleToggleLayer = useCallback(() => {
+    const state = gameRef.current;
+    if (!state || !state.map.hasUnderground) return;
+    const next: MapLayer = currentLayer === 0 ? 1 : 0;
+    setCurrentLayer(next);
+    adventureControllerRef.current?.setLayer(next);
+    playSfxSafe('portal');
+  }, [currentLayer]);
+
+  const handleDigGrail = useCallback(() => {
+    const state = gameRef.current;
+    if (!state || !state.activeHeroId) return;
+    const res = digForGrail(state, state.activeHeroId);
+    playSfxSafe(res.sfx);
+    if (res.prompt) {
+      setActivePrompt(res.prompt);
+    } else if (res.message) {
+      setActivePrompt({ kind: 'info', title: 'Excavation Result', message: res.message });
+    }
+    bump();
+  }, [bump]);
+
+  const handleCastSpellFromBook = useCallback(
+    (spellId: SpellId) => {
+      const state = gameRef.current;
+      if (!state) return;
+      const spell = SPELLS[spellId];
+      if (!spell) return;
+
+      // Combat spell
+      if (state.combat) {
+        setSpellbookOpen(false);
+        const autoTargetTypes = new Set([
+          'all_enemies',
+          'all_allies',
+          'all_units',
+          'self',
+        ]);
+        const c = state.combat;
+        const active = c.units.find((u) => u.id === c.activeUnitId);
+        const castingHero =
+          active?.side === 'attacker'
+            ? c.attackerHeroId
+              ? state.heroes[c.attackerHeroId]
+              : null
+            : c.defenderHeroId
+              ? state.heroes[c.defenderHeroId]
+              : null;
+        const mastery = getSpellMasteryForHero(castingHero, spell);
+        const isMass = Boolean(spell.scaling[mastery]?.massTarget);
+
+        if (autoTargetTypes.has(spell.targetType) || isMass) {
+          const res = performCombatAction(state, {
+            type: 'cast_spell',
+            spellId,
+          });
+          playSfxSafe(res.sfx ?? (res.ok ? 'spell_cast' : 'error'));
+          if (res.ok && active) {
+            void combatControllerRef.current?.animateSpellCast(
+              spellId,
+              [active.hex],
+              active.side,
+            );
+          }
+          bump();
+        } else {
+          setSelectedCombatSpellId(spellId);
+          playSfxSafe('click');
+        }
+        return;
+      }
+
+      // Adventure spell
+      if (!state.activeHeroId) return;
+      setSpellbookOpen(false);
+
+      if (spellId === 'dimension_door') {
+        setPendingDimensionDoor(true);
+        playSfxSafe('click');
+        return;
+      }
+
+      if (spellId === 'town_portal') {
+        const cp = state.players[state.currentPlayerIndex];
+        if (cp && cp.townIds.length > 1) {
+          setTownPortalOpen(true);
+          playSfxSafe('click');
+          return;
+        }
+        const targetTownId = cp?.townIds[0];
+        const res = castAdventureSpell(state, state.activeHeroId, 'town_portal', {
+          targetTownId,
+        });
+        playSfxSafe(res.sfx);
+        if (res.ok) {
+          const hero = state.heroes[state.activeHeroId];
+          if (hero) {
+            setCurrentLayer(hero.coord.layer);
+            adventureControllerRef.current?.setLayer(hero.coord.layer);
+            adventureControllerRef.current?.centerOnTile(hero.coord.x, hero.coord.y, false);
+          }
+        } else {
+          setActivePrompt({ kind: 'info', title: 'Town Portal', message: res.message });
+        }
+        bump();
+        return;
+      }
+
+      const res = castAdventureSpell(state, state.activeHeroId, spellId);
+      playSfxSafe(res.sfx);
+      if (res.message) {
+        setActivePrompt({ kind: 'info', title: spell.name, message: res.message });
+      }
+      bump();
+    },
+    [bump],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Save / Load Handlers
+  // ---------------------------------------------------------------------------
+
+  const handleSaveSlot = useCallback(
+    async (slotName: string) => {
+      const state = gameRef.current;
+      if (!state) return;
+      const slotId = `slot_${Date.now()}`;
+      await saveGameToSlot(state, slotId, slotName);
+      playSfxSafe('pickup_treasure');
+      await refreshPersistence();
+      setSaveLoadMode(null);
+    },
+    [refreshPersistence],
+  );
+
+  const handleLoadSlot = useCallback(
+    async (slotId: string) => {
+      const loaded = await loadGameFromSlot(slotId);
+      if (!loaded) {
+        playSfxSafe('error');
+        return;
+      }
+      gameRef.current = loaded.state;
+      victoryRecordedRef.current = null;
+      setOpenTownId(null);
+      setOpenHeroId(null);
+      setSpellbookOpen(false);
+      setPauseOpen(false);
+      setSaveLoadMode(null);
+      setActivePrompt(null);
+      setInspectTooltip(null);
+      const h = loaded.state.activeHeroId
+        ? loaded.state.heroes[loaded.state.activeHeroId]
+        : null;
+      setCurrentLayer(h?.coord.layer ?? 0);
+      playSfxSafe('new_day');
+      bump();
+    },
+    [bump],
+  );
+
+  const handleDeleteSlot = useCallback(
+    async (slotId: string) => {
+      await deleteSaveSlot(slotId);
+      playSfxSafe('click');
+      await refreshPersistence();
+    },
+    [refreshPersistence],
+  );
+
+  const handleExportJson = useCallback(() => {
+    const state = gameRef.current;
+    if (!state) return;
+    const json = exportSaveJson(state, `Heroes Save M${state.date.month}W${state.date.week}D${state.date.day}`);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `heroes-save-day-${state.date.totalDays}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    playSfxSafe('click');
+  }, []);
+
+  const handleImportJson = useCallback(
+    (jsonText: string) => {
+      const parsed = importSaveJson(jsonText);
+      gameRef.current = parsed.state;
+      victoryRecordedRef.current = null;
+      setOpenTownId(null);
+      setOpenHeroId(null);
+      setPauseOpen(false);
+      setSaveLoadMode(null);
+      setActivePrompt(null);
+      const h = parsed.state.activeHeroId ? parsed.state.heroes[parsed.state.activeHeroId] : null;
+      setCurrentLayer(h?.coord.layer ?? 0);
+      playSfxSafe('new_day');
+      bump();
+    },
+    [bump],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Hotkeys Binding
+  // ---------------------------------------------------------------------------
+
+  const hasModalOpen = Boolean(
+    openHeroId ||
+      spellbookOpen ||
+      pauseOpen ||
+      saveLoadMode ||
+      hofOpen ||
+      kingdomOpen ||
+      puzzleOpen ||
+      townPortalOpen ||
+      activePrompt ||
+      game?.victory ||
+      game?.turnPhase === 'hotseat_handoff',
+  );
+
+  const hotkeyMode = !game
+    ? 'menu'
+    : hasModalOpen
+      ? 'modal'
+      : combat
+        ? 'combat'
+        : openTownId
+          ? 'town'
+          : 'adventure';
+
+  useHotkeys({
+    enabled: true,
+    mode: hotkeyMode,
+    onEndTurn: handleEndTurn,
+    onNextHero: handleNextHero,
+    onNextTown: handleNextTown,
+    onMoveHero: () => void handleMoveActiveHero(),
+    onSpellbook: () => {
+      if (combat) {
+        if (isHumanCombatTurn) setSpellbookOpen(true);
+      } else if (activeHero?.hasSpellbook) {
+        setSpellbookOpen(true);
+      }
+    },
+    onToggleUnderground: handleToggleLayer,
+    onKingdomOverview: () => setKingdomOpen(true),
+    onPuzzleMap: () => setPuzzleOpen(true),
+    onDigGrail: handleDigGrail,
+    onWait: () => {
+      if (gameRef.current?.combat && isHumanCombatTurn) {
+        const res = performCombatAction(gameRef.current, { type: 'wait' });
+        playSfxSafe(res.sfx ?? 'click');
+        bump();
+      }
+    },
+    onDefend: () => {
+      if (gameRef.current?.combat && isHumanCombatTurn) {
+        const res = performCombatAction(gameRef.current, { type: 'defend' });
+        playSfxSafe(res.sfx ?? 'click');
+        bump();
+      }
+    },
+    onToggleAutoCombat: () => {
+      if (gameRef.current?.combat) {
+        performCombatAction(gameRef.current, { type: 'toggle_auto_combat' });
+        playSfxSafe('click');
+        bump();
+      }
+    },
+    onPause: () => setPauseOpen((v) => !v),
+    onSpaceAction: () => {
+      const st = gameRef.current;
+      if (!st || !st.activeHeroId) return;
+      const hero = st.heroes[st.activeHeroId];
+      if (!hero) return;
+      const tile = st.map.layers[hero.coord.layer]?.[hero.coord.y]?.[hero.coord.x];
+      if (tile?.objectId && st.map.objects[tile.objectId]) {
+        const res = interactWithObject(st, hero, st.map.objects[tile.objectId]);
+        playSfxSafe(res.sfx);
+        handleAdventurePrompt(st, res.prompt);
+        bump();
+      }
+    },
+    onEscape: () => {
+      if (inspectTooltip) {
+        setInspectTooltip(null);
+      } else if (pendingDimensionDoor) {
+        setPendingDimensionDoor(false);
+      } else if (selectedCombatSpellId) {
+        setSelectedCombatSpellId(null);
+      } else if (spellbookOpen) {
+        setSpellbookOpen(false);
+      } else if (openHeroId) {
+        setOpenHeroId(null);
+      } else if (kingdomOpen) {
+        setKingdomOpen(false);
+      } else if (puzzleOpen) {
+        setPuzzleOpen(false);
+      } else if (townPortalOpen) {
+        setTownPortalOpen(false);
+      } else if (saveLoadMode) {
+        setSaveLoadMode(null);
+      } else if (hofOpen) {
+        setHofOpen(false);
+      } else if (pauseOpen) {
+        setPauseOpen(false);
+      } else if (openTownId) {
+        setOpenTownId(null);
+      } else if (game && !combat) {
+        setPauseOpen(true);
+      }
+    },
+    onPanCamera: (dx, dy) => {
+      adventureControllerRef.current?.panBy(dx * 96, dy * 96);
+    },
+  });
+
+  // ---------------------------------------------------------------------------
+  // Active Spellbook Hero Resolution
+  // ---------------------------------------------------------------------------
+
+  const spellbookHero = !game
+    ? null
+    : combat
+      ? (() => {
+          const active = combat.units.find((u) => u.id === combat.activeUnitId);
+          const hid =
+            active?.side === 'defender' ? combat.defenderHeroId : combat.attackerHeroId;
+          return hid ? game.heroes[hid] ?? null : null;
+        })()
+      : openHero ?? activeHero;
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
   return (
-    <main
-      style={{
-        display: 'grid',
-        placeItems: 'center',
-        width: '100%',
-        height: '100%',
-        background:
-          'radial-gradient(circle at 50% 30%, #1c2238 0%, #0d0f17 55%, #07080c 100%)',
+    <div
+      className="homm-app-root"
+      onContextMenu={(e) => {
+        // Prevent default browser menu on game canvases
+        if (game) e.preventDefault();
       }}
     >
-      <section className="homm-panel" style={{ padding: '2rem 2.5rem', textAlign: 'center' }}>
-        <h1 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>
-          Heroes of Might &amp; Magic
-        </h1>
-        <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
-          Scaffold ready — {FACTIONS.length} factions, {DIFFICULTY_ORDER.length} difficulties,{' '}
-          {MAP_SIZE_ORDER.length} map sizes.
-        </p>
-      </section>
-    </main>
+      {/* 1. Start Screen */}
+      {!game && (
+        <StartScreen
+          onStartGame={handleStartGame}
+          onOpenLoadGame={() => setSaveLoadMode('load')}
+          onOpenHallOfFame={() => setHofOpen(true)}
+          saveCount={saveSlots.length}
+          audioSettings={audioSettings}
+          onToggleMute={handleToggleMute}
+          onPlayClick={() => playSfxSafe('click')}
+        />
+      )}
+
+      {/* 2. Adventure Map WebGL Canvas & Sleek HUD */}
+      {game && (
+        <>
+          <div ref={setAdventureHostEl} className="homm-canvas-host" />
+
+          {/* Dimension Door Targeting Banner */}
+          {pendingDimensionDoor && !combat && !openTown && (
+            <div
+              className="hud-glass-strong"
+              style={{
+                position: 'fixed',
+                top: 66,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 30,
+                padding: '7px 14px',
+                borderRadius: 999,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                borderColor: '#60a5fa',
+                fontSize: '0.8rem',
+              }}
+            >
+              <span>Click any explored passable tile to teleport with Dimension Door</span>
+              <button
+                type="button"
+                className="hud-icon-btn"
+                style={{ height: 24 }}
+                onClick={() => setPendingDimensionDoor(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {!combat && !openTown && (
+            <AdventureHud
+              state={game}
+              currentLayer={currentLayer}
+              audioSettings={audioSettings}
+              assets={assets}
+              minimapCanvasRef={minimapCanvasRef}
+              onMinimapInteract={(clientX, clientY) => {
+                if (!minimapCanvasRef.current || !adventureControllerRef.current) return;
+                const tile = minimapClientToTile(
+                  minimapCanvasRef.current,
+                  clientX,
+                  clientY,
+                  game.map.width,
+                  game.map.height,
+                );
+                adventureControllerRef.current.centerOnTile(tile.x, tile.y, true);
+              }}
+              onSelectHero={handleSelectHero}
+              onOpenHeroModal={(hid) => {
+                playSfxSafe('click');
+                setOpenHeroId(hid);
+              }}
+              onSelectTown={handleSelectTown}
+              onOpenTownModal={(tid) => {
+                playSfxSafe('click');
+                game.activeTownId = tid;
+                setOpenTownId(tid);
+                setTownTab('build');
+              }}
+              onEndTurn={handleEndTurn}
+              onNextHero={handleNextHero}
+              onMoveActiveHero={() => void handleMoveActiveHero()}
+              onOpenSpellbook={() => {
+                if (activeHero?.hasSpellbook) {
+                  playSfxSafe('click');
+                  setSpellbookOpen(true);
+                } else {
+                  playSfxSafe('error');
+                  setActivePrompt({
+                    kind: 'info',
+                    title: 'No Spellbook',
+                    message:
+                      'This hero does not carry a Spellbook yet. Visit a Town Mage Guild to purchase one for 500 Gold.',
+                  });
+                }
+              }}
+              onOpenKingdomOverview={() => {
+                playSfxSafe('click');
+                setKingdomOpen(true);
+              }}
+              onOpenPuzzleMap={() => {
+                playSfxSafe('click');
+                setPuzzleOpen(true);
+              }}
+              onDigGrail={handleDigGrail}
+              onToggleLayer={handleToggleLayer}
+              onOpenPause={() => {
+                playSfxSafe('click');
+                setPauseOpen(true);
+              }}
+              onUpdateAudio={handleUpdateAudio}
+              artifactsById={ARTIFACTS}
+            />
+          )}
+
+          {/* 3. Fullscreen Panoramic Town Modal */}
+          {openTown && currentPlayer && !combat && (
+            <TownModal
+              town={openTown}
+              player={currentPlayer}
+              visitingHero={
+                openTown.visitingHeroId ? game.heroes[openTown.visitingHeroId] ?? null : null
+              }
+              garrisonHero={
+                openTown.garrisonHeroId ? game.heroes[openTown.garrisonHeroId] ?? null : null
+              }
+              townCanvasHostRef={setTownHostEl}
+              activeTab={townTab}
+              onChangeTab={(tab) => {
+                playSfxSafe('click');
+                setTownTab(tab);
+              }}
+              buildings={getFactionBuildings(openTown.faction)}
+              creaturesById={CREATURES}
+              spellsById={SPELLS}
+              heroTemplatesById={HEROES}
+              marketplaceCount={countPlayerMarketplaces(game, currentPlayer.id)}
+              getMarketRate={(sell, buy) =>
+                getMarketplaceRate(
+                  Math.max(1, countPlayerMarketplaces(game, currentPlayer.id)),
+                  sell,
+                  buy,
+                )
+              }
+              canBuildGrail={Boolean(
+                openTown.visitingHeroId &&
+                  game.heroes[openTown.visitingHeroId]?.backpack.includes('grail'),
+              )}
+              assets={assets}
+              onBuildStructure={(buildingId) => {
+                const res = buildStructure(game, openTown.id, buildingId);
+                playSfxSafe(res.sfx ?? (res.ok ? 'build_structure' : 'error'));
+                if (res.ok) {
+                  townControllerRef.current?.playBuildCelebration(buildingId);
+                  evaluateVictory(game);
+                }
+                bump();
+              }}
+              onRecruitCreature={(creatureId: CreatureId, count: number) => {
+                const res = recruitCreature(game, openTown.id, creatureId, count);
+                playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                bump();
+              }}
+              onUpgradeArmySlot={(location, slotIndex) => {
+                const res = upgradeCreatureInTown(game, openTown.id, location, slotIndex);
+                playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                bump();
+              }}
+              onSwapTownArmySlots={(from, to, split) => {
+                let splitAmount: number | undefined;
+                if (split) {
+                  const srcArmy =
+                    from.location === 'garrison'
+                      ? openTown.garrisonArmy
+                      : openTown.visitingHeroId
+                        ? game.heroes[openTown.visitingHeroId]?.army
+                        : null;
+                  const srcCount = srcArmy?.[from.slot]?.count ?? 0;
+                  if (srcCount > 1) splitAmount = Math.floor(srcCount / 2);
+                }
+                const res = transferTownArmy(
+                  game,
+                  openTown.id,
+                  from.location,
+                  from.slot,
+                  to.location,
+                  to.slot,
+                  splitAmount,
+                );
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onSwapGarrisonVisitingHero={() => {
+                const res = swapTownHeroes(game, openTown.id);
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onBuySpellbook={() => {
+                if (!openTown.visitingHeroId) return;
+                const res = buySpellbook(game, openTown.id, openTown.visitingHeroId);
+                playSfxSafe(res.sfx ?? 'spell_buff');
+                bump();
+              }}
+              onTradeResource={(sell: ResourceType, buy: ResourceType, qty: number) => {
+                const res = tradeMarketResource(game, currentPlayer.id, sell, buy, qty);
+                playSfxSafe(res.sfx ?? 'pickup_resource');
+                bump();
+              }}
+              onHireHero={(templateId) => {
+                const res = hireHeroAtTavern(game, openTown.id, templateId);
+                playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                if (res.ok) {
+                  updateFogOfWar(game, currentPlayer.id);
+                }
+                bump();
+              }}
+              onBuyWarMachine={(machine: WarMachineType) => {
+                if (!openTown.visitingHeroId) return;
+                const res = buyWarMachine(game, openTown.id, openTown.visitingHeroId, machine);
+                playSfxSafe(res.sfx ?? 'build_structure');
+                bump();
+              }}
+              onBuildBoat={() => {
+                const res = buildShip(game, openTown.id);
+                playSfxSafe(res.sfx ?? 'boat_sail');
+                bump();
+              }}
+              onTransformSkeletons={(location, slotIndex) => {
+                const res = transformSkeletons(game, openTown.id, location, slotIndex);
+                playSfxSafe(res.sfx ?? 'undead_hit');
+                bump();
+              }}
+              onOpenVisitingHeroSheet={() => {
+                if (openTown.visitingHeroId) {
+                  setOpenHeroId(openTown.visitingHeroId);
+                }
+              }}
+              onClose={() => {
+                playSfxSafe('click');
+                setOpenTownId(null);
+              }}
+            />
+          )}
+
+          {/* 4. Fullscreen Tactical 15x11 Hex Combat Overlay */}
+          {combat && (
+            <CombatOverlay
+              combat={combat}
+              attackerHero={
+                combat.attackerHeroId ? game.heroes[combat.attackerHeroId] ?? null : null
+              }
+              defenderHero={
+                combat.defenderHeroId ? game.heroes[combat.defenderHeroId] ?? null : null
+              }
+              creaturesById={CREATURES}
+              artifactsById={ARTIFACTS}
+              spellsById={SPELLS}
+              combatCanvasHostRef={setCombatHostEl}
+              selectedSpellId={selectedCombatSpellId}
+              isHumanTurn={isHumanCombatTurn}
+              assets={assets}
+              onWait={() => {
+                const res = performCombatAction(game, { type: 'wait' });
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onDefend={() => {
+                const res = performCombatAction(game, { type: 'defend' });
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onOpenSpellbook={() => {
+                playSfxSafe('click');
+                setSpellbookOpen(true);
+              }}
+              onCancelSpell={() => setSelectedCombatSpellId(null)}
+              onToggleAutoCombat={() => {
+                performCombatAction(game, { type: 'toggle_auto_combat' });
+                playSfxSafe('click');
+                bump();
+              }}
+              onRetreat={() => {
+                const res = performCombatAction(game, { type: 'retreat' });
+                playSfxSafe(res.sfx ?? 'combat_lose');
+                bump();
+              }}
+              onSurrender={() => {
+                const res = performCombatAction(game, { type: 'surrender' });
+                playSfxSafe(res.sfx ?? 'combat_lose');
+                bump();
+              }}
+              onContinueAfterCombat={() => {
+                const { levelUpChoices } = completeCombatAndAwardXp(game);
+                setSelectedCombatSpellId(null);
+                setSpellbookOpen(false);
+                evaluateVictory(game);
+                if (levelUpChoices.length > 0) {
+                  setActivePrompt({ kind: 'level_up', choice: levelUpChoices[0] });
+                  playSfxSafe('level_up');
+                } else {
+                  checkPendingLevelUps(game);
+                }
+                playSfxSafe('click');
+                bump();
+              }}
+            />
+          )}
+
+          {/* 5. Hero Paper-Doll Sheet Modal */}
+          {openHero && (
+            <HeroModal
+              hero={openHero}
+              creaturesById={CREATURES}
+              skillsById={SECONDARY_SKILLS}
+              artifactsById={ARTIFACTS}
+              assets={assets}
+              onEquipArtifact={(heroId, bpIdx, slot?: ArtifactSlot) => {
+                const artId = game.heroes[heroId]?.backpack[bpIdx];
+                if (!artId) return;
+                const res = equipArtifact(game, heroId, artId, slot);
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onUnequipArtifact={(heroId, slot) => {
+                const res = unequipArtifact(game, heroId, slot);
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onSwapArmySlots={(heroId, fromSlot, toSlot) => {
+                const h = game.heroes[heroId];
+                if (!h) return;
+                const res = swapArmySlots(h.army, fromSlot, h.army, toSlot);
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onSplitArmySlot={(heroId, fromSlot, toSlot) => {
+                const h = game.heroes[heroId];
+                if (!h) return;
+                const cnt = h.army[fromSlot]?.count ?? 0;
+                if (cnt <= 1) return;
+                const res = splitArmyStack(
+                  h.army,
+                  fromSlot,
+                  h.army,
+                  toSlot,
+                  Math.floor(cnt / 2),
+                );
+                playSfxSafe(res.sfx ?? 'click');
+                bump();
+              }}
+              onDismissArmySlot={(heroId, slotIndex) => {
+                const h = game.heroes[heroId];
+                if (!h) return;
+                const occupied = h.army.filter(Boolean).length;
+                if (occupied <= 1) {
+                  playSfxSafe('error');
+                  return;
+                }
+                h.army[slotIndex] = null;
+                playSfxSafe('click');
+                bump();
+              }}
+              onOpenSpellbook={() => {
+                playSfxSafe('click');
+                setSpellbookOpen(true);
+              }}
+              onClose={() => {
+                playSfxSafe('click');
+                setOpenHeroId(null);
+              }}
+            />
+          )}
+
+          {/* 6. Dual-Page Spellbook Modal */}
+          {spellbookOpen && spellbookHero && (
+            <SpellbookModal
+              hero={spellbookHero}
+              context={combat ? 'combat' : 'adventure'}
+              spellsById={SPELLS}
+              canCastNow={
+                combat
+                  ? isHumanCombatTurn &&
+                    !(
+                      (combat.units.find((u) => u.id === combat.activeUnitId)?.side ===
+                      'defender'
+                        ? combat.defenderCastThisRound
+                        : combat.attackerCastThisRound)
+                    )
+                  : game.turnPhase === 'player_turn' && !openTown
+              }
+              disabledReason={
+                combat
+                  ? 'You have already cast a spell this combat round.'
+                  : openTown
+                    ? 'Leave the town screen to cast adventure spells.'
+                    : undefined
+              }
+              assets={assets}
+              onCastSpell={handleCastSpellFromBook}
+              onClose={() => {
+                playSfxSafe('click');
+                setSpellbookOpen(false);
+              }}
+            />
+          )}
+
+          {/* 7. Auxiliary Adventure & Prompt Modals */}
+          {kingdomOpen && currentPlayer && (
+            <KingdomOverviewModal
+              state={game}
+              player={currentPlayer}
+              artifactsById={ARTIFACTS}
+              assets={assets}
+              onSelectHero={handleSelectHero}
+              onOpenTown={(tid) => {
+                game.activeTownId = tid;
+                setOpenTownId(tid);
+                setTownTab('build');
+              }}
+              onClose={() => setKingdomOpen(false)}
+            />
+          )}
+
+          {puzzleOpen && currentPlayer && (
+            <ObeliskPuzzleModal
+              state={game}
+              player={currentPlayer}
+              onClose={() => setPuzzleOpen(false)}
+            />
+          )}
+
+          {townPortalOpen && currentPlayer && activeHero && (
+            <TownPortalModal
+              towns={currentPlayer.townIds
+                .map((id) => game.towns[id])
+                .filter((t): t is NonNullable<typeof t> => Boolean(t))}
+              onSelectTown={(townId) => {
+                const res = castAdventureSpell(game, activeHero.id, 'town_portal', {
+                  targetTownId: townId,
+                });
+                playSfxSafe(res.sfx ?? 'portal');
+                setTownPortalOpen(false);
+                if (res.ok) {
+                  setCurrentLayer(activeHero.coord.layer);
+                  adventureControllerRef.current?.setLayer(activeHero.coord.layer);
+                  adventureControllerRef.current?.centerOnTile(
+                    activeHero.coord.x,
+                    activeHero.coord.y,
+                    false,
+                  );
+                } else {
+                  setActivePrompt({ kind: 'info', title: 'Town Portal', message: res.message });
+                }
+                bump();
+              }}
+              onClose={() => setTownPortalOpen(false)}
+            />
+          )}
+
+          {/* Active Adventure Prompts: Level Up, Treasure Chest, Diplomacy, Info */}
+          {activePrompt?.kind === 'level_up' &&
+            game.heroes[activePrompt.choice.heroId] && (
+              <LevelUpModal
+                hero={game.heroes[activePrompt.choice.heroId]}
+                choice={activePrompt.choice}
+                skillsById={SECONDARY_SKILLS}
+                assets={assets}
+                onSelectSkill={(skillId: SecondarySkillId) => {
+                  const res = resolveLevelUp(game, activePrompt.choice.heroId, skillId);
+                  playSfxSafe(res.sfx ?? 'level_up');
+                  if (res.prompt) {
+                    setActivePrompt(res.prompt);
+                  } else {
+                    setActivePrompt(null);
+                    checkPendingLevelUps(game);
+                  }
+                  bump();
+                }}
+              />
+            )}
+
+          {activePrompt?.kind === 'treasure_chest' && (
+            <TreasureChestModal
+              heroName={game.heroes[activePrompt.heroId]?.name ?? 'Hero'}
+              goldAmount={activePrompt.goldAmount}
+              xpAmount={activePrompt.xpAmount}
+              onChoose={(choice) => {
+                const res = resolveChestChoice(
+                  game,
+                  activePrompt.heroId,
+                  activePrompt.objectId,
+                  choice,
+                );
+                playSfxSafe(res.sfx ?? 'pickup_treasure');
+                setActivePrompt(res.prompt ?? null);
+                bump();
+              }}
+            />
+          )}
+
+          {activePrompt?.kind === 'diplomacy_join' && currentPlayer && (
+            <DiplomacyModal
+              creature={CREATURES[activePrompt.creatureId] ?? null}
+              creatureId={activePrompt.creatureId}
+              count={activePrompt.count}
+              costGold={activePrompt.costGold}
+              playerGold={currentPlayer.resources.gold}
+              assets={assets}
+              onDecide={(accept) => {
+                const res = resolveDiplomacyChoice(
+                  game,
+                  activePrompt.heroId,
+                  activePrompt.objectId,
+                  accept,
+                );
+                playSfxSafe(res.sfx ?? (accept ? 'recruit_unit' : 'combat_start'));
+                setActivePrompt(null);
+                bump();
+              }}
+            />
+          )}
+
+          {activePrompt?.kind === 'info' && (
+            <InfoPromptModal
+              title={activePrompt.title}
+              message={activePrompt.message}
+              onClose={() => {
+                playSfxSafe('click');
+                setActivePrompt(null);
+              }}
+            />
+          )}
+
+          {/* Hotseat Turn Handoff Privacy Overlay */}
+          {game.turnPhase === 'hotseat_handoff' && currentPlayer && !game.victory && (
+            <HotseatHandoffModal
+              player={currentPlayer}
+              date={game.date}
+              onBeginTurn={() => {
+                confirmHotseatHandoff(game);
+                playSfxSafe('new_day');
+                const h = game.activeHeroId ? game.heroes[game.activeHeroId] : null;
+                if (h) {
+                  setCurrentLayer(h.coord.layer);
+                  adventureControllerRef.current?.setLayer(h.coord.layer);
+                  adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, true);
+                }
+                bump();
+              }}
+            />
+          )}
+
+          {/* Victory / Defeat Celebration Modal */}
+          {game.victory && !hofOpen && (
+            <VictoryDefeatModal
+              victory={game.victory}
+              isHumanVictory={
+                game.players.find((p) => p.id === game.victory?.winnerPlayerId)?.type ===
+                'human'
+              }
+              difficultyLabel={DIFFICULTY_CONFIGS[game.config.difficulty].label}
+              scarcityLabel={RESOURCE_SCARCITY_CONFIGS[game.config.resourceScarcity].label}
+              assets={assets}
+              onOpenHallOfFame={() => setHofOpen(true)}
+              onReturnToMenu={handleReturnToMenu}
+            />
+          )}
+
+          {/* Right-Click Classic Inspect Tooltip */}
+          {inspectTooltip && !combat && !openTown && (
+            <RightClickInspectTooltip
+              data={inspectTooltip}
+              creaturesById={CREATURES}
+              artifactsById={ARTIFACTS}
+              onDismiss={() => setInspectTooltip(null)}
+            />
+          )}
+
+          {/* Pause Menu Modal */}
+          {pauseOpen && (
+            <PauseMenuModal
+              audioSettings={audioSettings}
+              onUpdateAudio={handleUpdateAudio}
+              onResume={() => {
+                playSfxSafe('click');
+                setPauseOpen(false);
+              }}
+              onOpenSave={() => {
+                playSfxSafe('click');
+                setPauseOpen(false);
+                setSaveLoadMode('save');
+              }}
+              onOpenLoad={() => {
+                playSfxSafe('click');
+                setPauseOpen(false);
+                setSaveLoadMode('load');
+              }}
+              onOpenHallOfFame={() => {
+                playSfxSafe('click');
+                setPauseOpen(false);
+                setHofOpen(true);
+              }}
+              onReturnToMenu={() => {
+                playSfxSafe('click');
+                handleReturnToMenu();
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {/* Global Save / Load Modal (Accessible from Start Screen or Pause Menu) */}
+      {saveLoadMode && (
+        <SaveLoadModal
+          mode={saveLoadMode}
+          slots={saveSlots}
+          canSave={Boolean(game)}
+          onSaveSlot={(name) => void handleSaveSlot(name)}
+          onLoadSlot={(id) => void handleLoadSlot(id)}
+          onDeleteSlot={(id) => void handleDeleteSlot(id)}
+          onExportJson={handleExportJson}
+          onImportJson={handleImportJson}
+          onClose={() => {
+            playSfxSafe('click');
+            setSaveLoadMode(null);
+          }}
+        />
+      )}
+
+      {/* Global Hall of Fame Modal */}
+      {hofOpen && (
+        <HallOfFameModal
+          entries={hofEntries}
+          assets={assets}
+          onClose={() => {
+            playSfxSafe('click');
+            setHofOpen(false);
+          }}
+        />
+      )}
+    </div>
   );
 }
+
+export default App;

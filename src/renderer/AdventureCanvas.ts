@@ -1,0 +1,1211 @@
+// =============================================================================
+// Heroes of Might & Magic — Adventure Map PixiJS v8 WebGL Controller
+// =============================================================================
+// Classic 2.5D top-down 64x64 square grid with strict viewport tile culling
+// (renders 144x144 effortlessly at 60fps), smooth pan & zoom (0.5x-2.0x),
+// Surface <-> Underground switching, Fog of War shroud, green/red horseshoe
+// movement paths with day-number badges, animated hero movement with trails,
+// dynamic point lighting, and floating +Gold/+XP popups.
+
+import {
+  Application,
+  Container,
+  Graphics,
+  Sprite,
+  Text,
+  TextStyle,
+} from 'pixi.js';
+import type {
+  FogState,
+  GameState,
+  HeroState,
+  MapCoord,
+  MapLayer,
+  PlayerColor,
+  PlayerState,
+} from '../core/types';
+import {
+  DIAGONAL_MOVEMENT_MULTIPLIER,
+  PLAYER_COLOR_HEX,
+  ROAD_MOVEMENT_MULTIPLIER,
+  TERRAIN_MOVEMENT_COST,
+} from '../core/constants';
+import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
+import { EffectsManager, type DynamicLightSpec } from './effects';
+
+export const ADVENTURE_TILE_SIZE = 64;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2.0;
+
+export interface CameraViewport {
+  /** Center X in tile coordinates. */
+  x: number;
+  /** Center Y in tile coordinates. */
+  y: number;
+  zoom: number;
+  viewTilesW: number;
+  viewTilesH: number;
+  layer: MapLayer;
+}
+
+export interface AdventureCanvasCallbacks {
+  onTileClick?: (coord: MapCoord, button: 'left' | 'right') => void;
+  onTileHover?: (coord: MapCoord | null) => void;
+  onCameraChange?: (viewport: CameraViewport) => void;
+}
+
+export interface AdventureUpdateOptions {
+  activeLayer?: MapLayer;
+  viewerPlayerId?: string;
+  plannedPath?: MapCoord[];
+  /** Optional explicit index in plannedPath where turn 1 ends (defaults to movement calculation). */
+  turn1EndIndex?: number;
+  /** Optional explicit map of step index -> day number badge (2, 3, ...). */
+  dayBadges?: Record<number, number>;
+}
+
+interface HeroAnimationOverride {
+  heroId: string;
+  worldX: number;
+  worldY: number;
+  facing: 'left' | 'right';
+  inBoat: boolean;
+  layer: MapLayer;
+}
+
+export class AdventureCanvasController {
+  private readonly sprites: SpriteFactory;
+  private readonly callbacks: AdventureCanvasCallbacks;
+  private readonly effects: EffectsManager;
+
+  private app: Application | null = null;
+  private hostEl: HTMLElement | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private destroyed = false;
+  private mounted = false;
+  private mounting = false;
+
+  // Scene hierarchy
+  private readonly worldContainer = new Container();
+  private readonly terrainLayer = new Container();
+  private readonly roadLayer = new Container();
+  private readonly obstacleLayer = new Container();
+  private readonly objectLayer = new Container();
+  private readonly pathLayer = new Container();
+  private readonly heroLayer = new Container();
+  private readonly fogLayer = new Container();
+  private readonly overlayLayer = new Container();
+
+  // Pooled sprites for zero-GC viewport culling
+  private readonly terrainPool: Sprite[] = [];
+  private readonly roadPool: Sprite[] = [];
+  private readonly obstaclePool: Sprite[] = [];
+  private readonly fogPool: Sprite[] = [];
+  private readonly objectSprites = new Map<string, Sprite>();
+  private readonly heroSprites = new Map<string, { sprite: Sprite; aura: Graphics }>();
+
+  // Cursor / hover outline
+  private readonly hoverGraphic = new Graphics();
+
+  // State snapshot
+  private gameState: GameState | null = null;
+  private activeLayer: MapLayer = 0;
+  private viewerPlayerId: string | null = null;
+  private plannedPath: MapCoord[] = [];
+  private turn1EndIndexOverride?: number;
+  private dayBadgesOverride?: Record<number, number>;
+
+  // Camera state (world center in pixels)
+  private camX = 0;
+  private camY = 0;
+  private targetCamX = 0;
+  private targetCamY = 0;
+  private zoom = 1.0;
+  private viewW = 1024;
+  private viewH = 720;
+  private cameraInitialized = false;
+
+  // Pointer interaction state
+  private isPointerDown = false;
+  private pointerButton = 0;
+  private pointerDownX = 0;
+  private pointerDownY = 0;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private didDrag = false;
+  private hoveredTile: MapCoord | null = null;
+
+  // Animation timers & overrides
+  private animTime = 0;
+  private lastWaterFrame = -1;
+  private dirtyViewport = true;
+  private dirtyEntities = true;
+  private dirtyPath = true;
+  private heroAnimOverrides = new Map<string, HeroAnimationOverride>();
+
+  // Bound DOM listeners for clean teardown
+  private readonly boundPointerDown: (e: PointerEvent) => void;
+  private readonly boundPointerMove: (e: PointerEvent) => void;
+  private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerLeave: () => void;
+  private readonly boundWheel: (e: WheelEvent) => void;
+  private readonly boundContextMenu: (e: MouseEvent) => void;
+  private readonly boundTicker: (ticker: { deltaMS: number }) => void;
+
+  constructor(
+    callbacks: AdventureCanvasCallbacks = {},
+    sprites: SpriteFactory = defaultSpriteFactory,
+  ) {
+    this.callbacks = callbacks;
+    this.sprites = sprites;
+    this.effects = new EffectsManager(this.sprites);
+
+    this.boundPointerDown = this.handlePointerDown.bind(this);
+    this.boundPointerMove = this.handlePointerMove.bind(this);
+    this.boundPointerUp = this.handlePointerUp.bind(this);
+    this.boundPointerLeave = this.handlePointerLeave.bind(this);
+    this.boundWheel = this.handleWheel.bind(this);
+    this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
+    this.boundTicker = (ticker) => this.tick(ticker.deltaMS / 1000);
+  }
+
+  public async mount(container: HTMLElement): Promise<void> {
+    if (this.destroyed || this.mounted || this.mounting) return;
+    this.mounting = true;
+    this.hostEl = container;
+    this.viewW = Math.max(1, container.clientWidth || 1024);
+    this.viewH = Math.max(1, container.clientHeight || 720);
+
+    const app = new Application();
+    await app.init({
+      width: this.viewW,
+      height: this.viewH,
+      background: 0x070a12,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+    });
+
+    this.mounting = false;
+
+    if (this.destroyed) {
+      this.effects.destroy();
+      app.destroy({ removeView: true }, { children: true });
+      return;
+    }
+
+    this.app = app;
+    this.mounted = true;
+
+    const canvas = app.canvas;
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    canvas.style.touchAction = 'none';
+    container.innerHTML = '';
+    container.appendChild(canvas);
+
+    // Layer ordering
+    this.objectLayer.sortableChildren = true;
+    this.heroLayer.sortableChildren = true;
+
+    this.worldContainer.addChild(this.terrainLayer);
+    this.worldContainer.addChild(this.roadLayer);
+    this.worldContainer.addChild(this.obstacleLayer);
+    this.worldContainer.addChild(this.objectLayer);
+    this.worldContainer.addChild(this.pathLayer);
+    this.worldContainer.addChild(this.heroLayer);
+    this.effects.attachTo(this.worldContainer, this.overlayLayer);
+    this.worldContainer.addChild(this.fogLayer);
+    this.worldContainer.addChild(this.hoverGraphic);
+
+    app.stage.addChild(this.worldContainer);
+    app.stage.addChild(this.overlayLayer);
+
+    // Events
+    canvas.addEventListener('pointerdown', this.boundPointerDown);
+    window.addEventListener('pointermove', this.boundPointerMove);
+    window.addEventListener('pointerup', this.boundPointerUp);
+    canvas.addEventListener('pointerleave', this.boundPointerLeave);
+    canvas.addEventListener('wheel', this.boundWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.boundContextMenu);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(container);
+    }
+
+    app.ticker.add(this.boundTicker);
+    this.effects.setAmbientEnvironment(
+      this.activeLayer === 1 ? 'underground' : 'surface',
+      this.viewW,
+      this.viewH,
+    );
+
+    if (this.gameState) {
+      this.ensureInitialCamera();
+      this.dirtyViewport = true;
+      this.dirtyEntities = true;
+      this.dirtyPath = true;
+      this.syncAll();
+    }
+  }
+
+  private handleResize(): void {
+    if (!this.app || !this.hostEl || this.destroyed) return;
+    const w = Math.max(1, this.hostEl.clientWidth);
+    const h = Math.max(1, this.hostEl.clientHeight);
+    if (w === this.viewW && h === this.viewH) return;
+    this.viewW = w;
+    this.viewH = h;
+    this.app.renderer.resize(w, h);
+    this.effects.setAmbientEnvironment(
+      this.activeLayer === 1 ? 'underground' : 'surface',
+      this.viewW,
+      this.viewH,
+    );
+    this.clampCamera();
+    this.dirtyViewport = true;
+    this.emitCameraChange();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public State Update & Camera API
+  // ---------------------------------------------------------------------------
+
+  public updateState(state: GameState, options: AdventureUpdateOptions = {}): void {
+    this.gameState = state;
+    if (options.activeLayer !== undefined && options.activeLayer !== this.activeLayer) {
+      this.setLayer(options.activeLayer);
+    }
+    if (options.viewerPlayerId !== undefined) {
+      this.viewerPlayerId = options.viewerPlayerId;
+    } else {
+      const currentPlayer = state.players[state.currentPlayerIndex];
+      this.viewerPlayerId = currentPlayer?.id ?? null;
+    }
+
+    if (options.plannedPath !== undefined) {
+      this.plannedPath = options.plannedPath;
+    } else {
+      const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+      this.plannedPath = activeHero?.plannedPath ?? [];
+    }
+    this.turn1EndIndexOverride = options.turn1EndIndex;
+    this.dayBadgesOverride = options.dayBadges;
+
+    this.ensureInitialCamera();
+    this.dirtyViewport = true;
+    this.dirtyEntities = true;
+    this.dirtyPath = true;
+
+    if (this.mounted) {
+      this.syncAll();
+    }
+  }
+
+  public setLayer(layer: MapLayer): void {
+    const clamped: MapLayer = layer === 1 && this.gameState?.map.hasUnderground ? 1 : 0;
+    if (this.activeLayer === clamped) return;
+    this.activeLayer = clamped;
+    this.dirtyViewport = true;
+    this.dirtyEntities = true;
+    this.dirtyPath = true;
+    if (this.mounted) {
+      this.effects.setAmbientEnvironment(
+        this.activeLayer === 1 ? 'underground' : 'surface',
+        this.viewW,
+        this.viewH,
+      );
+      this.syncAll();
+      this.emitCameraChange();
+    }
+  }
+
+  public getLayer(): MapLayer {
+    return this.activeLayer;
+  }
+
+  public centerOnTile(tileX: number, tileY: number, instant = false): void {
+    const px = (tileX + 0.5) * ADVENTURE_TILE_SIZE;
+    const py = (tileY + 0.5) * ADVENTURE_TILE_SIZE;
+    this.targetCamX = px;
+    this.targetCamY = py;
+    if (instant) {
+      this.camX = px;
+      this.camY = py;
+    }
+    this.clampCamera();
+    this.dirtyViewport = true;
+    this.emitCameraChange();
+  }
+
+  public panBy(dxPixels: number, dyPixels: number): void {
+    this.targetCamX += dxPixels / this.zoom;
+    this.targetCamY += dyPixels / this.zoom;
+    this.camX = this.targetCamX;
+    this.camY = this.targetCamY;
+    this.clampCamera();
+    this.dirtyViewport = true;
+    this.emitCameraChange();
+  }
+
+  public setZoom(newZoom: number, anchorScreenX?: number, anchorScreenY?: number): void {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+    if (Math.abs(clamped - this.zoom) < 0.001) return;
+
+    const ax = anchorScreenX ?? this.viewW / 2;
+    const ay = anchorScreenY ?? this.viewH / 2;
+    const worldBeforeX = this.camX + (ax - this.viewW / 2) / this.zoom;
+    const worldBeforeY = this.camY + (ay - this.viewH / 2) / this.zoom;
+
+    this.zoom = clamped;
+    this.camX = worldBeforeX - (ax - this.viewW / 2) / this.zoom;
+    this.camY = worldBeforeY - (ay - this.viewH / 2) / this.zoom;
+    this.targetCamX = this.camX;
+    this.targetCamY = this.camY;
+    this.clampCamera();
+    this.dirtyViewport = true;
+    this.emitCameraChange();
+  }
+
+  public getViewport(): CameraViewport {
+    return {
+      x: this.camX / ADVENTURE_TILE_SIZE,
+      y: this.camY / ADVENTURE_TILE_SIZE,
+      zoom: this.zoom,
+      viewTilesW: this.viewW / (ADVENTURE_TILE_SIZE * this.zoom),
+      viewTilesH: this.viewH / (ADVENTURE_TILE_SIZE * this.zoom),
+      layer: this.activeLayer,
+    };
+  }
+
+  public showFloatingText(coord: MapCoord, text: string, color = '#fef08a'): void {
+    if (coord.layer !== this.activeLayer) return;
+    const wx = (coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+    const wy = (coord.y + 0.2) * ADVENTURE_TILE_SIZE;
+    const screen = this.worldToScreen(wx, wy);
+    this.effects.spawnFloatingText(screen.x, screen.y, text, color, 17);
+  }
+
+  public playPickupEffect(
+    coord: MapCoord,
+    kind: 'treasure' | 'resource' | 'portal' | 'grail' | 'magic' = 'treasure',
+  ): void {
+    if (coord.layer !== this.activeLayer) return;
+    const wx = (coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+    const wy = (coord.y + 0.5) * ADVENTURE_TILE_SIZE;
+    if (kind === 'portal') {
+      this.effects.spawnImplosion(wx, wy);
+    } else if (kind === 'grail') {
+      this.effects.spawnResurrectionBeam(wx, wy);
+    } else if (kind === 'magic') {
+      this.effects.spawnHealingSparkles(wx, wy);
+    } else {
+      this.effects.spawnTreasureBurst(wx, wy);
+    }
+  }
+
+  public async animateHeroMove(
+    heroId: string,
+    path: MapCoord[],
+    stepDurationMs = 115,
+  ): Promise<void> {
+    if (!this.gameState || path.length < 2) return;
+    const hero = this.gameState.heroes[heroId];
+    if (!hero) return;
+
+    const owner = this.gameState.players.find((p) => p.id === hero.ownerId);
+    const trailTint = owner ? PLAYER_COLOR_HEX[owner.color].num : 0xfacc15;
+
+    for (let i = 0; i < path.length - 1; i++) {
+      if (this.destroyed) break;
+      const from = path[i];
+      const to = path[i + 1];
+      if (to.layer !== this.activeLayer) {
+        this.setLayer(to.layer);
+      }
+
+      const startX = (from.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const startY = (from.y + 0.5) * ADVENTURE_TILE_SIZE;
+      const endX = (to.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const endY = (to.y + 0.5) * ADVENTURE_TILE_SIZE;
+      const facing: 'left' | 'right' =
+        to.x < from.x ? 'left' : to.x > from.x ? 'right' : hero.facing;
+
+      await new Promise<void>((resolve) => {
+        const startTs = performance.now();
+        let trailAccum = 0;
+        const step = (now: number) => {
+          if (this.destroyed) {
+            resolve();
+            return;
+          }
+          const t = Math.min(1, (now - startTs) / Math.max(30, stepDurationMs));
+          const wx = startX + (endX - startX) * t;
+          const wy = startY + (endY - startY) * t;
+
+          this.heroAnimOverrides.set(heroId, {
+            heroId,
+            worldX: wx,
+            worldY: wy,
+            facing,
+            inBoat: hero.inBoat,
+            layer: to.layer,
+          });
+
+          trailAccum += 16;
+          if (trailAccum >= 48) {
+            trailAccum = 0;
+            if (hero.inBoat) {
+              this.effects.spawnWaterWake(wx, wy + 10);
+            } else {
+              this.effects.spawnMotionTrail(wx, wy + 12, trailTint, 0.14, 0.28);
+            }
+          }
+
+          // Smooth camera follow while moving
+          this.targetCamX = wx;
+          this.targetCamY = wy;
+          this.clampCamera();
+          this.dirtyViewport = true;
+
+          if (t >= 1) {
+            resolve();
+          } else {
+            requestAnimationFrame(step);
+          }
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
+    this.heroAnimOverrides.delete(heroId);
+    this.dirtyEntities = true;
+    this.syncEntities();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internal Camera, Coordinate Transforms & Pointer Handling
+  // ---------------------------------------------------------------------------
+
+  private ensureInitialCamera(): void {
+    if (this.cameraInitialized || !this.gameState) return;
+    const state = this.gameState;
+    const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    if (activeHero && activeHero.alive) {
+      this.activeLayer = activeHero.coord.layer;
+      this.centerOnTile(activeHero.coord.x, activeHero.coord.y, true);
+      this.cameraInitialized = true;
+      return;
+    }
+    const viewer = this.getViewerPlayer();
+    const firstTownId = viewer?.townIds[0];
+    const town = firstTownId ? state.towns[firstTownId] : Object.values(state.towns)[0];
+    if (town) {
+      this.activeLayer = town.coord.layer;
+      this.centerOnTile(town.coord.x, town.coord.y, true);
+      this.cameraInitialized = true;
+      return;
+    }
+    this.centerOnTile(state.map.width / 2, state.map.height / 2, true);
+    this.cameraInitialized = true;
+  }
+
+  private clampCamera(): void {
+    if (!this.gameState) return;
+    const mapPxW = this.gameState.map.width * ADVENTURE_TILE_SIZE;
+    const mapPxH = this.gameState.map.height * ADVENTURE_TILE_SIZE;
+    const halfViewW = this.viewW / (2 * this.zoom);
+    const halfViewH = this.viewH / (2 * this.zoom);
+
+    const clampAxis = (val: number, mapPx: number, halfView: number): number => {
+      if (mapPx <= halfView * 2) return mapPx / 2;
+      const pad = ADVENTURE_TILE_SIZE * 1.5;
+      return Math.max(halfView - pad, Math.min(mapPx - halfView + pad, val));
+    };
+
+    this.targetCamX = clampAxis(this.targetCamX, mapPxW, halfViewW);
+    this.targetCamY = clampAxis(this.targetCamY, mapPxH, halfViewH);
+    this.camX = clampAxis(this.camX, mapPxW, halfViewW);
+    this.camY = clampAxis(this.camY, mapPxH, halfViewH);
+  }
+
+  private screenToTile(clientX: number, clientY: number): MapCoord | null {
+    if (!this.app || !this.gameState) return null;
+    const rect = this.app.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const wx = this.camX + (sx - this.viewW / 2) / this.zoom;
+    const wy = this.camY + (sy - this.viewH / 2) / this.zoom;
+    const tx = Math.floor(wx / ADVENTURE_TILE_SIZE);
+    const ty = Math.floor(wy / ADVENTURE_TILE_SIZE);
+    if (
+      tx < 0 ||
+      ty < 0 ||
+      tx >= this.gameState.map.width ||
+      ty >= this.gameState.map.height
+    ) {
+      return null;
+    }
+    return { x: tx, y: ty, layer: this.activeLayer };
+  }
+
+  private worldToScreen(wx: number, wy: number): { x: number; y: number } {
+    return {
+      x: (wx - this.camX) * this.zoom + this.viewW / 2,
+      y: (wy - this.camY) * this.zoom + this.viewH / 2,
+    };
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    this.isPointerDown = true;
+    this.pointerButton = e.button;
+    this.pointerDownX = e.clientX;
+    this.pointerDownY = e.clientY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.didDrag = false;
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (this.isPointerDown) {
+      const totalDx = e.clientX - this.pointerDownX;
+      const totalDy = e.clientY - this.pointerDownY;
+      if (Math.hypot(totalDx, totalDy) > 6) {
+        this.didDrag = true;
+      }
+      if (this.didDrag) {
+        const dx = e.clientX - this.lastPointerX;
+        const dy = e.clientY - this.lastPointerY;
+        this.panBy(-dx, -dy);
+      }
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      return;
+    }
+
+    const tile = this.screenToTile(e.clientX, e.clientY);
+    const changed =
+      tile?.x !== this.hoveredTile?.x ||
+      tile?.y !== this.hoveredTile?.y ||
+      tile?.layer !== this.hoveredTile?.layer;
+    if (changed) {
+      this.hoveredTile = tile;
+      this.renderHoverOutline();
+      this.callbacks.onTileHover?.(tile);
+    }
+  }
+
+  private handlePointerUp(e: PointerEvent): void {
+    if (!this.isPointerDown) return;
+    const wasDrag = this.didDrag;
+    const button = this.pointerButton;
+    this.isPointerDown = false;
+    this.didDrag = false;
+
+    if (!wasDrag && (button === 0 || button === 2)) {
+      const tile = this.screenToTile(e.clientX, e.clientY);
+      if (tile) {
+        this.callbacks.onTileClick?.(tile, button === 2 ? 'right' : 'left');
+      }
+    }
+  }
+
+  private handlePointerLeave(): void {
+    if (this.hoveredTile !== null) {
+      this.hoveredTile = null;
+      this.renderHoverOutline();
+      this.callbacks.onTileHover?.(null);
+    }
+  }
+
+  private handleWheel(e: WheelEvent): void {
+    e.preventDefault();
+    if (!this.app) return;
+    const rect = this.app.canvas.getBoundingClientRect();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    this.setZoom(this.zoom * factor, e.clientX - rect.left, e.clientY - rect.top);
+  }
+
+  private emitCameraChange(): void {
+    this.callbacks.onCameraChange?.(this.getViewport());
+  }
+
+  // ---------------------------------------------------------------------------
+  // Frame Tick & Viewport-Culled Rendering
+  // ---------------------------------------------------------------------------
+
+  private tick(dt: number): void {
+    if (this.destroyed || !this.gameState) return;
+    this.animTime += dt;
+
+    // Smooth camera lerp
+    const dx = this.targetCamX - this.camX;
+    const dy = this.targetCamY - this.camY;
+    if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+      const lerp = Math.min(1, dt * 11);
+      this.camX += dx * lerp;
+      this.camY += dy * lerp;
+      this.dirtyViewport = true;
+    }
+
+    // Apply world transform
+    this.worldContainer.scale.set(this.zoom);
+    this.worldContainer.position.set(
+      this.viewW / 2 - this.camX * this.zoom,
+      this.viewH / 2 - this.camY * this.zoom,
+    );
+
+    // Animated water shimmer frame update (every ~280ms)
+    const waterFrame = Math.floor(this.animTime * 3.5) % 6;
+    if (waterFrame !== this.lastWaterFrame) {
+      this.lastWaterFrame = waterFrame;
+      this.dirtyViewport = true;
+    }
+
+    if (this.dirtyViewport) {
+      this.syncViewportTiles();
+      this.dirtyViewport = false;
+    }
+
+    if (this.dirtyEntities || this.heroAnimOverrides.size > 0) {
+      this.syncEntities();
+      this.dirtyEntities = false;
+    }
+
+    if (this.dirtyPath) {
+      this.syncPathOverlay();
+      this.dirtyPath = false;
+    }
+
+    // Subtle idle bob on active hero & update dynamic point lights
+    const activeHeroId = this.gameState.activeHeroId;
+    for (const [id, entry] of this.heroSprites.entries()) {
+      const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 4.2);
+      entry.aura.alpha = id === activeHeroId ? pulse : 0.35;
+    }
+
+    this.updateDynamicLights();
+    this.effects.update(dt);
+  }
+
+  private syncAll(): void {
+    if (!this.gameState) return;
+    this.worldContainer.scale.set(this.zoom);
+    this.worldContainer.position.set(
+      this.viewW / 2 - this.camX * this.zoom,
+      this.viewH / 2 - this.camY * this.zoom,
+    );
+    this.syncViewportTiles();
+    this.syncEntities();
+    this.syncPathOverlay();
+    this.renderHoverOutline();
+    this.updateDynamicLights();
+  }
+
+  private getViewerPlayer(): PlayerState | null {
+    if (!this.gameState) return null;
+    if (this.viewerPlayerId) {
+      const found = this.gameState.players.find((p) => p.id === this.viewerPlayerId);
+      if (found) return found;
+    }
+    return this.gameState.players[this.gameState.currentPlayerIndex] ?? null;
+  }
+
+  private getPlayerColor(playerId: string | null | undefined): PlayerColor | undefined {
+    if (!playerId || !this.gameState) return undefined;
+    return this.gameState.players.find((p) => p.id === playerId)?.color;
+  }
+
+  private getFogAt(x: number, y: number): FogState {
+    if (!this.gameState) return 2;
+    const viewer = this.getViewerPlayer();
+    if (!viewer) return 2;
+    const vis = viewer.visibility[this.activeLayer];
+    if (!vis || vis.length === 0) return 2;
+    const idx = y * this.gameState.map.width + x;
+    return vis[idx] ?? 0;
+  }
+
+  private borrowSprite(pool: Sprite[], layer: Container, index: number): Sprite {
+    let sp = pool[index];
+    if (!sp) {
+      sp = new Sprite();
+      pool.push(sp);
+      layer.addChild(sp);
+    }
+    sp.visible = true;
+    return sp;
+  }
+
+  private hideUnused(pool: Sprite[], usedCount: number): void {
+    for (let i = usedCount; i < pool.length; i++) {
+      pool[i].visible = false;
+    }
+  }
+
+  private syncViewportTiles(): void {
+    if (!this.gameState) return;
+    const map = this.gameState.map;
+    const grid = map.layers[this.activeLayer];
+    if (!grid || grid.length === 0) return;
+
+    const halfW = this.viewW / (2 * this.zoom);
+    const halfH = this.viewH / (2 * this.zoom);
+    const minX = Math.max(0, Math.floor((this.camX - halfW) / ADVENTURE_TILE_SIZE) - 2);
+    const maxX = Math.min(map.width - 1, Math.ceil((this.camX + halfW) / ADVENTURE_TILE_SIZE) + 2);
+    const minY = Math.max(0, Math.floor((this.camY - halfH) / ADVENTURE_TILE_SIZE) - 2);
+    const maxY = Math.min(map.height - 1, Math.ceil((this.camY + halfH) / ADVENTURE_TILE_SIZE) + 2);
+
+    const waterFrame = Math.max(0, this.lastWaterFrame);
+    let terrainCount = 0;
+    let roadCount = 0;
+    let obstacleCount = 0;
+    let fogCount = 0;
+
+    for (let y = minY; y <= maxY; y++) {
+      const row = grid[y];
+      if (!row) continue;
+      for (let x = minX; x <= maxX; x++) {
+        const tile = row[x];
+        if (!tile) continue;
+
+        const px = x * ADVENTURE_TILE_SIZE;
+        const py = y * ADVENTURE_TILE_SIZE;
+        const fog = this.getFogAt(x, y);
+
+        // Fog of War shroud skips underlying terrain work when fully unexplored
+        if (fog === 0) {
+          let edgeMask = 0;
+          if (y > 0 && this.getFogAt(x, y - 1) > 0) edgeMask |= 1;
+          if (x < map.width - 1 && this.getFogAt(x + 1, y) > 0) edgeMask |= 2;
+          if (y < map.height - 1 && this.getFogAt(x, y + 1) > 0) edgeMask |= 4;
+          if (x > 0 && this.getFogAt(x - 1, y) > 0) edgeMask |= 8;
+
+          const fsp = this.borrowSprite(this.fogPool, this.fogLayer, fogCount++);
+          fsp.texture = this.sprites.getFogTileTexture('shroud', edgeMask);
+          fsp.position.set(px, py);
+          fsp.width = ADVENTURE_TILE_SIZE;
+          fsp.height = ADVENTURE_TILE_SIZE;
+          continue;
+        }
+
+        // Terrain tile
+        const tsp = this.borrowSprite(this.terrainPool, this.terrainLayer, terrainCount++);
+        const variant = (x * 73 + y * 31) & 3;
+        const isNecroZone = tile.terrain === 'dirt' && ((tile.zoneId ?? 0) % 2 === 1);
+        tsp.texture =
+          tile.terrain === 'water'
+            ? this.sprites.getWaterFrameTexture(waterFrame)
+            : this.sprites.getTerrainTexture(tile.terrain, variant, isNecroZone);
+        tsp.position.set(px, py);
+        tsp.width = ADVENTURE_TILE_SIZE;
+        tsp.height = ADVENTURE_TILE_SIZE;
+
+        // Road overlay (4-bit N/E/S/W bitmask)
+        if (tile.road !== 'none') {
+          let mask = 0;
+          if (y > 0 && grid[y - 1]?.[x]?.road !== 'none') mask |= 1;
+          if (x < map.width - 1 && row[x + 1]?.road !== 'none') mask |= 2;
+          if (y < map.height - 1 && grid[y + 1]?.[x]?.road !== 'none') mask |= 4;
+          if (x > 0 && row[x - 1]?.road !== 'none') mask |= 8;
+
+          const rsp = this.borrowSprite(this.roadPool, this.roadLayer, roadCount++);
+          rsp.texture = this.sprites.getRoadTexture(tile.road, mask);
+          rsp.position.set(px, py);
+          rsp.width = ADVENTURE_TILE_SIZE;
+          rsp.height = ADVENTURE_TILE_SIZE;
+        }
+
+        // Obstacles (mountains, forests, cavern walls, reefs, craters)
+        if (tile.obstacleKind) {
+          const osp = this.borrowSprite(this.obstaclePool, this.obstacleLayer, obstacleCount++);
+          osp.texture = this.sprites.getObstacleTexture(
+            tile.obstacleKind,
+            (x * 17 + y * 29) % 3,
+            tile.terrain,
+          );
+          osp.anchor.set(0.5, 0.84);
+          osp.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE * 0.94);
+          osp.width = 76;
+          osp.height = 76;
+        }
+
+        // Explored (dimmed) fog overlay
+        if (fog === 1) {
+          const fsp = this.borrowSprite(this.fogPool, this.fogLayer, fogCount++);
+          fsp.texture = this.sprites.getFogTileTexture('explored', 0);
+          fsp.position.set(px, py);
+          fsp.width = ADVENTURE_TILE_SIZE;
+          fsp.height = ADVENTURE_TILE_SIZE;
+        }
+      }
+    }
+
+    this.hideUnused(this.terrainPool, terrainCount);
+    this.hideUnused(this.roadPool, roadCount);
+    this.hideUnused(this.obstaclePool, obstacleCount);
+    this.hideUnused(this.fogPool, fogCount);
+  }
+
+  private syncEntities(): void {
+    if (!this.gameState) return;
+    const state = this.gameState;
+
+    // 1. Adventure Map Objects on current layer
+    const activeObjectIds = new Set<string>();
+    for (const obj of Object.values(state.map.objects)) {
+      if (obj.consumed || obj.coord.layer !== this.activeLayer) continue;
+      const fog = this.getFogAt(obj.coord.x, obj.coord.y);
+      if (fog === 0) continue;
+
+      activeObjectIds.add(obj.id);
+      let sprite = this.objectSprites.get(obj.id);
+      const town = obj.type === 'town' && obj.data.townId ? state.towns[obj.data.townId] : undefined;
+      const ownerColor = this.getPlayerColor(town?.ownerId ?? obj.ownerId);
+      const tex = this.sprites.getMapObjectTexture(obj.type, {
+        data: obj.data,
+        faction: town?.faction ?? 'castle',
+        ownerColor,
+      });
+
+      if (!sprite) {
+        sprite = new Sprite(tex);
+        sprite.anchor.set(0.5, 0.82);
+        this.objectLayer.addChild(sprite);
+        this.objectSprites.set(obj.id, sprite);
+      } else if (sprite.texture !== tex) {
+        sprite.texture = tex;
+      }
+
+      const isTown = obj.type === 'town';
+      sprite.width = isTown ? 148 : 80;
+      sprite.height = isTown ? 116 : 80;
+      sprite.position.set(
+        (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE,
+        (obj.coord.y + 0.9) * ADVENTURE_TILE_SIZE,
+      );
+      sprite.zIndex = obj.coord.y * 10 + (isTown ? 3 : 1);
+      sprite.alpha = fog === 1 ? 0.72 : 1;
+    }
+
+    for (const [id, sp] of this.objectSprites.entries()) {
+      if (!activeObjectIds.has(id)) {
+        sp.destroy();
+        this.objectSprites.delete(id);
+      }
+    }
+
+    // 2. Heroes on current layer
+    const activeHeroIds = new Set<string>();
+    for (const hero of Object.values(state.heroes)) {
+      if (!hero.alive || hero.garrisonedTownId) continue;
+
+      const override = this.heroAnimOverrides.get(hero.id);
+      const layer = override ? override.layer : hero.coord.layer;
+      if (layer !== this.activeLayer) continue;
+
+      const tileX = override
+        ? Math.floor(override.worldX / ADVENTURE_TILE_SIZE)
+        : hero.coord.x;
+      const tileY = override
+        ? Math.floor(override.worldY / ADVENTURE_TILE_SIZE)
+        : hero.coord.y;
+
+      // Enemy heroes hidden outside active sight (fog !== 2)
+      const isFriendly = hero.ownerId === this.viewerPlayerId;
+      const fog = this.getFogAt(tileX, tileY);
+      if (!isFriendly && fog < 2) continue;
+
+      activeHeroIds.add(hero.id);
+      const color = this.getPlayerColor(hero.ownerId) ?? 'blue';
+      const facing = override ? override.facing : hero.facing;
+      const inBoat = override ? override.inBoat : hero.inBoat;
+      const frame = override ? Math.floor(this.animTime * 10) % 4 : 0;
+      const tex = this.sprites.getHeroMapSpriteTexture(hero.faction, color, inBoat, facing, frame);
+
+      let entry = this.heroSprites.get(hero.id);
+      if (!entry) {
+        const aura = new Graphics();
+        const sprite = new Sprite(tex);
+        sprite.anchor.set(0.5, 0.84);
+        this.heroLayer.addChild(aura);
+        this.heroLayer.addChild(sprite);
+        entry = { sprite, aura };
+        this.heroSprites.set(hero.id, entry);
+      } else if (entry.sprite.texture !== tex) {
+        entry.sprite.texture = tex;
+      }
+
+      const wx = override ? override.worldX : (hero.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const wy = override ? override.worldY : (hero.coord.y + 0.85) * ADVENTURE_TILE_SIZE;
+
+      entry.sprite.width = 78;
+      entry.sprite.height = 78;
+      entry.sprite.position.set(wx, wy);
+      entry.sprite.zIndex = Math.round(wy) + 100;
+
+      const isSelected = hero.id === state.activeHeroId;
+      entry.aura.clear();
+      entry.aura.position.set(wx, wy - 8);
+      entry.aura.zIndex = Math.round(wy) + 95;
+      if (isSelected) {
+        entry.aura
+          .ellipse(0, 0, 28, 12)
+          .stroke({ width: 3, color: 0xfde047, alpha: 0.92 });
+        entry.aura
+          .ellipse(0, 0, 24, 9)
+          .fill({ color: 0xfde047, alpha: 0.18 });
+      } else {
+        entry.aura
+          .ellipse(0, 0, 22, 9)
+          .stroke({ width: 1.8, color: PLAYER_COLOR_HEX[color].num, alpha: 0.7 });
+      }
+    }
+
+    for (const [id, entry] of this.heroSprites.entries()) {
+      if (!activeHeroIds.has(id)) {
+        entry.sprite.destroy();
+        entry.aura.destroy();
+        this.heroSprites.delete(id);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Plotted Path Preview (Green/Red Glowing Horseshoes + Day-Number Badges)
+  // ---------------------------------------------------------------------------
+
+  private computePathDayBreakdown(
+    hero: HeroState | null,
+    path: MapCoord[],
+  ): { turn1EndIndex: number; dayBadges: Record<number, number> } {
+    if (this.turn1EndIndexOverride !== undefined) {
+      return {
+        turn1EndIndex: this.turn1EndIndexOverride,
+        dayBadges: this.dayBadgesOverride ?? {},
+      };
+    }
+
+    if (!this.gameState || !hero || path.length < 2) {
+      return { turn1EndIndex: path.length - 1, dayBadges: {} };
+    }
+
+    let remaining = hero.movement;
+    const dailyMax = Math.max(400, hero.maxMovement || 1500);
+    let currentDay = 1;
+    let turn1EndIndex = 0;
+    const dayBadges: Record<number, number> = {};
+
+    for (let i = 1; i < path.length; i++) {
+      const prev = path[i - 1];
+      const next = path[i];
+      const tile = this.gameState.map.layers[next.layer]?.[next.y]?.[next.x];
+      const baseCost = tile ? TERRAIN_MOVEMENT_COST[tile.terrain] : 100;
+      const roadMult = tile ? ROAD_MOVEMENT_MULTIPLIER[tile.road] : 1;
+      const isDiag = prev.x !== next.x && prev.y !== next.y;
+      const stepCost = Math.round(
+        (Number.isFinite(baseCost) ? baseCost : 100) *
+          roadMult *
+          (isDiag ? DIAGONAL_MOVEMENT_MULTIPLIER : 1),
+      );
+
+      if (remaining < stepCost && i > 1) {
+        currentDay += 1;
+        remaining = dailyMax;
+        dayBadges[i] = currentDay;
+      }
+      remaining = Math.max(0, remaining - stepCost);
+      if (currentDay === 1) {
+        turn1EndIndex = i;
+      }
+    }
+
+    return { turn1EndIndex, dayBadges };
+  }
+
+  private syncPathOverlay(): void {
+    this.pathLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    if (!this.gameState || this.plannedPath.length < 2) return;
+
+    const hero = this.gameState.activeHeroId
+      ? this.gameState.heroes[this.gameState.activeHeroId] ?? null
+      : null;
+    const { turn1EndIndex, dayBadges } = this.computePathDayBreakdown(hero, this.plannedPath);
+
+    for (let i = 1; i < this.plannedPath.length; i++) {
+      const coord = this.plannedPath[i];
+      if (coord.layer !== this.activeLayer) continue;
+
+      const isFinal = i === this.plannedPath.length - 1;
+      const isGreen = i <= turn1EndIndex;
+      const kind = isFinal
+        ? isGreen
+          ? 'target_green'
+          : 'target_red'
+        : isGreen
+          ? 'green'
+          : 'red';
+
+      const marker = new Sprite(this.sprites.getHorseshoeTexture(kind));
+      marker.anchor.set(0.5);
+      marker.width = isFinal ? 36 : 30;
+      marker.height = isFinal ? 36 : 30;
+      marker.position.set(
+        (coord.x + 0.5) * ADVENTURE_TILE_SIZE,
+        (coord.y + 0.52) * ADVENTURE_TILE_SIZE,
+      );
+
+      // Rotate horseshoe in travel direction
+      if (!isFinal) {
+        const prev = this.plannedPath[i - 1];
+        marker.rotation = Math.atan2(coord.y - prev.y, coord.x - prev.x);
+      }
+      this.pathLayer.addChild(marker);
+
+      const dayNum = dayBadges[i];
+      if (dayNum && dayNum > 1) {
+        const badgeBg = new Graphics();
+        badgeBg
+          .circle(marker.x + 13, marker.y - 13, 9.5)
+          .fill({ color: 0x7f1d1d })
+          .stroke({ width: 1.6, color: 0xfef08a });
+        const label = new Text({
+          text: String(dayNum),
+          style: new TextStyle({
+            fontFamily: 'Inter, sans-serif',
+            fontSize: 11,
+            fontWeight: '700',
+            fill: '#fef9c3',
+          }),
+        });
+        label.anchor.set(0.5);
+        label.position.set(marker.x + 13, marker.y - 13);
+        this.pathLayer.addChild(badgeBg);
+        this.pathLayer.addChild(label);
+      }
+    }
+  }
+
+  private renderHoverOutline(): void {
+    this.hoverGraphic.clear();
+    if (!this.hoveredTile || this.hoveredTile.layer !== this.activeLayer) return;
+    if (this.getFogAt(this.hoveredTile.x, this.hoveredTile.y) === 0) return;
+
+    const px = this.hoveredTile.x * ADVENTURE_TILE_SIZE;
+    const py = this.hoveredTile.y * ADVENTURE_TILE_SIZE;
+    this.hoverGraphic
+      .roundRect(px + 2, py + 2, ADVENTURE_TILE_SIZE - 4, ADVENTURE_TILE_SIZE - 4, 6)
+      .stroke({ width: 2.2, color: 0xfef08a, alpha: 0.78 });
+  }
+
+  private updateDynamicLights(): void {
+    if (!this.gameState) return;
+    const lights: DynamicLightSpec[] = [];
+    const state = this.gameState;
+
+    // Active hero warm lantern (especially dramatic Underground)
+    const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    if (activeHero && activeHero.alive && activeHero.coord.layer === this.activeLayer) {
+      const override = this.heroAnimOverrides.get(activeHero.id);
+      const wx = override ? override.worldX : (activeHero.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const wy = override ? override.worldY : (activeHero.coord.y + 0.5) * ADVENTURE_TILE_SIZE;
+      const scr = this.worldToScreen(wx, wy);
+      lights.push({
+        id: `hero_lantern_${activeHero.id}`,
+        x: scr.x,
+        y: scr.y,
+        radius: (this.activeLayer === 1 ? 240 : 120) * this.zoom,
+        color: activeHero.faction === 'necropolis' ? 0x86efac : 0xffdf9e,
+        intensity: this.activeLayer === 1 ? 0.55 : 0.22,
+        flicker: 0.14,
+        bloom: false,
+      });
+    }
+
+    // Towns, portals, shrines, campfires visible in viewport
+    for (const obj of Object.values(state.map.objects)) {
+      if (obj.consumed || obj.coord.layer !== this.activeLayer) continue;
+      if (this.getFogAt(obj.coord.x, obj.coord.y) === 0) continue;
+
+      let color = 0;
+      let radius = 0;
+      let intensity = 0;
+      if (obj.type === 'town') {
+        const town = obj.data.townId ? state.towns[obj.data.townId] : undefined;
+        const isNecro = town?.faction === 'necropolis';
+        color = isNecro ? 0xa855f7 : 0xfde047;
+        radius = 150;
+        intensity = isNecro ? 0.34 : 0.22;
+      } else if (
+        obj.type === 'monolith_two_way' ||
+        obj.type === 'monolith_one_way_in' ||
+        obj.type === 'monolith_one_way_out'
+      ) {
+        color = 0x38bdf8;
+        radius = 95;
+        intensity = 0.36;
+      } else if (obj.type === 'campfire') {
+        color = 0xf97316;
+        radius = 90;
+        intensity = 0.42;
+      } else if (obj.type === 'artifact' || obj.type === 'dragon_utopia') {
+        color = 0xfacc15;
+        radius = 85;
+        intensity = 0.3;
+      } else {
+        continue;
+      }
+
+      const wx = (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const wy = (obj.coord.y + 0.5) * ADVENTURE_TILE_SIZE;
+      const scr = this.worldToScreen(wx, wy);
+      if (scr.x < -180 || scr.x > this.viewW + 180 || scr.y < -180 || scr.y > this.viewH + 180) {
+        continue;
+      }
+      lights.push({
+        id: `obj_light_${obj.id}`,
+        x: scr.x,
+        y: scr.y,
+        radius: radius * this.zoom,
+        color,
+        intensity,
+        flicker: 0.18,
+      });
+    }
+
+    this.effects.setDynamicLights(lights);
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    if (this.app) {
+      const canvas = this.app.canvas;
+      canvas.removeEventListener('pointerdown', this.boundPointerDown);
+      window.removeEventListener('pointermove', this.boundPointerMove);
+      window.removeEventListener('pointerup', this.boundPointerUp);
+      canvas.removeEventListener('pointerleave', this.boundPointerLeave);
+      canvas.removeEventListener('wheel', this.boundWheel);
+      canvas.removeEventListener('contextmenu', this.boundContextMenu);
+      this.app.ticker.remove(this.boundTicker);
+      this.effects.destroy();
+      this.app.destroy({ removeView: true }, { children: true });
+      this.app = null;
+    }
+
+    this.terrainPool.length = 0;
+    this.roadPool.length = 0;
+    this.obstaclePool.length = 0;
+    this.fogPool.length = 0;
+    this.objectSprites.clear();
+    this.heroSprites.clear();
+    this.heroAnimOverrides.clear();
+    this.mounted = false;
+  }
+}

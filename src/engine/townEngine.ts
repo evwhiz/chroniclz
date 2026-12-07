@@ -1,0 +1,1296 @@
+// =============================================================================
+// Town Management Engine (Building, Recruiting, Upgrading, Market, Tavern, etc.)
+// =============================================================================
+
+import {
+  CASTLE_CREATURE_IDS,
+  FACTION_META,
+  FORTIFICATION_GROWTH_MULTIPLIER,
+  MAX_ARMY_SLOTS,
+  MAX_HEROES_PER_PLAYER,
+  NECROPOLIS_CREATURE_IDS,
+  SHIPYARD_BOAT_COST,
+  SPELLBOOK_COST,
+  TAVERN_HERO_COST,
+  WAR_MACHINE_COSTS,
+  createDefaultTemporaryBonuses,
+  createDefaultWarMachines,
+  createEmptyEquipment,
+} from '../core';
+import type {
+  Army,
+  BuildingDefinition,
+  BuildingId,
+  CreatureId,
+  FactionId,
+  GameState,
+  HeroState,
+  HeroTemplate,
+  MapCoord,
+  PartialResourceBundle,
+  ResourceType,
+  SpellId,
+  TownState,
+  WarMachineType,
+  WeekEvent,
+} from '../core';
+import { CREATURES, HEROES, SPELLS, getBuildingDef, getFactionBuildings } from '../data';
+import { applyCoverOfDarkness, updateFogOfWar } from '../map';
+import {
+  addArmyToSlots,
+  addLogEntry,
+  countOccupiedSlots,
+  countTotalUnits,
+  createEmptyArmy,
+  findAdjacentWaterCoord,
+  getHeroMaxMana,
+  getHeroMaxMovement,
+  getHeroSkillLevel,
+  getPlayerById,
+  hasResources,
+  makeArmyFromSlots,
+  normalizeArmy,
+  pickRandom,
+  scaleResourceCost,
+  shuffleDeterministic,
+  spendResources,
+} from './utils';
+
+export interface EngineActionResult {
+  ok: boolean;
+  message: string;
+  sfx?: string;
+}
+
+// -----------------------------------------------------------------------------
+// Lookup Helpers (works seamlessly with data tables)
+// -----------------------------------------------------------------------------
+
+export function getAllHeroTemplates(): HeroTemplate[] {
+  if (Array.isArray(HEROES)) {
+    return HEROES as HeroTemplate[];
+  }
+  return Object.values(HEROES as Record<string, HeroTemplate>);
+}
+
+export function findHeroTemplate(templateId: string): HeroTemplate | undefined {
+  if (Array.isArray(HEROES)) {
+    return (HEROES as HeroTemplate[]).find((h) => h.id === templateId);
+  }
+  return (HEROES as Record<string, HeroTemplate>)[templateId];
+}
+
+export function getTownBuildingsForFaction(faction: FactionId): BuildingDefinition[] {
+  return getFactionBuildings(faction);
+}
+
+export function getDwellingCreatureForTown(
+  faction: FactionId,
+  tier: number,
+  upgraded: boolean,
+): CreatureId {
+  const list = faction === 'castle' ? CASTLE_CREATURE_IDS : NECROPOLIS_CREATURE_IDS;
+  const idx = (tier - 1) * 2 + (upgraded ? 1 : 0);
+  return list[idx];
+}
+
+export function getActiveDwellingCreature(
+  town: TownState,
+  tier: number,
+): CreatureId | null {
+  const upgId = `dwelling_${tier}_upg` as BuildingId;
+  const baseId = `dwelling_${tier}` as BuildingId;
+  if (town.buildings.includes(upgId)) {
+    return getDwellingCreatureForTown(town.faction, tier, true);
+  }
+  if (town.buildings.includes(baseId)) {
+    return getDwellingCreatureForTown(town.faction, tier, false);
+  }
+  return null;
+}
+
+export function getTownFortificationLevel(
+  town: TownState,
+): 'none' | 'fort' | 'citadel' | 'castle' {
+  if (town.buildings.includes('castle')) return 'castle';
+  if (town.buildings.includes('citadel')) return 'citadel';
+  if (town.buildings.includes('fort')) return 'fort';
+  return 'none';
+}
+
+export function getTownMageGuildLevel(town: TownState): number {
+  for (let lvl = 5; lvl >= 1; lvl--) {
+    if (town.buildings.includes(`mage_guild_${lvl}` as BuildingId)) return lvl;
+  }
+  return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Weekly Creature Growth Calculation
+// -----------------------------------------------------------------------------
+
+export function getCreatureWeeklyGrowth(
+  state: GameState,
+  town: TownState,
+  creatureId: CreatureId,
+  weekEvent?: WeekEvent,
+): number {
+  const def = CREATURES[creatureId];
+  if (!def) return 0;
+
+  const base = def.weeklyGrowth;
+  const fort = getTownFortificationLevel(town);
+  const fortMult = FORTIFICATION_GROWTH_MULTIPLIER[fort];
+  const grailBonus = town.hasGrail ? FORTIFICATION_GROWTH_MULTIPLIER.grailBonus : 0;
+
+  let total = Math.floor(base * (fortMult + grailBonus));
+
+  // Faction growth buildings (Griffin Bastion +3 Griffins, Unearthed Graves +6 Skeletons)
+  for (const bId of town.buildings) {
+    const bDef = getBuildingDef(bId, town.faction);
+    if (
+      bDef?.weeklyGrowthBonus &&
+      (bDef.weeklyGrowthBonus.creatureId === creatureId ||
+        bDef.weeklyGrowthBonus.creatureId === def.baseCreatureId)
+    ) {
+      total += bDef.weeklyGrowthBonus.amount;
+    }
+  }
+
+  // External flagged adventure-map dwellings of matching base creature grant +1/week
+  if (town.ownerId) {
+    for (const obj of Object.values(state.map.objects)) {
+      if (
+        obj.type === 'dwelling' &&
+        obj.ownerId === town.ownerId &&
+        obj.data.creatureId
+      ) {
+        const extDef = CREATURES[obj.data.creatureId];
+        if (extDef && extDef.baseCreatureId === def.baseCreatureId) {
+          total += 1;
+        }
+      }
+    }
+  }
+
+  // Weekly event bonus
+  const ev = weekEvent ?? state.currentWeekEvent;
+  if (
+    ev?.bonusCreatureId &&
+    ev.bonusGrowth &&
+    (ev.bonusCreatureId === creatureId || ev.bonusCreatureId === def.baseCreatureId)
+  ) {
+    total += ev.bonusGrowth;
+  }
+
+  return Math.max(1, total);
+}
+
+// -----------------------------------------------------------------------------
+// Mage Guild Spell Generation & Teaching
+// -----------------------------------------------------------------------------
+
+const MAGE_GUILD_SPELLS_PER_TIER: Record<number, number> = {
+  1: 5,
+  2: 4,
+  3: 3,
+  4: 2,
+  5: 1,
+};
+
+export function generateMageGuildLevelSpells(
+  state: GameState,
+  town: TownState,
+  level: number,
+): SpellId[] {
+  const count = MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1;
+  const allSpells = Object.values(SPELLS).filter((s) => s.tier === level);
+
+  // Authentic HoMM III guild affinity: Castle excludes Necropolis-only undead spells,
+  // Necropolis favors Earth/Water/Dark spells but can roll across schools.
+  const filtered = allSpells.filter((s) => {
+    if (town.faction === 'castle' && (s.id === 'animate_dead' || s.id === 'death_ripple')) {
+      return false;
+    }
+    if (town.faction === 'necropolis' && (s.id === 'bless' || s.id === 'destroy_undead')) {
+      return false;
+    }
+    return true;
+  });
+
+  const pool = filtered.length >= count ? filtered : allSpells;
+  const shuffled = shuffleDeterministic(state, pool);
+  return shuffled.slice(0, count).map((s) => s.id);
+}
+
+export function teachTownSpellsToHero(
+  state: GameState,
+  town: TownState,
+  hero: HeroState,
+): SpellId[] {
+  if (!hero.hasSpellbook) return [];
+  const wisdom = getHeroSkillLevel(hero, 'wisdom');
+  const maxTier =
+    wisdom === 'expert' ? 5 : wisdom === 'advanced' ? 4 : wisdom === 'basic' ? 3 : 2;
+
+  const learned: SpellId[] = [];
+  for (let tierIdx = 0; tierIdx < town.mageGuildSpells.length; tierIdx++) {
+    const tier = tierIdx + 1;
+    if (tier > maxTier) continue;
+    const spells = town.mageGuildSpells[tierIdx] ?? [];
+    for (const spellId of spells) {
+      if (!hero.spellbook.includes(spellId)) {
+        hero.spellbook.push(spellId);
+        learned.push(spellId);
+      }
+    }
+  }
+
+  // Visiting a town with a Mage Guild also restores full mana
+  if (getTownMageGuildLevel(town) > 0) {
+    hero.maxMana = getHeroMaxMana(hero);
+    if (hero.mana < hero.maxMana) {
+      hero.mana = hero.maxMana;
+    }
+  }
+
+  if (learned.length > 0) {
+    addLogEntry(
+      state,
+      `${hero.name} learned ${learned.length} new spell(s) at ${town.name}'s Mage Guild.`,
+      'hero',
+      hero.ownerId,
+    );
+  }
+  return learned;
+}
+
+// -----------------------------------------------------------------------------
+// Building Structures
+// -----------------------------------------------------------------------------
+
+export function canBuildStructure(
+  state: GameState,
+  townId: string,
+  buildingId: BuildingId,
+): { ok: boolean; reason?: string } {
+  const town = state.towns[townId];
+  if (!town) return { ok: false, reason: 'Town not found.' };
+  if (!town.ownerId) return { ok: false, reason: 'Town has no owner.' };
+
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) return { ok: false, reason: 'Owner not found.' };
+
+  const def = getBuildingDef(buildingId, town.faction);
+  if (!def) return { ok: false, reason: 'Unknown building.' };
+
+  if (def.faction !== 'common' && def.faction !== town.faction) {
+    return { ok: false, reason: `Not available for ${FACTION_META[town.faction].name}.` };
+  }
+
+  if (town.buildings.includes(buildingId)) {
+    return { ok: false, reason: 'Already constructed.' };
+  }
+
+  if (town.builtToday) {
+    return { ok: false, reason: 'Already built a structure in this town today.' };
+  }
+
+  // Capitol limit: at most 1 Capitol per player
+  if (buildingId === 'capitol') {
+    const hasCapitol = Object.values(state.towns).some(
+      (t) => t.ownerId === town.ownerId && t.buildings.includes('capitol'),
+    );
+    if (hasCapitol) {
+      return { ok: false, reason: 'Only one Capitol may be built per kingdom.' };
+    }
+  }
+
+  // Shipyard requires coastal access
+  if (buildingId === 'shipyard' && !town.hasWaterAccess) {
+    return { ok: false, reason: 'Town has no adjacent coastal water for a Shipyard.' };
+  }
+
+  // Grail monument requires the Grail to be found by this player and not yet built
+  if (buildingId === 'grail_building') {
+    if (!state.map.grail.found || state.map.grail.foundByPlayerId !== town.ownerId) {
+      return { ok: false, reason: 'You must first dig up the Grail to build this monument.' };
+    }
+    if (state.map.grail.builtInTownId) {
+      return { ok: false, reason: 'The Grail monument has already been constructed.' };
+    }
+  }
+
+  // Prerequisites
+  for (const prereq of def.prerequisites) {
+    if (!town.buildings.includes(prereq)) {
+      const pName = getBuildingDef(prereq, town.faction)?.name ?? prereq;
+      return { ok: false, reason: `Requires ${pName}.` };
+    }
+  }
+
+  // Resource check
+  if (!hasResources(player.resources, def.cost)) {
+    return { ok: false, reason: 'Insufficient resources.' };
+  }
+
+  return { ok: true };
+}
+
+export function buildStructure(
+  state: GameState,
+  townId: string,
+  buildingId: BuildingId,
+): EngineActionResult {
+  const check = canBuildStructure(state, townId, buildingId);
+  if (!check.ok) {
+    return { ok: false, message: check.reason ?? 'Cannot construct building.', sfx: 'error' };
+  }
+
+  const town = state.towns[townId];
+  const player = getPlayerById(state, town.ownerId!)!;
+  const def = getBuildingDef(buildingId, town.faction)!;
+
+  spendResources(player.resources, def.cost);
+  town.buildings.push(buildingId);
+  town.builtToday = true;
+
+  // Handle Mage Guild levels 1..5
+  const mgMatch = /^mage_guild_(\d)$/.exec(buildingId);
+  if (mgMatch) {
+    const level = Number(mgMatch[1]);
+    while (town.mageGuildSpells.length < level) {
+      town.mageGuildSpells.push([]);
+    }
+    if (town.mageGuildSpells[level - 1].length === 0) {
+      town.mageGuildSpells[level - 1] = generateMageGuildLevelSpells(state, town, level);
+    }
+    if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+      teachTownSpellsToHero(state, town, state.heroes[town.visitingHeroId]);
+    }
+    if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+      teachTownSpellsToHero(state, town, state.heroes[town.garrisonHeroId]);
+    }
+  }
+
+  // Handle Dwelling unlocks: immediately add 1 week of growth on initial construction,
+  // or upgrade existing available count when building upgraded dwelling
+  if (def.dwellingTier) {
+    const tier = def.dwellingTier;
+    const baseCreature = getDwellingCreatureForTown(town.faction, tier, false);
+    const upgCreature = getDwellingCreatureForTown(town.faction, tier, true);
+    if (def.upgradedDwelling) {
+      const existing = town.availableCreatures[baseCreature] ?? 0;
+      town.availableCreatures[baseCreature] = 0;
+      town.availableCreatures[upgCreature] =
+        (town.availableCreatures[upgCreature] ?? 0) + existing;
+    } else {
+      const growth = getCreatureWeeklyGrowth(state, town, baseCreature);
+      town.availableCreatures[baseCreature] =
+        (town.availableCreatures[baseCreature] ?? 0) + growth;
+    }
+  }
+
+  // Handle Tavern built if not yet populated
+  if (buildingId === 'tavern' && town.tavernHeroTemplateIds.length === 0) {
+    refreshTavernForTown(state, town);
+  }
+
+  // Handle Necropolis Cover of Darkness (shrouds enemy players within radius)
+  if (buildingId === 'cover_of_darkness') {
+    applyCoverOfDarkness(state, town);
+  }
+
+  // Handle Grail Monument
+  if (buildingId === 'grail_building') {
+    town.hasGrail = true;
+    state.map.grail.builtInTownId = town.id;
+    // Remove Grail token from hero backpack if stored
+    for (const h of Object.values(state.heroes)) {
+      const idx = h.backpack.indexOf('grail');
+      if (idx >= 0) h.backpack.splice(idx, 1);
+    }
+    addLogEntry(
+      state,
+      `${player.name} constructed the ${FACTION_META[town.faction].grailBuildingName} (Grail) in ${town.name}!`,
+      'quest',
+      player.id,
+    );
+  } else {
+    addLogEntry(
+      state,
+      `${town.name} constructed ${def.name}.`,
+      'town',
+      player.id,
+    );
+  }
+
+  return {
+    ok: true,
+    message: `Constructed ${def.name} in ${town.name}.`,
+    sfx: 'build_structure',
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Creature Recruitment & Upgrading
+// -----------------------------------------------------------------------------
+
+export function recruitCreature(
+  state: GameState,
+  townId: string,
+  creatureId: CreatureId,
+  count: number,
+  target: 'visiting' | 'garrison' = 'visiting',
+): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, message: 'Town not found.', sfx: 'error' };
+  }
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) {
+    return { ok: false, message: 'Owner not found.', sfx: 'error' };
+  }
+  const def = CREATURES[creatureId];
+  if (!def) {
+    return { ok: false, message: 'Unknown creature.', sfx: 'error' };
+  }
+  const available = town.availableCreatures[creatureId] ?? 0;
+  const qty = Math.floor(count);
+  if (qty <= 0 || qty > available) {
+    return { ok: false, message: `Only ${available} ${def.pluralName} available.`, sfx: 'error' };
+  }
+
+  const totalCost = scaleResourceCost(def.cost, qty);
+  if (!hasResources(player.resources, totalCost)) {
+    return { ok: false, message: 'Insufficient resources to recruit.', sfx: 'error' };
+  }
+
+  // Choose destination army (visiting hero -> garrison hero -> town garrison)
+  let destArmy: Army = town.garrisonArmy;
+  let destHero: HeroState | null = null;
+  if (target === 'visiting' && town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+    destHero = state.heroes[town.visitingHeroId];
+    destArmy = destHero.army;
+  } else if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+    destHero = state.heroes[town.garrisonHeroId];
+    destArmy = destHero.army;
+  }
+
+  // Check if destination has space; if visiting is full, fall back to town garrison
+  const hasSlotInDest =
+    destArmy.some((s) => s !== null && s.creatureId === creatureId) ||
+    countOccupiedSlots(destArmy) < MAX_ARMY_SLOTS;
+
+  if (!hasSlotInDest) {
+    const canPutInGarrison =
+      destArmy !== town.garrisonArmy &&
+      (town.garrisonArmy.some((s) => s !== null && s.creatureId === creatureId) ||
+        countOccupiedSlots(town.garrisonArmy) < MAX_ARMY_SLOTS);
+    if (canPutInGarrison) {
+      destArmy = town.garrisonArmy;
+      destHero = null;
+    } else {
+      return { ok: false, message: 'No empty army slots available.', sfx: 'error' };
+    }
+  }
+
+  spendResources(player.resources, totalCost);
+  town.availableCreatures[creatureId] = available - qty;
+  addArmyToSlots(destArmy, creatureId, qty);
+
+  if (destHero) {
+    destHero.maxMovement = getHeroMaxMovement(state, destHero);
+  }
+
+  addLogEntry(
+    state,
+    `Recruited ${qty} ${qty === 1 ? def.name : def.pluralName} in ${town.name}.`,
+    'town',
+    player.id,
+  );
+
+  return {
+    ok: true,
+    message: `Recruited ${qty} ${qty === 1 ? def.name : def.pluralName}.`,
+    sfx: 'recruit_unit',
+  };
+}
+
+export function getUpgradeCost(
+  baseId: CreatureId,
+  upgradedId: CreatureId,
+  count: number,
+): PartialResourceBundle {
+  const base = CREATURES[baseId];
+  const upg = CREATURES[upgradedId];
+  if (!base || !upg) return {};
+  const diff: PartialResourceBundle = {};
+  const keys = ['gold', 'wood', 'ore', 'mercury', 'sulfur', 'crystal', 'gems'] as const;
+  for (const k of keys) {
+    const delta = Math.max(0, (upg.cost[k] ?? 0) - (base.cost[k] ?? 0));
+    if (delta > 0) diff[k] = delta * count;
+  }
+  return diff;
+}
+
+export function upgradeCreatureInTown(
+  state: GameState,
+  townId: string,
+  source: 'garrison' | 'visiting',
+  slotIndex: number,
+): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, message: 'Town not found.', sfx: 'error' };
+  }
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) {
+    return { ok: false, message: 'Owner not found.', sfx: 'error' };
+  }
+
+  const army = getTownSlotArmy(state, town, source);
+  if (!army) {
+    return { ok: false, message: 'No hero or garrison army present.', sfx: 'error' };
+  }
+  const slot = army[slotIndex];
+  if (!slot || slot.count <= 0) {
+    return { ok: false, message: 'Selected slot is empty.', sfx: 'error' };
+  }
+
+  const def = CREATURES[slot.creatureId];
+  if (!def || !def.upgradesTo) {
+    return { ok: false, message: 'This unit cannot be upgraded.', sfx: 'error' };
+  }
+  if (def.faction !== town.faction) {
+    return { ok: false, message: 'Unit does not belong to this town faction.', sfx: 'error' };
+  }
+
+  const upgBuilding = `dwelling_${def.tier}_upg` as BuildingId;
+  if (!town.buildings.includes(upgBuilding)) {
+    return { ok: false, message: 'Upgraded dwelling has not been built yet.', sfx: 'error' };
+  }
+
+  const cost = getUpgradeCost(slot.creatureId, def.upgradesTo, slot.count);
+  if (!hasResources(player.resources, cost)) {
+    return { ok: false, message: 'Insufficient resources to upgrade stack.', sfx: 'error' };
+  }
+
+  spendResources(player.resources, cost);
+  const upgDef = CREATURES[def.upgradesTo];
+  slot.creatureId = def.upgradesTo;
+
+  if (source === 'visiting' && town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+    const h = state.heroes[town.visitingHeroId];
+    h.maxMovement = getHeroMaxMovement(state, h);
+  }
+
+  return {
+    ok: true,
+    message: `Upgraded ${slot.count} ${def.pluralName} to ${upgDef.pluralName}.`,
+    sfx: 'recruit_unit',
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Army Slot Swap, Merge & Split
+// -----------------------------------------------------------------------------
+
+function getTownSlotArmy(
+  state: GameState,
+  town: TownState,
+  which: 'garrison' | 'visiting',
+): Army | null {
+  if (which === 'visiting') {
+    return town.visitingHeroId ? state.heroes[town.visitingHeroId]?.army ?? null : null;
+  }
+  if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+    return state.heroes[town.garrisonHeroId].army;
+  }
+  return town.garrisonArmy;
+}
+
+export function swapArmySlots(
+  armyA: Army,
+  slotA: number,
+  armyB: Army,
+  slotB: number,
+  requireNonEmptyA = false,
+  requireNonEmptyB = false,
+): EngineActionResult {
+  if (
+    slotA < 0 ||
+    slotA >= MAX_ARMY_SLOTS ||
+    slotB < 0 ||
+    slotB >= MAX_ARMY_SLOTS
+  ) {
+    return { ok: false, message: 'Invalid army slot index.', sfx: 'error' };
+  }
+  if (armyA === armyB && slotA === slotB) {
+    return { ok: true, message: 'No change.' };
+  }
+
+  const a = armyA[slotA];
+  const b = armyB[slotB];
+
+  // Prevent emptying a hero's last unit
+  if (armyA !== armyB) {
+    if (requireNonEmptyA && a && !b && countOccupiedSlots(armyA) <= 1) {
+      return { ok: false, message: 'A hero must keep at least one creature.', sfx: 'error' };
+    }
+    if (requireNonEmptyB && b && !a && countOccupiedSlots(armyB) <= 1) {
+      return { ok: false, message: 'A hero must keep at least one creature.', sfx: 'error' };
+    }
+  }
+
+  // Merge if same creature type
+  if (a && b && a.creatureId === b.creatureId) {
+    if (requireNonEmptyA && armyA !== armyB && countOccupiedSlots(armyA) <= 1) {
+      if (a.count <= 1) {
+        return { ok: false, message: 'A hero must keep at least one creature.', sfx: 'error' };
+      }
+      b.count += a.count - 1;
+      a.count = 1;
+      return { ok: true, message: 'Merged stack (left 1 unit with hero).', sfx: 'click' };
+    }
+    b.count += a.count;
+    armyA[slotA] = null;
+    normalizeArmy(armyA);
+    normalizeArmy(armyB);
+    return { ok: true, message: 'Merged creature stacks.', sfx: 'click' };
+  }
+
+  armyA[slotA] = b ? { ...b } : null;
+  armyB[slotB] = a ? { ...a } : null;
+  normalizeArmy(armyA);
+  normalizeArmy(armyB);
+  return { ok: true, message: 'Swapped army slots.', sfx: 'click' };
+}
+
+export function splitArmyStack(
+  armyA: Army,
+  slotA: number,
+  armyB: Army,
+  slotB: number,
+  amount: number,
+  requireNonEmptyA = false,
+): EngineActionResult {
+  if (
+    slotA < 0 ||
+    slotA >= MAX_ARMY_SLOTS ||
+    slotB < 0 ||
+    slotB >= MAX_ARMY_SLOTS
+  ) {
+    return { ok: false, message: 'Invalid slot index.', sfx: 'error' };
+  }
+  const source = armyA[slotA];
+  if (!source || source.count <= 1) {
+    return { ok: false, message: 'Need at least 2 units to split a stack.', sfx: 'error' };
+  }
+
+  const qty = Math.floor(amount);
+  const maxMovable =
+    requireNonEmptyA && armyA !== armyB && countOccupiedSlots(armyA) <= 1
+      ? source.count - 1
+      : source.count - 1;
+  if (qty <= 0 || qty > maxMovable) {
+    return { ok: false, message: `Choose between 1 and ${maxMovable} units to split.`, sfx: 'error' };
+  }
+
+  const dest = armyB[slotB];
+  if (dest && dest.creatureId !== source.creatureId) {
+    return { ok: false, message: 'Target slot holds a different creature.', sfx: 'error' };
+  }
+
+  source.count -= qty;
+  if (dest) {
+    dest.count += qty;
+  } else {
+    armyB[slotB] = { creatureId: source.creatureId, count: qty };
+  }
+  normalizeArmy(armyA);
+  normalizeArmy(armyB);
+  return { ok: true, message: `Split ${qty} units.`, sfx: 'click' };
+}
+
+export function transferTownArmy(
+  state: GameState,
+  townId: string,
+  from: 'garrison' | 'visiting',
+  fromSlot: number,
+  to: 'garrison' | 'visiting',
+  toSlot: number,
+  splitAmount?: number,
+): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town) return { ok: false, message: 'Town not found.', sfx: 'error' };
+
+  const armyA = getTownSlotArmy(state, town, from);
+  const armyB = getTownSlotArmy(state, town, to);
+  if (!armyA || !armyB) {
+    return { ok: false, message: 'Target army not present.', sfx: 'error' };
+  }
+
+  const requireA = from === 'visiting' || (from === 'garrison' && town.garrisonHeroId !== null);
+  const requireB = to === 'visiting' || (to === 'garrison' && town.garrisonHeroId !== null);
+
+  const res =
+    splitAmount !== undefined
+      ? splitArmyStack(armyA, fromSlot, armyB, toSlot, splitAmount, requireA)
+      : swapArmySlots(armyA, fromSlot, armyB, toSlot, requireA, requireB);
+
+  if (res.ok) {
+    if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+      const h = state.heroes[town.visitingHeroId];
+      h.maxMovement = getHeroMaxMovement(state, h);
+    }
+    if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+      const h = state.heroes[town.garrisonHeroId];
+      h.maxMovement = getHeroMaxMovement(state, h);
+    }
+  }
+  return res;
+}
+
+export function swapTownHeroes(state: GameState, townId: string): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town) return { ok: false, message: 'Town not found.', sfx: 'error' };
+
+  const oldGarrisonId = town.garrisonHeroId;
+  const oldVisitingId = town.visitingHeroId;
+
+  // If moving a visiting hero into garrison when town has loose garrison troops, merge them if possible
+  if (!oldGarrisonId && oldVisitingId && countTotalUnits(town.garrisonArmy) > 0) {
+    const hero = state.heroes[oldVisitingId];
+    for (let i = 0; i < MAX_ARMY_SLOTS; i++) {
+      const slot = town.garrisonArmy[i];
+      if (slot && addArmyToSlots(hero.army, slot.creatureId, slot.count)) {
+        town.garrisonArmy[i] = null;
+      }
+    }
+  }
+
+  town.garrisonHeroId = oldVisitingId;
+  town.visitingHeroId = oldGarrisonId;
+
+  if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+    const h = state.heroes[town.garrisonHeroId];
+    h.garrisonedTownId = town.id;
+    h.visitingTownId = null;
+    h.coord = { ...town.coord };
+  }
+  if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+    const h = state.heroes[town.visitingHeroId];
+    h.garrisonedTownId = null;
+    h.visitingTownId = town.id;
+    h.coord = { ...town.coord };
+  }
+
+  return { ok: true, message: 'Swapped garrison and visiting heroes.', sfx: 'click' };
+}
+
+// -----------------------------------------------------------------------------
+// Tavern & Hero Recruitment
+// -----------------------------------------------------------------------------
+
+export function spawnHeroFromTemplate(
+  state: GameState,
+  templateId: string,
+  ownerId: string,
+  coord: MapCoord,
+): HeroState {
+  const tpl =
+    findHeroTemplate(templateId) ?? getAllHeroTemplates()[0];
+  const id = `hero_${tpl.id}_${Object.keys(state.heroes).length + 1}`;
+
+  const warMachines = {
+    ...createDefaultWarMachines(),
+    ...(tpl.startingWarMachines ?? {}),
+  };
+
+  const hero: HeroState = {
+    id,
+    templateId: tpl.id,
+    name: tpl.name,
+    title: tpl.title,
+    faction: tpl.faction,
+    heroClass: tpl.heroClass,
+    ownerId,
+    level: 1,
+    xp: 0,
+    stats: { ...tpl.startingStats },
+    mana: tpl.startingStats.knowledge * 10,
+    maxMana: tpl.startingStats.knowledge * 10,
+    movement: 1600,
+    maxMovement: 1600,
+    coord: { ...coord },
+    facing: 'right',
+    army: makeArmyFromSlots(tpl.startingArmy),
+    secondarySkills: tpl.startingSkills.map((s) => ({ ...s })),
+    hasSpellbook:
+      tpl.startingSpells.length > 0 ||
+      tpl.heroClass === 'cleric' ||
+      tpl.heroClass === 'necromancer',
+    spellbook: [...tpl.startingSpells],
+    equipment: createEmptyEquipment(),
+    backpack: [],
+    warMachines,
+    specialty: { ...tpl.specialty },
+    inBoat: false,
+    garrisonedTownId: null,
+    visitingTownId: null,
+    alive: true,
+    temporaryBonuses: createDefaultTemporaryBonuses(),
+    plannedPath: [],
+    pendingLevelUps: [],
+  };
+
+  hero.maxMana = getHeroMaxMana(hero);
+  hero.mana = hero.maxMana;
+  hero.maxMovement = getHeroMaxMovement(state, hero);
+  hero.movement = hero.maxMovement;
+
+  state.heroes[hero.id] = hero;
+  const player = getPlayerById(state, ownerId);
+  if (player && !player.heroIds.includes(hero.id)) {
+    player.heroIds.push(hero.id);
+  }
+  return hero;
+}
+
+export function refreshTavernForTown(state: GameState, town: TownState): void {
+  const pool = state.heroPoolTemplateIds;
+  if (pool.length === 0) {
+    town.tavernHeroTemplateIds = [];
+    return;
+  }
+
+  const nativePool = pool.filter((id) => findHeroTemplate(id)?.faction === town.faction);
+  const chosen: string[] = [];
+
+  const first =
+    (nativePool.length > 0 ? pickRandom(state, nativePool) : pickRandom(state, pool));
+  if (first) chosen.push(first);
+
+  const rest = pool.filter((id) => !chosen.includes(id));
+  const second = pickRandom(state, rest);
+  if (second) chosen.push(second);
+
+  town.tavernHeroTemplateIds = chosen;
+}
+
+export function hireHeroAtTavern(
+  state: GameState,
+  townId: string,
+  templateId: string,
+): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, message: 'Town not found.', sfx: 'error' };
+  }
+  if (!town.buildings.includes('tavern')) {
+    return { ok: false, message: 'Tavern is not built in this town.', sfx: 'error' };
+  }
+
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) {
+    return { ok: false, message: 'Owner not found.', sfx: 'error' };
+  }
+
+  const activeHeroes = player.heroIds.filter((id) => state.heroes[id]?.alive);
+  if (activeHeroes.length >= MAX_HEROES_PER_PLAYER) {
+    return { ok: false, message: `Maximum of ${MAX_HEROES_PER_PLAYER} active heroes reached.`, sfx: 'error' };
+  }
+
+  if (town.visitingHeroId && town.garrisonHeroId) {
+    return { ok: false, message: 'Town gate and garrison are both occupied by heroes.', sfx: 'error' };
+  }
+
+  if (!town.tavernHeroTemplateIds.includes(templateId)) {
+    return { ok: false, message: 'Hero is not available in this Tavern.', sfx: 'error' };
+  }
+
+  if (!spendResources(player.resources, { gold: TAVERN_HERO_COST })) {
+    return { ok: false, message: `Need ${TAVERN_HERO_COST} gold to hire a hero.`, sfx: 'error' };
+  }
+
+  // Remove from global pool and town tavern
+  state.heroPoolTemplateIds = state.heroPoolTemplateIds.filter((id) => id !== templateId);
+  town.tavernHeroTemplateIds = town.tavernHeroTemplateIds.filter((id) => id !== templateId);
+
+  // Refill vacant tavern slot if pool has more heroes
+  const nextPool = state.heroPoolTemplateIds.filter(
+    (id) => !town.tavernHeroTemplateIds.includes(id),
+  );
+  const replacement = pickRandom(state, nextPool);
+  if (replacement) {
+    town.tavernHeroTemplateIds.push(replacement);
+  }
+
+  const hero = spawnHeroFromTemplate(state, templateId, player.id, town.coord);
+  if (!town.visitingHeroId) {
+    town.visitingHeroId = hero.id;
+    hero.visitingTownId = town.id;
+  } else {
+    town.garrisonHeroId = hero.id;
+    hero.garrisonedTownId = town.id;
+  }
+
+  teachTownSpellsToHero(state, town, hero);
+  updateFogOfWar(state, player.id);
+
+  addLogEntry(
+    state,
+    `${player.name} hired ${hero.name} (${hero.title}) at ${town.name}'s Tavern.`,
+    'hero',
+    player.id,
+  );
+
+  return {
+    ok: true,
+    message: `Hired ${hero.name}!`,
+    sfx: 'recruit_unit',
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Marketplace (Authentic HoMM III Rate Scaling by Number of Marketplaces)
+// -----------------------------------------------------------------------------
+
+// Classic HoMM III marketplace efficiency by owned marketplace count (1..9+)
+// Selling resource -> Gold gives `sellWoodGold` (wood/ore) or 2x for rare resources.
+// Buying wood/ore with Gold costs `buyWoodGold`, rare costs 2x.
+// Resource-to-resource exchange: wood/ore->wood/ore, rare->rare, etc.
+const MARKET_EFFICIENCY = [
+  0, // 0 markets (unused, Trading Post counts as 5)
+  0.2, // 1 market: buy wood=2500g, sell wood=100g, swap 10:1
+  0.25, // 2 markets
+  0.3, // 3 markets
+  0.35, // 4 markets
+  0.4, // 5 markets (Trading Post equivalent)
+  0.45, // 6 markets
+  0.5, // 7 markets
+  0.55, // 8 markets
+  0.6, // 9+ markets: best possible HoMM III rate
+] as const;
+
+export function countPlayerMarketplaces(state: GameState, playerId: string): number {
+  let count = 0;
+  for (const town of Object.values(state.towns)) {
+    if (town.ownerId === playerId && town.buildings.includes('marketplace')) {
+      count++;
+    }
+  }
+  return count;
+}
+
+export function getMarketplaceRate(
+  marketCount: number,
+  sellResource: ResourceType,
+  buyResource: ResourceType,
+): { give: number; receive: number } {
+  if (sellResource === buyResource) return { give: 1, receive: 1 };
+  const clamped = Math.max(1, Math.min(9, marketCount));
+  const eff = MARKET_EFFICIENCY[clamped];
+
+  const isRare = (r: ResourceType) =>
+    r === 'mercury' || r === 'sulfur' || r === 'crystal' || r === 'gems';
+  const baseUnitValue = (r: ResourceType) =>
+    r === 'gold' ? 1 : isRare(r) ? 500 : 250;
+
+  if (buyResource === 'gold') {
+    // Selling 1 resource for gold
+    const goldPerUnit = Math.max(25, Math.round(baseUnitValue(sellResource) * eff));
+    return { give: 1, receive: goldPerUnit };
+  }
+
+  if (sellResource === 'gold') {
+    // Buying 1 resource with gold
+    const goldCost = Math.max(
+      100,
+      Math.round(baseUnitValue(buyResource) / eff),
+    );
+    return { give: goldCost, receive: 1 };
+  }
+
+  // Resource-to-resource trade
+  const ratio = baseUnitValue(buyResource) / (baseUnitValue(sellResource) * eff);
+  const give = Math.max(2, Math.round(ratio));
+  return { give, receive: 1 };
+}
+
+export function tradeMarketResource(
+  state: GameState,
+  playerId: string,
+  sellResource: ResourceType,
+  buyResource: ResourceType,
+  tradesCount: number,
+  atTradingPost = false,
+): EngineActionResult {
+  const player = getPlayerById(state, playerId);
+  if (!player) return { ok: false, message: 'Player not found.', sfx: 'error' };
+  if (sellResource === buyResource) {
+    return { ok: false, message: 'Choose two different resources.', sfx: 'error' };
+  }
+
+  const markets = atTradingPost
+    ? Math.max(5, countPlayerMarketplaces(state, playerId))
+    : countPlayerMarketplaces(state, playerId);
+  if (markets <= 0) {
+    return { ok: false, message: 'Build a Marketplace first.', sfx: 'error' };
+  }
+
+  const qty = Math.floor(tradesCount);
+  if (qty <= 0) {
+    return { ok: false, message: 'Trade quantity must be at least 1.', sfx: 'error' };
+  }
+
+  const rate = getMarketplaceRate(markets, sellResource, buyResource);
+  const totalGive = rate.give * qty;
+  const totalReceive = rate.receive * qty;
+
+  if (player.resources[sellResource] < totalGive) {
+    return { ok: false, message: `Not enough ${sellResource} for this trade.`, sfx: 'error' };
+  }
+
+  player.resources[sellResource] -= totalGive;
+  player.resources[buyResource] += totalReceive;
+
+  return {
+    ok: true,
+    message: `Traded ${totalGive} ${sellResource} for ${totalReceive} ${buyResource}.`,
+    sfx: 'pickup_resource',
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Blacksmith (War Machines), Spellbook, Shipyard & Skeleton Transformer
+// -----------------------------------------------------------------------------
+
+export function buyWarMachine(
+  state: GameState,
+  townId: string,
+  heroId: string,
+  machine: WarMachineType,
+): EngineActionResult {
+  const town = state.towns[townId];
+  const hero = state.heroes[heroId];
+  if (!town || !hero || town.ownerId !== hero.ownerId) {
+    return { ok: false, message: 'Town or hero not found.', sfx: 'error' };
+  }
+  if (!town.buildings.includes('blacksmith')) {
+    return { ok: false, message: 'Blacksmith is not built in this town.', sfx: 'error' };
+  }
+
+  const player = getPlayerById(state, hero.ownerId);
+  if (!player) return { ok: false, message: 'Owner not found.', sfx: 'error' };
+
+  if (machine === 'catapult') {
+    return { ok: false, message: 'Every hero already owns a Catapult.', sfx: 'error' };
+  }
+
+  const propMap: Record<Exclude<WarMachineType, 'catapult'>, keyof HeroState['warMachines']> = {
+    ballista: 'ballista',
+    first_aid_tent: 'firstAidTent',
+    ammo_cart: 'ammoCart',
+  };
+  const key = propMap[machine];
+  if (hero.warMachines[key]) {
+    return { ok: false, message: `${hero.name} already owns this War Machine.`, sfx: 'error' };
+  }
+
+  const cost = WAR_MACHINE_COSTS[machine];
+  if (!spendResources(player.resources, { gold: cost })) {
+    return { ok: false, message: `Need ${cost} gold.`, sfx: 'error' };
+  }
+
+  hero.warMachines[key] = true;
+  return {
+    ok: true,
+    message: `${hero.name} purchased a ${machine.replace(/_/g, ' ')}.`,
+    sfx: 'build_structure',
+  };
+}
+
+export function buySpellbook(
+  state: GameState,
+  townId: string,
+  heroId: string,
+): EngineActionResult {
+  const town = state.towns[townId];
+  const hero = state.heroes[heroId];
+  if (!town || !hero || town.ownerId !== hero.ownerId) {
+    return { ok: false, message: 'Town or hero not found.', sfx: 'error' };
+  }
+  if (getTownMageGuildLevel(town) <= 0) {
+    return { ok: false, message: 'Build a Mage Guild Level 1 first.', sfx: 'error' };
+  }
+  if (hero.hasSpellbook) {
+    return { ok: false, message: `${hero.name} already owns a Spellbook.`, sfx: 'error' };
+  }
+  const player = getPlayerById(state, hero.ownerId);
+  if (!player) return { ok: false, message: 'Owner not found.', sfx: 'error' };
+
+  if (!spendResources(player.resources, { gold: SPELLBOOK_COST })) {
+    return { ok: false, message: `Need ${SPELLBOOK_COST} gold for a Spellbook.`, sfx: 'error' };
+  }
+
+  hero.hasSpellbook = true;
+  teachTownSpellsToHero(state, town, hero);
+  return {
+    ok: true,
+    message: `${hero.name} purchased a Spellbook and copied guild spells.`,
+    sfx: 'spell_buff',
+  };
+}
+
+export function buildShip(state: GameState, townId: string): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, message: 'Town not found.', sfx: 'error' };
+  }
+  if (!town.buildings.includes('shipyard')) {
+    return { ok: false, message: 'Build a Shipyard first.', sfx: 'error' };
+  }
+  if (!town.hasWaterAccess) {
+    return { ok: false, message: 'No coastal water available.', sfx: 'error' };
+  }
+
+  const spawnCoord = town.shipyardSpawnCoord ?? findAdjacentWaterCoord(state, town.coord);
+  if (!spawnCoord) {
+    return { ok: false, message: 'No free adjacent water tile to launch a boat.', sfx: 'error' };
+  }
+
+  // Check if a boat already sits on spawnCoord
+  const existingBoat = Object.values(state.map.objects).find(
+    (o) =>
+      o.type === 'boat' &&
+      !o.consumed &&
+      o.coord.x === spawnCoord.x &&
+      o.coord.y === spawnCoord.y &&
+      o.coord.layer === spawnCoord.layer,
+  );
+  if (existingBoat) {
+    return { ok: false, message: 'A boat is already docked at this Shipyard.', sfx: 'error' };
+  }
+
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) return { ok: false, message: 'Owner not found.', sfx: 'error' };
+  if (!spendResources(player.resources, SHIPYARD_BOAT_COST)) {
+    return { ok: false, message: 'Need 1000 gold and 10 wood to build a boat.', sfx: 'error' };
+  }
+
+  const boatId = `boat_${town.id}_${state.date.totalDays}_${Object.keys(state.map.objects).length + 1}`;
+  state.map.objects[boatId] = {
+    id: boatId,
+    type: 'boat',
+    coord: { ...spawnCoord },
+    name: 'Boat',
+    ownerId: player.id,
+    data: { boatHeroId: null },
+  };
+  const waterTile = state.map.layers[spawnCoord.layer]?.[spawnCoord.y]?.[spawnCoord.x];
+  if (waterTile) {
+    waterTile.objectId = boatId;
+  }
+
+  addLogEntry(state, `${town.name}'s Shipyard launched a new Boat.`, 'town', player.id);
+  return { ok: true, message: 'Built a new Boat at the Shipyard!', sfx: 'boat_sail' };
+}
+
+export function transformSkeletons(
+  state: GameState,
+  townId: string,
+  source: 'garrison' | 'visiting',
+  slotIndex: number,
+): EngineActionResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, message: 'Town not found.', sfx: 'error' };
+  }
+  if (town.faction !== 'necropolis' || !town.buildings.includes('skeleton_transformer')) {
+    return { ok: false, message: 'Requires Necropolis Skeleton Transformer.', sfx: 'error' };
+  }
+
+  const army = getTownSlotArmy(state, town, source);
+  if (!army) return { ok: false, message: 'Army not found.', sfx: 'error' };
+  const slot = army[slotIndex];
+  if (!slot || slot.count <= 0) {
+    return { ok: false, message: 'Select a non-empty creature stack.', sfx: 'error' };
+  }
+
+  if (slot.creatureId === 'skeleton' || slot.creatureId === 'skeleton_warrior') {
+    return { ok: false, message: 'Stack is already Skeletons.', sfx: 'error' };
+  }
+
+  const isDragon =
+    slot.creatureId === 'green_dragon' ||
+    slot.creatureId === 'red_dragon' ||
+    slot.creatureId === 'gold_dragon' ||
+    slot.creatureId === 'black_dragon';
+
+  const resultId: CreatureId = isDragon ? 'bone_dragon' : 'skeleton';
+  const oldName = CREATURES[slot.creatureId]?.pluralName ?? slot.creatureId;
+  const newName = CREATURES[resultId]?.pluralName ?? resultId;
+  const qty = slot.count;
+
+  // Check if another slot already holds resultId so we can merge cleanly
+  slot.creatureId = resultId;
+  for (let i = 0; i < MAX_ARMY_SLOTS; i++) {
+    if (i !== slotIndex && army[i]?.creatureId === resultId) {
+      army[i]!.count += slot.count;
+      army[slotIndex] = null;
+      break;
+    }
+  }
+  normalizeArmy(army);
+
+  addLogEntry(
+    state,
+    `Skeleton Transformer turned ${qty} ${oldName} into ${qty} ${newName} at ${town.name}.`,
+    'town',
+    town.ownerId,
+  );
+  return {
+    ok: true,
+    message: `Transformed ${qty} ${oldName} into ${qty} ${newName}!`,
+    sfx: 'undead_hit',
+  };
+}
+
+export function createTownStateFromMapObject(
+  state: GameState,
+  townId: string,
+  name: string,
+  faction: FactionId,
+  ownerId: string | null,
+  coord: MapCoord,
+): TownState {
+  const waterAdj = findAdjacentWaterCoord(state, coord);
+  const tier1Creature = getDwellingCreatureForTown(faction, 1, false);
+  const tier1Def = CREATURES[tier1Creature];
+
+  const town: TownState = {
+    id: townId,
+    name,
+    faction,
+    ownerId,
+    coord: { ...coord },
+    buildings: ['village_hall', 'tavern', 'dwelling_1'],
+    builtToday: false,
+    mageGuildSpells: [],
+    availableCreatures: {
+      [tier1Creature]: tier1Def ? tier1Def.weeklyGrowth : 12,
+    },
+    garrisonArmy: createEmptyArmy(),
+    garrisonHeroId: null,
+    visitingHeroId: null,
+    hasWaterAccess: Boolean(waterAdj),
+    shipyardSpawnCoord: waterAdj,
+    hasGrail: false,
+    tavernHeroTemplateIds: [],
+  };
+
+  refreshTavernForTown(state, town);
+  return town;
+}

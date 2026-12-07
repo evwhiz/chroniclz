@@ -1,0 +1,1420 @@
+// =============================================================================
+// Heroes of Might & Magic — Tactical 15x11 Hex Combat PixiJS v8 Controller
+// =============================================================================
+// Full 15x11 hex tactical battlefield with painted HD terrain backdrops
+// (Castle alpine meadow, Necropolis wasteland, Subterranean cavern, Ship deck,
+// and Siege castle/necropolis destructible walls, moat, drawbridge, arrow
+// towers & catapult), 1-hex & 2-hex animated creatures, stack count pills,
+// buff/debuff aura rings, active spotlight, reachable hex overlays, spell AoE
+// previews, authentic compass attack-angle sword cursor & ranged bow /
+// broken-arrow cursor, and full combat/spell animations.
+
+import {
+  Application,
+  Container,
+  Graphics,
+  Sprite,
+  Text,
+  TextStyle,
+  Texture,
+} from 'pixi.js';
+import type {
+  CombatSide,
+  CombatState,
+  CombatUnit,
+  HexCoord,
+  SpellId,
+  SpellTargetType,
+  StatusEffectType,
+  TerrainType,
+} from '../core/types';
+import { COMBAT_GRID_COLS, COMBAT_GRID_ROWS } from '../core/constants';
+import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
+import { EffectsManager, type BadgeBurstKind, type ProjectileStyle } from './effects';
+
+// Logical canvas dimensions (clean 16:9-ish tactical staging)
+const SCENE_W = 1280;
+const SCENE_H = 700;
+
+// Hex grid layout constants (pointy-top odd-r offset matching HoMM III 15x11)
+const HEX_RADIUS = 34;
+const HEX_W = Math.sqrt(3) * HEX_RADIUS; // ~58.89
+const HEX_H = HEX_RADIUS * 2; // 68
+const HEX_ROW_STEP = HEX_H * 0.72; // ~48.96
+const GRID_ORIGIN_X = 188;
+const GRID_ORIGIN_Y = 172;
+
+// -----------------------------------------------------------------------------
+// Pure 15x11 Hex Math Helpers (exported for UI / Engine convenience)
+// -----------------------------------------------------------------------------
+
+export function hexKey(hex: HexCoord): string {
+  return `${hex.col},${hex.row}`;
+}
+
+export function isValidHex(hex: HexCoord): boolean {
+  return (
+    hex.col >= 0 &&
+    hex.col < COMBAT_GRID_COLS &&
+    hex.row >= 0 &&
+    hex.row < COMBAT_GRID_ROWS
+  );
+}
+
+export function hexToPixel(hex: HexCoord): { x: number; y: number } {
+  const rowOffset = hex.row % 2 === 1 ? HEX_W / 2 : 0;
+  return {
+    x: GRID_ORIGIN_X + hex.col * HEX_W + rowOffset,
+    y: GRID_ORIGIN_Y + hex.row * HEX_ROW_STEP,
+  };
+}
+
+export function pixelToHex(px: number, py: number): HexCoord | null {
+  let best: HexCoord | null = null;
+  let bestDistSq = (HEX_RADIUS * 1.05) ** 2;
+
+  const estRow = Math.round((py - GRID_ORIGIN_Y) / HEX_ROW_STEP);
+  const minRow = Math.max(0, estRow - 2);
+  const maxRow = Math.min(COMBAT_GRID_ROWS - 1, estRow + 2);
+
+  for (let row = minRow; row <= maxRow; row++) {
+    const rowOffset = row % 2 === 1 ? HEX_W / 2 : 0;
+    const estCol = Math.round((px - GRID_ORIGIN_X - rowOffset) / HEX_W);
+    const minCol = Math.max(0, estCol - 2);
+    const maxCol = Math.min(COMBAT_GRID_COLS - 1, estCol + 2);
+    for (let col = minCol; col <= maxCol; col++) {
+      const center = hexToPixel({ col, row });
+      const dSq = (px - center.x) ** 2 + (py - center.y) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = { col, row };
+      }
+    }
+  }
+  return best;
+}
+
+export function getHexNeighbors(hex: HexCoord): HexCoord[] {
+  const odd = hex.row % 2 === 1;
+  const deltas: Array<[number, number]> = odd
+    ? [
+        [1, 0],
+        [1, -1],
+        [0, -1],
+        [-1, 0],
+        [0, 1],
+        [1, 1],
+      ]
+    : [
+        [1, 0],
+        [0, -1],
+        [-1, -1],
+        [-1, 0],
+        [-1, 1],
+        [0, 1],
+      ];
+
+  const out: HexCoord[] = [];
+  for (const [dc, dr] of deltas) {
+    const n = { col: hex.col + dc, row: hex.row + dr };
+    if (isValidHex(n)) out.push(n);
+  }
+  return out;
+}
+
+export function hexDistance(a: HexCoord, b: HexCoord): number {
+  const ax = a.col - ((a.row - (a.row & 1)) >> 1);
+  const az = a.row;
+  const ay = -ax - az;
+  const bx = b.col - ((b.row - (b.row & 1)) >> 1);
+  const bz = b.row;
+  const by = -bx - bz;
+  return Math.max(Math.abs(ax - bx), Math.abs(ay - by), Math.abs(az - bz));
+}
+
+/**
+ * Given mouse position around an enemy hex, picks the reachable adjacent hex
+ * closest to the mouse compass angle (authentic HoMM III sword-angle cursor).
+ */
+export function computeAttackApproachHex(
+  targetHex: HexCoord,
+  mouseSceneX: number,
+  mouseSceneY: number,
+  validApproachSet: Set<string>,
+): HexCoord | null {
+  const center = hexToPixel(targetHex);
+  const mouseAngle = Math.atan2(mouseSceneY - center.y, mouseSceneX - center.x);
+
+  let bestHex: HexCoord | null = null;
+  let bestAngleDiff = Number.POSITIVE_INFINITY;
+
+  for (const neighbor of getHexNeighbors(targetHex)) {
+    if (!validApproachSet.has(hexKey(neighbor))) continue;
+    const nc = hexToPixel(neighbor);
+    const nAngle = Math.atan2(nc.y - center.y, nc.x - center.x);
+    let diff = Math.abs(mouseAngle - nAngle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff < bestAngleDiff) {
+      bestAngleDiff = diff;
+      bestHex = neighbor;
+    }
+  }
+  return bestHex;
+}
+
+// -----------------------------------------------------------------------------
+// Painted HD Terrain Backdrop Generator (Cached)
+// -----------------------------------------------------------------------------
+
+type BackdropTheme = 'castle' | 'necropolis' | 'subterranean' | 'ship';
+
+const backdropTextureCache = new Map<BackdropTheme, Texture>();
+
+function getBackdropTheme(terrain: TerrainType, isNecroSiege: boolean): BackdropTheme {
+  if (terrain === 'water') return 'ship';
+  if (terrain === 'subterranean' || terrain === 'lava' || terrain === 'rock') {
+    return 'subterranean';
+  }
+  if (isNecroSiege || terrain === 'dirt' || terrain === 'swamp') {
+    return 'necropolis';
+  }
+  return 'castle';
+}
+
+function getCombatBackdropTexture(theme: BackdropTheme): Texture {
+  const cached = backdropTextureCache.get(theme);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = SCENE_W;
+  canvas.height = SCENE_H;
+  const ctx = canvas.getContext('2d')!;
+
+  if (theme === 'castle') {
+    // Sunlit alpine sky
+    const sky = ctx.createLinearGradient(0, 0, 0, 210);
+    sky.addColorStop(0, '#1e4278');
+    sky.addColorStop(0.55, '#598ec7');
+    sky.addColorStop(1, '#d7e7f5');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, SCENE_W, 220);
+
+    // Warm sun glow
+    const sun = ctx.createRadialGradient(260, 75, 10, 260, 75, 220);
+    sun.addColorStop(0, 'rgba(255, 248, 214, 0.9)');
+    sun.addColorStop(0.45, 'rgba(255, 224, 150, 0.35)');
+    sun.addColorStop(1, 'rgba(255, 224, 150, 0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, SCENE_W, 240);
+
+    // Distant snow-capped alpine mountains
+    ctx.fillStyle = '#476487';
+    ctx.beginPath();
+    ctx.moveTo(0, 175);
+    ctx.lineTo(140, 72);
+    ctx.lineTo(290, 148);
+    ctx.lineTo(480, 56);
+    ctx.lineTo(660, 140);
+    ctx.lineTo(860, 66);
+    ctx.lineTo(1060, 134);
+    ctx.lineTo(1280, 82);
+    ctx.lineTo(1280, 195);
+    ctx.lineTo(0, 195);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rolling emerald foothills
+    ctx.fillStyle = '#336937';
+    ctx.beginPath();
+    ctx.moveTo(0, 165);
+    ctx.quadraticCurveTo(320, 128, 640, 162);
+    ctx.quadraticCurveTo(960, 195, 1280, 148);
+    ctx.lineTo(1280, 220);
+    ctx.lineTo(0, 220);
+    ctx.closePath();
+    ctx.fill();
+
+    // Painterly grassy battlefield ground
+    const ground = ctx.createLinearGradient(0, 165, 0, SCENE_H);
+    ground.addColorStop(0, '#457d3b');
+    ground.addColorStop(0.55, '#356630');
+    ground.addColorStop(1, '#204221');
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, 170, SCENE_W, SCENE_H - 170);
+  } else if (theme === 'necropolis') {
+    // Haunted violet-crimson twilight sky
+    const sky = ctx.createLinearGradient(0, 0, 0, 210);
+    sky.addColorStop(0, '#0c0618');
+    sky.addColorStop(0.55, '#2b1340');
+    sky.addColorStop(1, '#4c2246');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, SCENE_W, 215);
+
+    // Pale moon & spectral mist
+    const moon = ctx.createRadialGradient(940, 74, 16, 940, 74, 160);
+    moon.addColorStop(0, 'rgba(235, 245, 255, 0.92)');
+    moon.addColorStop(0.25, 'rgba(192, 132, 252, 0.35)');
+    moon.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = moon;
+    ctx.fillRect(720, 0, 440, 220);
+
+    // Silhouette dead hills & distant crypt spires
+    ctx.fillStyle = '#180f24';
+    ctx.beginPath();
+    ctx.moveTo(0, 178);
+    ctx.lineTo(190, 132);
+    ctx.lineTo(420, 162);
+    ctx.lineTo(710, 118);
+    ctx.lineTo(960, 152);
+    ctx.lineTo(1280, 124);
+    ctx.lineTo(1280, 210);
+    ctx.lineTo(0, 210);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cursed cracked earth battlefield
+    const ground = ctx.createLinearGradient(0, 165, 0, SCENE_H);
+    ground.addColorStop(0, '#33293a');
+    ground.addColorStop(0.55, '#231c29');
+    ground.addColorStop(1, '#140f1a');
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, 170, SCENE_W, SCENE_H - 170);
+
+    // Eerie green ground mist band
+    const mist = ctx.createLinearGradient(0, 155, 0, 245);
+    mist.addColorStop(0, 'rgba(74, 222, 128, 0.14)');
+    mist.addColorStop(1, 'rgba(74, 222, 128, 0)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, 155, SCENE_W, 90);
+  } else if (theme === 'subterranean') {
+    // Vaulted deep cavern ceiling & glowing crystal stalactites
+    const bg = ctx.createLinearGradient(0, 0, 0, SCENE_H);
+    bg.addColorStop(0, '#0e0b1a');
+    bg.addColorStop(0.26, '#231c36');
+    bg.addColorStop(0.65, '#1d182b');
+    bg.addColorStop(1, '#100c1a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, SCENE_W, SCENE_H);
+
+    // Hanging stalactites
+    ctx.fillStyle = '#151024';
+    for (let x = 20; x < SCENE_W; x += 95) {
+      const h = 48 + ((x * 37) % 85);
+      ctx.beginPath();
+      ctx.moveTo(x - 32, 0);
+      ctx.lineTo(x + 32, 0);
+      ctx.lineTo(x + 4, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Distant glowing amethyst crystal pools
+    for (const cx of [280, 680, 1020]) {
+      const cg = ctx.createRadialGradient(cx, 150, 8, cx, 150, 140);
+      cg.addColorStop(0, 'rgba(168, 85, 247, 0.36)');
+      cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = cg;
+      ctx.fillRect(cx - 140, 20, 280, 220);
+    }
+  } else {
+    // Ocean horizon & weathered wooden ship deck!
+    const sky = ctx.createLinearGradient(0, 0, 0, 155);
+    sky.addColorStop(0, '#16385c');
+    sky.addColorStop(1, '#68a6cf');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, SCENE_W, 155);
+
+    const sea = ctx.createLinearGradient(0, 130, 0, 200);
+    sea.addColorStop(0, '#0f4c75');
+    sea.addColorStop(1, '#092c47');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 130, SCENE_W, 75);
+
+    // Ship deck planks
+    const deck = ctx.createLinearGradient(0, 175, 0, SCENE_H);
+    deck.addColorStop(0, '#784a28');
+    deck.addColorStop(0.55, '#5c361c');
+    deck.addColorStop(1, '#3b2110');
+    ctx.fillStyle = deck;
+    ctx.fillRect(0, 175, SCENE_W, SCENE_H - 175);
+
+    // Gunwale timber rail
+    ctx.fillStyle = '#4a2912';
+    ctx.fillRect(0, 162, SCENE_W, 18);
+    ctx.strokeStyle = '#1f1006';
+    ctx.lineWidth = 2;
+    for (let y = 205; y < SCENE_H; y += 34) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(SCENE_W, y);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle vignette framing for cinematic depth
+  const vig = ctx.createRadialGradient(
+    SCENE_W / 2,
+    SCENE_H / 2,
+    SCENE_H * 0.35,
+    SCENE_W / 2,
+    SCENE_H / 2,
+    SCENE_W * 0.68,
+  );
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(5, 7, 14, 0.55)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, SCENE_W, SCENE_H);
+
+  const tex = Texture.from(canvas);
+  backdropTextureCache.set(theme, tex);
+  return tex;
+}
+
+// -----------------------------------------------------------------------------
+// Buff / Debuff Classification
+// -----------------------------------------------------------------------------
+
+const POSITIVE_STATUSES = new Set<StatusEffectType>([
+  'haste',
+  'bless',
+  'shield',
+  'air_shield',
+  'stone_skin',
+  'bloodlust',
+  'precision',
+  'prayer',
+  'mirth',
+  'fortune',
+  'counterstrike',
+  'anti_magic',
+  'fire_shield',
+  'slayer',
+  'defending',
+]);
+
+// -----------------------------------------------------------------------------
+// CombatCanvasController
+// -----------------------------------------------------------------------------
+
+export interface SpellPreviewSpec {
+  spellId: SpellId;
+  targetType: SpellTargetType;
+  aoeRadius?: number;
+}
+
+export interface CombatCanvasCallbacks {
+  onHexClick?: (
+    hex: HexCoord,
+    attackFromHex?: HexCoord,
+    targetUnitId?: string,
+  ) => void;
+  onHexHover?: (
+    hex: HexCoord | null,
+    attackFromHex?: HexCoord,
+    targetUnitId?: string,
+  ) => void;
+  onUnitRightClick?: (unit: CombatUnit) => void;
+}
+
+export interface CombatUpdateOptions {
+  reachableHexes?: HexCoord[];
+  spellPreview?: SpellPreviewSpec | null;
+  /** Optional explicit flag whether active unit can currently shoot without melee block. */
+  activeUnitCanShoot?: boolean;
+  /** Optional explicit flag whether active unit has half-damage range penalty on hovered target. */
+  rangedPenaltyAtHex?: (hex: HexCoord) => boolean;
+}
+
+interface RenderedUnit {
+  container: Container;
+  sprite: Sprite;
+  aura: Graphics;
+  pillBg: Graphics;
+  pillText: Text;
+  baseX: number;
+  baseY: number;
+  unit: CombatUnit;
+}
+
+export class CombatCanvasController {
+  private readonly sprites: SpriteFactory;
+  private readonly callbacks: CombatCanvasCallbacks;
+  private readonly effects: EffectsManager;
+
+  private app: Application | null = null;
+  private hostEl: HTMLElement | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private destroyed = false;
+  private mounted = false;
+  private mounting = false;
+  private viewW = SCENE_W;
+  private viewH = SCENE_H;
+
+  // Root responsive stage container (scaled to fit SCENE_W x SCENE_H)
+  private readonly sceneRoot = new Container();
+  private readonly backdropSprite = new Sprite();
+  private readonly hexGridGraphic = new Graphics();
+  private readonly overlayGraphic = new Graphics();
+  private readonly siegeLayer = new Container();
+  private readonly obstacleLayer = new Container();
+  private readonly unitLayer = new Container();
+  private readonly cursorGraphic = new Graphics();
+  private readonly topOverlay = new Container();
+
+  private readonly unitViews = new Map<string, RenderedUnit>();
+
+  private combat: CombatState | null = null;
+  private reachableSet = new Set<string>();
+  private spellPreview: SpellPreviewSpec | null = null;
+  private activeUnitCanShootOverride?: boolean;
+  private rangedPenaltyFn?: (hex: HexCoord) => boolean;
+
+  private hoveredHex: HexCoord | null = null;
+  private hoveredApproachHex: HexCoord | undefined = undefined;
+  private hoveredTargetUnitId: string | undefined = undefined;
+
+  private sceneScale = 1;
+  private sceneOffsetX = 0;
+  private sceneOffsetY = 0;
+  private animTime = 0;
+  private unitAnimOverrides = new Map<string, { x: number; y: number }>();
+
+  // Bound DOM listeners
+  private readonly boundPointerMove: (e: PointerEvent) => void;
+  private readonly boundPointerDown: (e: PointerEvent) => void;
+  private readonly boundPointerLeave: () => void;
+  private readonly boundContextMenu: (e: MouseEvent) => void;
+  private readonly boundTicker: (ticker: { deltaMS: number }) => void;
+
+  constructor(
+    callbacks: CombatCanvasCallbacks = {},
+    sprites: SpriteFactory = defaultSpriteFactory,
+  ) {
+    this.callbacks = callbacks;
+    this.sprites = sprites;
+    this.effects = new EffectsManager(this.sprites);
+
+    this.boundPointerMove = this.handlePointerMove.bind(this);
+    this.boundPointerDown = this.handlePointerDown.bind(this);
+    this.boundPointerLeave = this.handlePointerLeave.bind(this);
+    this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
+    this.boundTicker = (ticker) => this.tick(ticker.deltaMS / 1000);
+  }
+
+  public async mount(container: HTMLElement): Promise<void> {
+    if (this.destroyed || this.mounted || this.mounting) return;
+    this.mounting = true;
+    this.hostEl = container;
+    const w = Math.max(1, container.clientWidth || SCENE_W);
+    const h = Math.max(1, container.clientHeight || SCENE_H);
+
+    const app = new Application();
+    await app.init({
+      width: w,
+      height: h,
+      background: 0x070910,
+      antialias: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+    });
+
+    this.mounting = false;
+
+    if (this.destroyed) {
+      this.effects.destroy();
+      app.destroy({ removeView: true }, { children: true });
+      return;
+    }
+
+    this.app = app;
+    this.mounted = true;
+
+    const canvas = app.canvas;
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    container.innerHTML = '';
+    container.appendChild(canvas);
+
+    this.backdropSprite.anchor.set(0.5);
+    this.unitLayer.sortableChildren = true;
+    this.sceneRoot.addChild(this.hexGridGraphic);
+    this.sceneRoot.addChild(this.overlayGraphic);
+    this.sceneRoot.addChild(this.siegeLayer);
+    this.sceneRoot.addChild(this.obstacleLayer);
+    this.sceneRoot.addChild(this.unitLayer);
+    this.effects.attachTo(this.sceneRoot, this.topOverlay);
+    this.sceneRoot.addChild(this.topOverlay);
+    this.sceneRoot.addChild(this.cursorGraphic);
+
+    app.stage.addChild(this.backdropSprite);
+    app.stage.addChild(this.sceneRoot);
+    this.updateSceneFit(w, h);
+    this.drawBaseHexGrid();
+
+    canvas.addEventListener('pointermove', this.boundPointerMove);
+    canvas.addEventListener('pointerdown', this.boundPointerDown);
+    canvas.addEventListener('pointerleave', this.boundPointerLeave);
+    canvas.addEventListener('contextmenu', this.boundContextMenu);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(container);
+    }
+
+    app.ticker.add(this.boundTicker);
+    if (this.combat) {
+      this.syncScene();
+    }
+  }
+
+  private handleResize(): void {
+    if (!this.app || !this.hostEl || this.destroyed) return;
+    const w = Math.max(1, this.hostEl.clientWidth);
+    const h = Math.max(1, this.hostEl.clientHeight);
+    this.app.renderer.resize(w, h);
+    this.updateSceneFit(w, h);
+  }
+
+  private updateSceneFit(viewW: number, viewH: number): void {
+    this.viewW = Math.max(1, viewW);
+    this.viewH = Math.max(1, viewH);
+
+    // Full-bleed edge-to-edge painted battlefield backdrop (zero letterbox bars)
+    const coverScale = Math.max(this.viewW / SCENE_W, this.viewH / SCENE_H);
+    this.backdropSprite.width = SCENE_W * coverScale;
+    this.backdropSprite.height = SCENE_H * coverScale;
+    this.backdropSprite.position.set(this.viewW / 2, this.viewH / 2);
+
+    // 15x11 hex grid, siege walls, and units cleanly contained inside viewport
+    const scale = Math.min(this.viewW / SCENE_W, this.viewH / SCENE_H);
+    this.sceneScale = Math.max(0.25, scale);
+    this.sceneOffsetX = (this.viewW - SCENE_W * this.sceneScale) / 2;
+    this.sceneOffsetY = (this.viewH - SCENE_H * this.sceneScale) / 2;
+    this.sceneRoot.scale.set(this.sceneScale);
+    this.sceneRoot.position.set(this.sceneOffsetX, this.sceneOffsetY);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public State Sync & Combat Animations
+  // ---------------------------------------------------------------------------
+
+  public updateState(combat: CombatState, options: CombatUpdateOptions = {}): void {
+    this.combat = combat;
+    this.reachableSet = new Set((options.reachableHexes ?? []).map(hexKey));
+    this.spellPreview = options.spellPreview ?? null;
+    this.activeUnitCanShootOverride = options.activeUnitCanShoot;
+    this.rangedPenaltyFn = options.rangedPenaltyAtHex;
+
+    if (this.mounted) {
+      this.syncScene();
+    }
+  }
+
+  public showFloatingDamage(hex: HexCoord, text: string, color = '#f87171'): void {
+    const p = hexToPixel(hex);
+    this.effects.spawnFloatingText(p.x, p.y - 44, text, color, 20);
+  }
+
+  public showMoraleLuckBadge(hex: HexCoord, kind: BadgeBurstKind): void {
+    const p = hexToPixel(hex);
+    this.effects.spawnBadgeBurst(p.x, p.y - 34, kind);
+  }
+
+  public async animateMove(unitId: string, path: HexCoord[]): Promise<void> {
+    if (path.length < 2) return;
+    const view = this.unitViews.get(unitId);
+    const tint = view?.unit.side === 'attacker' ? 0x60a5fa : 0xf87171;
+
+    for (let i = 0; i < path.length - 1; i++) {
+      if (this.destroyed) break;
+      const from = hexToPixel(path[i]);
+      const to = hexToPixel(path[i + 1]);
+      await new Promise<void>((resolve) => {
+        const startTs = performance.now();
+        const duration = 125;
+        const step = (now: number) => {
+          if (this.destroyed) {
+            resolve();
+            return;
+          }
+          const t = Math.min(1, (now - startTs) / duration);
+          const x = from.x + (to.x - from.x) * t;
+          const y = from.y + (to.y - from.y) * t - Math.sin(t * Math.PI) * 10;
+          this.unitAnimOverrides.set(unitId, { x, y });
+          if (Math.random() < 0.4) {
+            this.effects.spawnMotionTrail(x, y, tint, 0.13, 0.24);
+          }
+          if (t >= 1) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+    this.unitAnimOverrides.delete(unitId);
+  }
+
+  public async animateMeleeAttack(
+    attackerId: string,
+    targetHex: HexCoord,
+    damage?: number,
+    killed?: number,
+  ): Promise<void> {
+    const view = this.unitViews.get(attackerId);
+    const targetPt = hexToPixel(targetHex);
+
+    if (view) {
+      const startX = view.baseX;
+      const startY = view.baseY;
+      const lungeX = startX + (targetPt.x - startX) * 0.42;
+      const lungeY = startY + (targetPt.y - startY) * 0.42;
+
+      await new Promise<void>((resolve) => {
+        const startTs = performance.now();
+        const dur = 240;
+        let hitSpawned = false;
+        const step = (now: number) => {
+          if (this.destroyed) {
+            resolve();
+            return;
+          }
+          const t = Math.min(1, (now - startTs) / dur);
+          const k = t < 0.5 ? t * 2 : (1 - t) * 2;
+          this.unitAnimOverrides.set(attackerId, {
+            x: startX + (lungeX - startX) * k,
+            y: startY + (lungeY - startY) * k,
+          });
+          if (!hitSpawned && t >= 0.48) {
+            hitSpawned = true;
+            this.effects.spawnSlashHit(targetPt.x, targetPt.y - 16, 0xfef08a);
+            if (damage !== undefined) {
+              const suffix = killed && killed > 0 ? ` (-${killed})` : '';
+              this.showFloatingDamage(targetHex, `-${damage}${suffix}`, '#fca5a5');
+            }
+          }
+          if (t >= 1) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      this.unitAnimOverrides.delete(attackerId);
+    } else {
+      this.effects.spawnSlashHit(targetPt.x, targetPt.y - 16);
+    }
+  }
+
+  public async animateRangedAttack(
+    attackerId: string,
+    targetHex: HexCoord,
+    style: ProjectileStyle = 'arrow',
+    damage?: number,
+    killed?: number,
+  ): Promise<void> {
+    const view = this.unitViews.get(attackerId);
+    const from = view ? { x: view.baseX, y: view.baseY - 32 } : { x: 200, y: 360 };
+    const to = hexToPixel(targetHex);
+    await this.effects.spawnProjectile(from, { x: to.x, y: to.y - 24 }, style, 320);
+
+    if (style === 'death') {
+      this.effects.spawnDeathCloud(to.x, to.y - 14);
+    } else if (style === 'fire') {
+      this.effects.spawnFireball(to.x, to.y - 14, 48);
+    } else {
+      this.effects.spawnSlashHit(to.x, to.y - 18, style === 'holy' ? 0xfde047 : 0xe2e8f0);
+    }
+    if (damage !== undefined) {
+      const suffix = killed && killed > 0 ? ` (-${killed})` : '';
+      this.showFloatingDamage(targetHex, `-${damage}${suffix}`, '#fca5a5');
+    }
+  }
+
+  public async animateSpellCast(
+    spellId: SpellId,
+    targetHexes: HexCoord[],
+    casterSide: CombatSide = 'attacker',
+  ): Promise<void> {
+    const pts = targetHexes.map((h) => {
+      const p = hexToPixel(h);
+      return { x: p.x, y: p.y - 14 };
+    });
+    if (pts.length === 0) return;
+
+    const origin =
+      casterSide === 'attacker' ? { x: 96, y: 240 } : { x: SCENE_W - 96, y: 240 };
+
+    if (spellId === 'chain_lightning' || spellId === 'lightning_bolt') {
+      this.effects.spawnChainLightning([origin, ...pts]);
+      await new Promise((r) => setTimeout(r, 340));
+    } else if (
+      spellId === 'fireball' ||
+      spellId === 'inferno' ||
+      spellId === 'armageddon' ||
+      spellId === 'meteor_shower'
+    ) {
+      await this.effects.spawnProjectile(origin, pts[0], 'fire', 280);
+      for (const pt of pts) this.effects.spawnFireball(pt.x, pt.y, 72);
+    } else if (spellId === 'implosion') {
+      this.effects.spawnImplosion(pts[0].x, pts[0].y);
+      await new Promise((r) => setTimeout(r, 380));
+    } else if (spellId === 'ice_bolt' || spellId === 'frost_ring') {
+      await this.effects.spawnProjectile(origin, pts[0], 'ice', 260);
+      for (const pt of pts) this.effects.spawnIceBurst(pt.x, pt.y);
+    } else if (spellId === 'resurrection' || spellId === 'animate_dead') {
+      for (const pt of pts) this.effects.spawnResurrectionBeam(pt.x, pt.y);
+      await new Promise((r) => setTimeout(r, 420));
+    } else if (spellId === 'death_ripple' || spellId === 'destroy_undead') {
+      for (const pt of pts) this.effects.spawnDeathCloud(pt.x, pt.y);
+      await new Promise((r) => setTimeout(r, 360));
+    } else if (spellId === 'cure' || spellId === 'bless' || spellId === 'prayer') {
+      for (const pt of pts) this.effects.spawnHealingSparkles(pt.x, pt.y);
+      await new Promise((r) => setTimeout(r, 320));
+    } else {
+      for (const pt of pts) this.effects.spawnBuffAura(pt.x, pt.y, 0x38bdf8);
+      await new Promise((r) => setTimeout(r, 280));
+    }
+  }
+
+  public async animateCatapultShot(wallHex: HexCoord, destroyed = false): Promise<void> {
+    const from = { x: 112, y: 525 };
+    const to = hexToPixel(wallHex);
+    await this.effects.spawnProjectile(from, { x: to.x, y: to.y - 16 }, 'boulder', 480);
+    this.effects.spawnCatapultDebris(to.x, to.y - 12);
+    this.showFloatingDamage(wallHex, destroyed ? 'BREACHED!' : 'CRACKED!', '#fb923c');
+  }
+
+  public async animateTowerShot(
+    towerHex: HexCoord,
+    targetHex: HexCoord,
+    damage?: number,
+  ): Promise<void> {
+    const from = hexToPixel(towerHex);
+    const to = hexToPixel(targetHex);
+    await this.effects.spawnProjectile(
+      { x: from.x, y: from.y - 44 },
+      { x: to.x, y: to.y - 20 },
+      'arrow',
+      300,
+    );
+    this.effects.spawnSlashHit(to.x, to.y - 18, 0xfef08a);
+    if (damage !== undefined) {
+      this.showFloatingDamage(targetHex, `-${damage}`, '#fca5a5');
+    }
+  }
+
+  public async animateUnitDeath(unitId: string): Promise<void> {
+    const view = this.unitViews.get(unitId);
+    if (!view) return;
+    await new Promise<void>((resolve) => {
+      const startTs = performance.now();
+      const dur = 360;
+      const step = (now: number) => {
+        if (this.destroyed) {
+          resolve();
+          return;
+        }
+        const t = Math.min(1, (now - startTs) / dur);
+        view.container.alpha = 1 - t;
+        view.sprite.scale.y = Math.max(0.15, (1 - t * 0.4) * 0.5);
+        if (t >= 1) resolve();
+        else requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene Synchronization & Drawing
+  // ---------------------------------------------------------------------------
+
+  private drawHexPolygon(g: Graphics, cx: number, cy: number, radius = HEX_RADIUS - 1.5): void {
+    const pts: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI / 180) * (60 * i - 30);
+      pts.push(cx + radius * Math.cos(ang), cy + radius * Math.sin(ang));
+    }
+    g.poly(pts);
+  }
+
+  private drawBaseHexGrid(): void {
+    this.hexGridGraphic.clear();
+    for (let row = 0; row < COMBAT_GRID_ROWS; row++) {
+      for (let col = 0; col < COMBAT_GRID_COLS; col++) {
+        const { x, y } = hexToPixel({ col, row });
+        this.drawHexPolygon(this.hexGridGraphic, x, y, HEX_RADIUS - 1);
+        this.hexGridGraphic.stroke({ width: 1.2, color: 0xf8fafc, alpha: 0.16 });
+      }
+    }
+  }
+
+  private syncScene(): void {
+    if (!this.combat) return;
+    const combat = this.combat;
+
+    const isNecroSiege = combat.siege?.townFaction === 'necropolis';
+    const theme = getBackdropTheme(combat.terrain, isNecroSiege);
+    this.backdropSprite.texture = getCombatBackdropTexture(theme);
+    this.updateSceneFit(this.viewW, this.viewH);
+
+    this.effects.setAmbientEnvironment(
+      theme === 'necropolis' ? 'combat_necropolis' : 'combat_castle',
+      SCENE_W,
+      SCENE_H,
+    );
+
+    this.syncSiegeStructures();
+    this.syncObstacles();
+    this.syncUnits();
+    this.redrawTacticalOverlays();
+    this.redrawCursor();
+  }
+
+  private syncSiegeStructures(): void {
+    this.siegeLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    if (!this.combat?.siege) return;
+    const siege = this.combat.siege;
+    const isNecro = siege.townFaction === 'necropolis';
+    const wallColor = isNecro ? 0x3b334a : 0xd6cfc2;
+    const wallEdge = isNecro ? 0x161120 : 0x57534e;
+    const trimColor = isNecro ? 0x4ade80 : 0xd4af37;
+
+    // 1. Moat Hexes
+    if (siege.hasMoat) {
+      const moatG = new Graphics();
+      for (const mh of siege.moatHexes) {
+        const p = hexToPixel(mh);
+        this.drawHexPolygon(moatG, p.x, p.y, HEX_RADIUS - 2);
+        moatG.fill({ color: isNecro ? 0x14532d : 0x0369a1, alpha: 0.65 });
+        moatG.stroke({ width: 2, color: isNecro ? 0x4ade80 : 0x7dd3fc, alpha: 0.75 });
+      }
+      this.siegeLayer.addChild(moatG);
+    }
+
+    // 2. Destructible Castle/Necropolis Wall Sections
+    const wallG = new Graphics();
+    for (const section of Object.values(siege.walls)) {
+      const p = hexToPixel(section.hex);
+      const isGate = section.id === 'gate';
+
+      if (section.state === 'destroyed') {
+        // Smoldering rubble breach
+        wallG.ellipse(p.x, p.y + 8, 22, 11).fill({ color: 0x3f3f46, alpha: 0.85 });
+        wallG.circle(p.x - 10, p.y + 4, 6).fill({ color: 0x52525b });
+        wallG.circle(p.x + 8, p.y + 6, 7).fill({ color: 0x27272a });
+        continue;
+      }
+
+      if (isGate) {
+        // Gatehouse archway & drawbridge
+        wallG
+          .roundRect(p.x - 24, p.y - 36, 48, 56, 6)
+          .fill({ color: wallColor })
+          .stroke({ width: 2.2, color: wallEdge });
+
+        if (siege.drawbridgeOpen) {
+          // Lowered wooden drawbridge extending across moat
+          wallG
+            .rect(p.x - 58, p.y - 12, 46, 26)
+            .fill({ color: 0x78350f })
+            .stroke({ width: 2, color: 0x291306 });
+        } else {
+          // Closed iron portcullis
+          wallG
+            .roundRect(p.x - 14, p.y - 18, 28, 36, 4)
+            .fill({ color: 0x18181b })
+            .stroke({ width: 2, color: trimColor });
+        }
+      } else {
+        // Fortified stone wall bastion
+        wallG
+          .roundRect(p.x - 22, p.y - 34, 44, 52, 4)
+          .fill({ color: wallColor })
+          .stroke({ width: 2.2, color: wallEdge });
+        // Battlement merlons
+        wallG.rect(p.x - 22, p.y - 42, 12, 10).fill({ color: wallColor }).stroke({ width: 1.5, color: wallEdge });
+        wallG.rect(p.x - 6, p.y - 42, 12, 10).fill({ color: wallColor }).stroke({ width: 1.5, color: wallEdge });
+        wallG.rect(p.x + 10, p.y - 42, 12, 10).fill({ color: wallColor }).stroke({ width: 1.5, color: wallEdge });
+      }
+
+      if (section.state === 'damaged') {
+        // Dramatic jagged structural cracks
+        wallG
+          .moveTo(p.x - 10, p.y - 26)
+          .lineTo(p.x + 2, p.y - 10)
+          .lineTo(p.x - 6, p.y + 4)
+          .lineTo(p.x + 9, p.y + 14)
+          .stroke({ width: 2.6, color: 0x09090b });
+      }
+    }
+    this.siegeLayer.addChild(wallG);
+
+    // 3. Arrow Towers (Keep, Upper, Lower)
+    for (const tower of siege.arrowTowers) {
+      const p = hexToPixel(tower.hex);
+      const tg = new Graphics();
+      if (tower.alive) {
+        tg.roundRect(p.x - 18, p.y - 54, 36, 68, 4)
+          .fill({ color: wallColor })
+          .stroke({ width: 2.2, color: wallEdge });
+        // Conical roof
+        tg.poly([p.x - 22, p.y - 54, p.x, p.y - 82, p.x + 22, p.y - 54])
+          .fill({ color: isNecro ? 0x581c87 : 0x1d4ed8 })
+          .stroke({ width: 2, color: wallEdge });
+        tg.circle(p.x, p.y - 36, 4.5).fill({ color: trimColor });
+      } else {
+        tg.ellipse(p.x, p.y + 4, 20, 10).fill({ color: 0x27272a, alpha: 0.85 });
+      }
+      this.siegeLayer.addChild(tg);
+    }
+
+    // 4. Attacker Siege Catapult
+    if (siege.catapultAlive) {
+      const cat = new Graphics();
+      const cx = 104;
+      const cy = 532;
+      cat.roundRect(cx - 28, cy - 8, 56, 18, 4).fill({ color: 0x78350f }).stroke({ width: 2, color: 0x1c1917 });
+      cat.circle(cx - 18, cy + 12, 10).fill({ color: 0x451a03 }).stroke({ width: 2, color: 0x1c1917 });
+      cat.circle(cx + 18, cy + 12, 10).fill({ color: 0x451a03 }).stroke({ width: 2, color: 0x1c1917 });
+      cat.moveTo(cx - 8, cy - 6).lineTo(cx + 22, cy - 38).stroke({ width: 5, color: 0x92400e });
+      cat.circle(cx + 24, cy - 40, 7).fill({ color: 0x78716c }).stroke({ width: 1.5, color: 0x1c1917 });
+      this.siegeLayer.addChild(cat);
+    }
+  }
+
+  private syncObstacles(): void {
+    this.obstacleLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    if (!this.combat) return;
+
+    for (const obs of this.combat.obstacles) {
+      const g = new Graphics();
+      for (const h of obs.hexes) {
+        const p = hexToPixel(h);
+        if (obs.kind === 'fire_wall') {
+          this.drawHexPolygon(g, p.x, p.y, HEX_RADIUS - 3);
+          g.fill({ color: 0xf97316, alpha: 0.55 }).stroke({ width: 2, color: 0xfef08a });
+        } else if (obs.kind === 'force_field') {
+          this.drawHexPolygon(g, p.x, p.y, HEX_RADIUS - 3);
+          g.fill({ color: 0x38bdf8, alpha: 0.45 }).stroke({ width: 2.5, color: 0xe0f2fe });
+        } else if (obs.kind === 'quicksand') {
+          g.ellipse(p.x, p.y + 4, 24, 14).fill({ color: 0x92400e, alpha: 0.55 });
+        } else if (obs.kind === 'land_mine') {
+          g.circle(p.x, p.y, 10).fill({ color: 0xef4444, alpha: 0.5 }).stroke({ width: 1.5, color: 0xfef08a });
+        } else if (obs.kind === 'tree') {
+          g.rect(p.x - 5, p.y - 6, 10, 18).fill({ color: 0x5c3a21 });
+          g.circle(p.x, p.y - 18, 22).fill({ color: 0x1f5c2e }).stroke({ width: 1.8, color: 0x0f2916 });
+        } else {
+          // Boulders / rocks
+          g.poly([
+            p.x - 24, p.y + 12,
+            p.x - 16, p.y - 14,
+            p.x + 6, p.y - 18,
+            p.x + 24, p.y + 8,
+          ])
+            .fill({ color: 0x57534e })
+            .stroke({ width: 2, color: 0x1c1917 });
+        }
+      }
+      this.obstacleLayer.addChild(g);
+    }
+  }
+
+  private syncUnits(): void {
+    if (!this.combat) return;
+    const aliveIds = new Set<string>();
+
+    for (const unit of this.combat.units) {
+      if (unit.count <= 0) continue;
+      aliveIds.add(unit.id);
+
+      const headPx = hexToPixel(unit.hex);
+      const tailPx = unit.tailHex ? hexToPixel(unit.tailHex) : null;
+      const cx = tailPx ? (headPx.x + tailPx.x) / 2 : headPx.x;
+      const cy = tailPx ? (headPx.y + tailPx.y) / 2 : headPx.y;
+
+      const tex = this.sprites.getCreatureTexture(unit.creatureId, unit.facing);
+      let view = this.unitViews.get(unit.id);
+
+      if (!view) {
+        const container = new Container();
+        const aura = new Graphics();
+        const sprite = new Sprite(tex);
+        sprite.anchor.set(0.5, 0.85);
+        sprite.scale.set(0.48);
+
+        const pillBg = new Graphics();
+        const pillText = new Text({
+          text: String(unit.count),
+          style: new TextStyle({
+            fontFamily: 'Inter, sans-serif',
+            fontSize: 12,
+            fontWeight: '800',
+            fill: '#ffffff',
+          }),
+        });
+        pillText.anchor.set(0.5);
+
+        container.addChild(aura);
+        container.addChild(sprite);
+        container.addChild(pillBg);
+        container.addChild(pillText);
+        this.unitLayer.addChild(container);
+
+        view = { container, sprite, aura, pillBg, pillText, baseX: cx, baseY: cy, unit };
+        this.unitViews.set(unit.id, view);
+      } else {
+        view.unit = unit;
+        if (view.sprite.texture !== tex) view.sprite.texture = tex;
+        view.baseX = cx;
+        view.baseY = cy;
+      }
+
+      view.container.alpha = unit.isClone ? 0.72 : 1;
+      view.container.position.set(cx, cy);
+      view.container.zIndex = Math.round(cy * 10) + (unit.id === this.combat.activeUnitId ? 5 : 0);
+
+      // Draw buff/debuff + active spotlight aura ring
+      view.aura.clear();
+      const isActive = unit.id === this.combat.activeUnitId;
+      const hasBuff = unit.statusEffects.some((s) => POSITIVE_STATUSES.has(s.type));
+      const hasDebuff = unit.statusEffects.some((s) => !POSITIVE_STATUSES.has(s.type));
+      const rx = tailPx ? 46 : 26;
+      const ry = 13;
+
+      if (isActive) {
+        view.aura
+          .ellipse(0, 6, rx + 5, ry + 3)
+          .fill({ color: 0xfde047, alpha: 0.24 })
+          .stroke({ width: 3, color: 0xfde047, alpha: 0.95 });
+      }
+      if (hasBuff) {
+        view.aura.ellipse(0, 6, rx, ry).stroke({ width: 2.4, color: 0x38bdf8, alpha: 0.9 });
+      }
+      if (hasDebuff) {
+        view.aura.ellipse(0, 6, rx - 3, ry - 2).stroke({ width: 2.2, color: 0xc084fc, alpha: 0.9 });
+      }
+
+      // Stack count pill badge
+      const countStr = String(unit.count);
+      view.pillText.text = countStr;
+      const pillW = Math.max(28, countStr.length * 8.5 + 12);
+      const pillH = 18;
+      const pillX = unit.side === 'attacker' ? -rx * 0.55 - pillW / 2 : rx * 0.55 - pillW / 2;
+      const pillY = 6;
+
+      view.pillBg.clear();
+      view.pillBg
+        .roundRect(pillX, pillY, pillW, pillH, 9)
+        .fill({ color: unit.side === 'attacker' ? 0x1d4ed8 : 0x991b1b, alpha: 0.94 })
+        .stroke({ width: 1.5, color: isActive ? 0xfde047 : 0xe2e8f0, alpha: 0.9 });
+      view.pillText.position.set(pillX + pillW / 2, pillY + pillH / 2);
+    }
+
+    for (const [id, view] of this.unitViews.entries()) {
+      if (!aliveIds.has(id)) {
+        view.container.destroy({ children: true });
+        this.unitViews.delete(id);
+      }
+    }
+  }
+
+  private redrawTacticalOverlays(): void {
+    this.overlayGraphic.clear();
+    if (!this.combat) return;
+
+    // 1. Reachable movement hexes
+    for (const key of this.reachableSet) {
+      const [cStr, rStr] = key.split(',');
+      const p = hexToPixel({ col: Number(cStr), row: Number(rStr) });
+      this.drawHexPolygon(this.overlayGraphic, p.x, p.y, HEX_RADIUS - 2);
+      this.overlayGraphic
+        .fill({ color: 0x4ade80, alpha: 0.16 })
+        .stroke({ width: 1.4, color: 0x86efac, alpha: 0.42 });
+    }
+
+    // 2. Spell AoE preview when casting
+    if (this.spellPreview && this.hoveredHex) {
+      const sp = this.spellPreview;
+      let previewHexes: HexCoord[] = [];
+      if (sp.targetType === 'hex_area_1' || sp.aoeRadius === 1) {
+        previewHexes = [this.hoveredHex, ...getHexNeighbors(this.hoveredHex)];
+      } else if (sp.targetType === 'hex_area_2' || sp.aoeRadius === 2) {
+        for (let r = 0; r < COMBAT_GRID_ROWS; r++) {
+          for (let c = 0; c < COMBAT_GRID_COLS; c++) {
+            const h = { col: c, row: r };
+            if (hexDistance(this.hoveredHex, h) <= 2) previewHexes.push(h);
+          }
+        }
+      } else if (sp.targetType === 'all_enemies' || sp.targetType === 'all_allies' || sp.targetType === 'all_units') {
+        const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+        const side = active?.side ?? 'attacker';
+        previewHexes = this.combat.units
+          .filter((u) => {
+            if (u.count <= 0) return false;
+            if (sp.targetType === 'all_units') return true;
+            return sp.targetType === 'all_allies' ? u.side === side : u.side !== side;
+          })
+          .map((u) => u.hex);
+      } else {
+        previewHexes = [this.hoveredHex];
+      }
+
+      for (const h of previewHexes) {
+        const p = hexToPixel(h);
+        this.drawHexPolygon(this.overlayGraphic, p.x, p.y, HEX_RADIUS - 2);
+        this.overlayGraphic
+          .fill({ color: 0xa855f7, alpha: 0.3 })
+          .stroke({ width: 2.2, color: 0xe9d5ff, alpha: 0.88 });
+      }
+    }
+
+    // 3. Hovered hex / melee approach hex highlight
+    if (this.hoveredHex) {
+      const p = hexToPixel(this.hoveredHex);
+      this.drawHexPolygon(this.overlayGraphic, p.x, p.y, HEX_RADIUS - 1.5);
+      this.overlayGraphic.stroke({ width: 2.4, color: 0xfef08a, alpha: 0.86 });
+    }
+    if (this.hoveredApproachHex) {
+      const ap = hexToPixel(this.hoveredApproachHex);
+      this.drawHexPolygon(this.overlayGraphic, ap.x, ap.y, HEX_RADIUS - 2);
+      this.overlayGraphic
+        .fill({ color: 0xfacc15, alpha: 0.28 })
+        .stroke({ width: 2.2, color: 0xfef08a, alpha: 0.95 });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Authentic Compass Attack-Angle Sword Cursor & Ranged Bow / Broken-Arrow Cursor
+  // ---------------------------------------------------------------------------
+
+  private findUnitAtHex(hex: HexCoord): CombatUnit | null {
+    if (!this.combat) return null;
+    for (const u of this.combat.units) {
+      if (u.count <= 0) continue;
+      if (u.hex.col === hex.col && u.hex.row === hex.row) return u;
+      if (u.tailHex && u.tailHex.col === hex.col && u.tailHex.row === hex.row) return u;
+    }
+    return null;
+  }
+
+  private canActiveUnitShoot(): boolean {
+    if (this.activeUnitCanShootOverride !== undefined) {
+      return this.activeUnitCanShootOverride;
+    }
+    if (!this.combat?.activeUnitId) return false;
+    const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+    if (!active || active.shotsRemaining <= 0) return false;
+
+    // Classic HoMM III: shooter is melee-blocked if an adjacent enemy stands next to it
+    const neighbors = getHexNeighbors(active.hex);
+    for (const n of neighbors) {
+      const occupant = this.findUnitAtHex(n);
+      if (occupant && occupant.side !== active.side) return false;
+    }
+    return true;
+  }
+
+  private redrawCursor(): void {
+    this.cursorGraphic.clear();
+    if (!this.combat || !this.hoveredHex || this.spellPreview) return;
+
+    const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+    if (!active) return;
+
+    const hoveredUnit = this.findUnitAtHex(this.hoveredHex);
+    if (!hoveredUnit || hoveredUnit.side === active.side) return;
+
+    const targetCenter = hexToPixel(this.hoveredHex);
+
+    // Ranged Bow / Broken-Arrow Cursor
+    if (this.canActiveUnitShoot()) {
+      const penalty = this.rangedPenaltyFn
+        ? this.rangedPenaltyFn(this.hoveredHex)
+        : hexDistance(active.hex, this.hoveredHex) > 10;
+
+      const col = penalty ? 0xf59e0b : 0x4ade80;
+      const g = this.cursorGraphic;
+      const cx = targetCenter.x;
+      const cy = targetCenter.y - 16;
+
+      // Crosshair halo
+      g.circle(cx, cy, 18).stroke({ width: 2.2, color: col, alpha: 0.9 });
+      // Stylized drawn bow arc
+      g.moveTo(cx - 10, cy - 12)
+        .quadraticCurveTo(cx - 18, cy, cx - 10, cy + 12)
+        .stroke({ width: 2.8, color: 0xfef3c7 });
+      // Arrow shaft (broken if ranged penalty!)
+      if (penalty) {
+        g.moveTo(cx - 12, cy).lineTo(cx - 2, cy - 3).stroke({ width: 2.4, color: 0xfbbf24 });
+        g.moveTo(cx + 2, cy + 3).lineTo(cx + 14, cy).stroke({ width: 2.4, color: 0xfbbf24 });
+      } else {
+        g.moveTo(cx - 14, cy).lineTo(cx + 15, cy).stroke({ width: 2.6, color: 0xffffff });
+        g.poly([cx + 12, cy - 4, cx + 20, cy, cx + 12, cy + 4]).fill({ color: 0x4ade80 });
+      }
+      return;
+    }
+
+    // Authentic Compass Attack-Angle Sword Cursor!
+    if (this.hoveredApproachHex) {
+      const fromPt = hexToPixel(this.hoveredApproachHex);
+      const ang = Math.atan2(targetCenter.y - fromPt.y, targetCenter.x - fromPt.x);
+      const midX = (fromPt.x + targetCenter.x) / 2;
+      const midY = (fromPt.y + targetCenter.y) / 2 - 8;
+
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      const tx = (lx: number, ly: number) => midX + lx * cos - ly * sin;
+      const ty = (lx: number, ly: number) => midY + lx * sin + ly * cos;
+
+      const g = this.cursorGraphic;
+      // Glowing blade pointing from approach hex into enemy
+      g.poly([
+        tx(-14, -3),
+        tx(12, -3.5),
+        tx(22, 0),
+        tx(12, 3.5),
+        tx(-14, 3),
+      ])
+        .fill({ color: 0xf8fafc })
+        .stroke({ width: 1.8, color: 0x0f172a });
+      // Golden crossguard & pommel
+      g.moveTo(tx(-12, -10), ty(-12, -10))
+        .lineTo(tx(-12, 10), ty(-12, 10))
+        .stroke({ width: 4, color: 0xfacc15 });
+      g.moveTo(tx(-22, 0), ty(-22, 0))
+        .lineTo(tx(-12, 0), ty(-12, 0))
+        .stroke({ width: 3.5, color: 0x92400e });
+      g.circle(tx(-23, 0), ty(-23, 0), 3.5).fill({ color: 0xfacc15 });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer Interaction & Per-Frame Idle Animation
+  // ---------------------------------------------------------------------------
+
+  private clientToScene(clientX: number, clientY: number): { x: number; y: number } {
+    if (!this.app) return { x: 0, y: 0 };
+    const rect = this.app.canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - this.sceneOffsetX) / this.sceneScale,
+      y: (clientY - rect.top - this.sceneOffsetY) / this.sceneScale,
+    };
+  }
+
+  private updateHoverAt(sceneX: number, sceneY: number): void {
+    const hex = pixelToHex(sceneX, sceneY);
+    this.hoveredHex = hex;
+    this.hoveredApproachHex = undefined;
+    this.hoveredTargetUnitId = undefined;
+
+    if (hex && this.combat) {
+      const target = this.findUnitAtHex(hex);
+      const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+      if (target) {
+        this.hoveredTargetUnitId = target.id;
+        if (active && target.side !== active.side && !this.spellPreview && !this.canActiveUnitShoot()) {
+          // Valid melee approach hexes: reachable hexes OR active unit's own current hex!
+          const validApproach = new Set(this.reachableSet);
+          validApproach.add(hexKey(active.hex));
+          if (active.tailHex) validApproach.add(hexKey(active.tailHex));
+          const approach = computeAttackApproachHex(hex, sceneX, sceneY, validApproach);
+          if (approach) {
+            this.hoveredApproachHex = approach;
+          }
+        }
+      }
+    }
+
+    this.redrawTacticalOverlays();
+    this.redrawCursor();
+    this.callbacks.onHexHover?.(
+      this.hoveredHex,
+      this.hoveredApproachHex,
+      this.hoveredTargetUnitId,
+    );
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    const pt = this.clientToScene(e.clientX, e.clientY);
+    this.updateHoverAt(pt.x, pt.y);
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    const pt = this.clientToScene(e.clientX, e.clientY);
+    this.updateHoverAt(pt.x, pt.y);
+    if (!this.hoveredHex) return;
+
+    if (e.button === 2) {
+      const unit = this.findUnitAtHex(this.hoveredHex);
+      if (unit) this.callbacks.onUnitRightClick?.(unit);
+      return;
+    }
+
+    if (e.button === 0) {
+      this.callbacks.onHexClick?.(
+        this.hoveredHex,
+        this.hoveredApproachHex,
+        this.hoveredTargetUnitId,
+      );
+    }
+  }
+
+  private handlePointerLeave(): void {
+    this.hoveredHex = null;
+    this.hoveredApproachHex = undefined;
+    this.hoveredTargetUnitId = undefined;
+    this.redrawTacticalOverlays();
+    this.redrawCursor();
+    this.callbacks.onHexHover?.(null);
+  }
+
+  private tick(dt: number): void {
+    if (this.destroyed) return;
+    this.animTime += dt;
+
+    // Gentle idle breathing & hovering animation on every creature stack
+    let idx = 0;
+    for (const [id, view] of this.unitViews.entries()) {
+      idx++;
+      const override = this.unitAnimOverrides.get(id);
+      if (override) {
+        view.container.position.set(override.x, override.y);
+      } else {
+        const breath = 1 + Math.sin(this.animTime * 2.6 + idx * 0.9) * 0.028;
+        view.sprite.scale.set(0.48, 0.48 * breath);
+        const isFlyer =
+          view.unit.creatureId.includes('angel') ||
+          view.unit.creatureId.includes('griffin') ||
+          view.unit.creatureId.includes('dragon') ||
+          view.unit.creatureId.includes('wight') ||
+          view.unit.creatureId.includes('wraith');
+        const hoverY = isFlyer ? Math.sin(this.animTime * 3.2 + idx) * 4 : 0;
+        view.container.position.set(view.baseX, view.baseY + hoverY);
+      }
+    }
+
+    this.effects.update(dt);
+  }
+
+  public destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    if (this.app) {
+      const canvas = this.app.canvas;
+      canvas.removeEventListener('pointermove', this.boundPointerMove);
+      canvas.removeEventListener('pointerdown', this.boundPointerDown);
+      canvas.removeEventListener('pointerleave', this.boundPointerLeave);
+      canvas.removeEventListener('contextmenu', this.boundContextMenu);
+      this.app.ticker.remove(this.boundTicker);
+      this.effects.destroy();
+      this.app.destroy({ removeView: true }, { children: true });
+      this.app = null;
+    }
+
+    this.unitViews.clear();
+    this.unitAnimOverrides.clear();
+    this.mounted = false;
+  }
+}
