@@ -193,7 +193,13 @@ export function getTileMoveCost(
   const isDiag = from.x !== to.x && from.y !== to.y;
   const base = isDiag ? DIAG_BASE_COST : ORTHO_BASE_COST;
 
-  if (options?.allowFly) {
+  const effectiveAllowFly =
+    options?.allowFly !== undefined
+      ? options.allowFly
+      : hero.equipment.cape === 'angel_wings' ||
+        Boolean(hero.temporaryBonuses?.flyActiveToday);
+
+  if (effectiveAllowFly) {
     return base;
   }
 
@@ -601,11 +607,15 @@ export function findPath(
   const stepPortalId = new Map<number, string>();
   const stepBoatId = new Map<number, string>();
 
-  const allowWaterWalk = Boolean(context?.allowWaterWalk);
+  const allowWaterWalk =
+    context?.allowWaterWalk !== undefined
+      ? context.allowWaterWalk
+      : Boolean(hero.temporaryBonuses?.waterWalkActiveToday);
   const allowFly =
     context?.allowFly !== undefined
       ? context.allowFly
-      : hero.equipment.cape === 'angel_wings';
+      : hero.equipment.cape === 'angel_wings' ||
+        Boolean(hero.temporaryBonuses?.flyActiveToday);
   const moveOpts: MoveCostOptions = { allowWaterWalk, allowFly };
 
   // Minimum per-tile cost is 50 (cobblestone orthogonal). When portals exist,
@@ -758,7 +768,7 @@ export function findPath(
       if (!cInBoat) {
         // Currently on land.
         if (nextTile.terrain === 'water') {
-          if (allowWaterWalk || allowFly) {
+          if (allowFly || (allowWaterWalk && nextTile.passable)) {
             actionCode = ACTION_WALK;
             stepCost = dir.diag ? DIAG_BASE_COST : ORTHO_BASE_COST;
           } else if (
