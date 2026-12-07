@@ -2,8 +2,25 @@ export { StartScreen, type StartScreenProps } from './StartScreen';
 export { AdventureHud, type AdventureHudProps } from './AdventureHud';
 export { TownModal, type TownModalProps, type TownTabId } from './TownModal';
 export { HeroModal, type HeroModalProps } from './HeroModal';
-export { CombatOverlay, type CombatOverlayProps } from './CombatOverlay';
+export {
+  CombatOverlay,
+  type CombatOverlayProps,
+  type CombatHoverPreviewState,
+} from './CombatOverlay';
 export { SpellbookModal, type SpellbookModalProps } from './SpellbookModal';
+export {
+  RichTooltip,
+  FloatingTooltipCard,
+  CreatureTooltipBody,
+  HeroTooltipBody,
+  SpellTooltipBody,
+  BuildingTooltipBody,
+  CombatHoverTooltipBody,
+  AdventureHoverTooltipBody,
+  type RichTooltipProps,
+  type FloatingTooltipCardProps,
+  type CombatAttackPreviewData,
+} from './RichTooltip';
 export {
   PauseMenuModal,
   SaveLoadModal,
@@ -35,6 +52,11 @@ export {
 } from './GameModals';
 export { useHotkeys, type HotkeyHandlers } from './useHotkeys';
 export {
+  CREATURE_ABILITY_INFO,
+  getRequiredWisdomForTier,
+  formatWisdomRequirementLabel,
+  formatWisdomShortBadge,
+  heroMeetsWisdomTier,
   getMonsterQuantityTier,
   formatNumber,
   canAffordCost,

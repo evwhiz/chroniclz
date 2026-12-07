@@ -9,6 +9,7 @@ import {
   DIFFICULTY_CONFIGS,
   DIFFICULTY_ORDER,
   FACTION_CREATURE_IDS,
+  GAME_TITLE,
   HALL_OF_FAME_RANKS,
   MAP_SIZE_CONFIGS,
   MAP_SIZE_ORDER,
@@ -17,7 +18,10 @@ import {
   RESOURCE_SCARCITY_CONFIGS,
   RESOURCE_SCARCITY_ORDER,
   SPELL_SCHOOLS,
+  SPELL_TIER_REQUIRED_WISDOM,
   calculateHallOfFameScore,
+  formatWisdomRequirement,
+  getRequiredWisdomForSpell,
 } from '../core';
 import {
   ARTIFACTS,
@@ -134,8 +138,18 @@ describe('Core Constants & Static Data Integrity', () => {
     }
   });
 
-  it('defines 50+ spells across 4 schools and tiers 1-5 with full mastery scaling', () => {
-    expect(SPELL_LIST.length).toBeGreaterThanOrEqual(50);
+  it('defines 58 spells across 4 schools and tiers 1-5 with full mastery scaling & Wisdom helpers', () => {
+    expect(GAME_TITLE).toBe('Chroniclz');
+    expect(SPELL_LIST.length).toBeGreaterThanOrEqual(55);
+
+    expect(SPELL_TIER_REQUIRED_WISDOM[1]).toBeNull();
+    expect(SPELL_TIER_REQUIRED_WISDOM[2]).toBeNull();
+    expect(SPELL_TIER_REQUIRED_WISDOM[3]).toBe('basic');
+    expect(SPELL_TIER_REQUIRED_WISDOM[4]).toBe('advanced');
+    expect(SPELL_TIER_REQUIRED_WISDOM[5]).toBe('expert');
+    expect(getRequiredWisdomForSpell(3)).toBe('basic');
+    expect(formatWisdomRequirement(1)).toContain('None');
+    expect(formatWisdomRequirement(5)).toContain('Expert');
 
     for (const school of SPELL_SCHOOLS) {
       const schoolSpells = SPELL_LIST.filter((s) => s.school === school);
@@ -144,6 +158,7 @@ describe('Core Constants & Static Data Integrity', () => {
 
     for (const spell of SPELL_LIST) {
       expect(getSpellDef(spell.id)).toEqual(spell);
+      expect(spell.description.length).toBeGreaterThan(5);
       expect(spell.tier).toBeGreaterThanOrEqual(1);
       expect(spell.tier).toBeLessThanOrEqual(5);
       for (const mastery of ['none', 'basic', 'advanced', 'expert'] as const) {
@@ -159,6 +174,9 @@ describe('Core Constants & Static Data Integrity', () => {
     expect(SPELLS.dimension_door.context).toBe('adventure');
     expect(SPELLS.town_portal.context).toBe('adventure');
     expect(SPELLS.summon_boat.context).toBe('adventure');
+    expect(SPELLS.scuttle_boat.context).toBe('adventure');
+    expect(SPELLS.visions.context).toBe('adventure');
+    expect(SPELLS.disguise.context).toBe('adventure');
     expect(SPELLS.view_air.context).toBe('adventure');
     expect(SPELLS.view_earth.context).toBe('adventure');
     expect(SPELLS.resurrection.context).toBe('combat');

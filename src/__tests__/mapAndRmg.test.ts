@@ -190,6 +190,19 @@ describe('Map, Starter Map, Symmetric RMG, Pathfinding & Fog of War', () => {
       const seaPath = findPath(state, hero, waterGoal.coord);
       expect(seaPath.reachable).toBe(true);
       expect(seaPath.steps.some((s) => s.action === 'embark' || Boolean(s.boatObjectId))).toBe(true);
+
+      // 5. Water Walk daily buff lets hero walk straight onto water without embarking a boat
+      hero.temporaryBonuses.waterWalkActiveToday = true;
+      const walkWater = findPath(state, hero, waterGoal.coord);
+      expect(walkWater.reachable).toBe(true);
+      expect(walkWater.steps.every((s) => s.action !== 'embark')).toBe(true);
+      hero.temporaryBonuses.waterWalkActiveToday = false;
+
+      // 6. Fly daily buff lets hero fly directly over water & obstacles
+      hero.temporaryBonuses.flyActiveToday = true;
+      const flyPath = findPath(state, hero, waterGoal.coord);
+      expect(flyPath.reachable).toBe(true);
+      hero.temporaryBonuses.flyActiveToday = false;
     }
   });
 

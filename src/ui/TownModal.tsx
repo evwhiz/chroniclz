@@ -11,6 +11,7 @@ import {
   Lock,
   Shield,
   Skull,
+  Sparkles,
   Swords,
   Users,
   X,
@@ -22,8 +23,10 @@ import {
   RESOURCE_TYPES,
   SHIPYARD_BOAT_COST,
   SPELLBOOK_COST,
+  SPELL_SCHOOL_META,
   TAVERN_HERO_COST,
   WAR_MACHINE_COSTS,
+  heroMeetsWisdomForSpell,
   type BuildingDefinition,
   type BuildingId,
   type CreatureDefinition,
@@ -43,10 +46,18 @@ import {
   SafePortraitImg,
   canAffordCost,
   formatNumber,
+  formatWisdomShortBadge,
   getCostEntries,
+  getSpellMasteryForHero,
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import {
+  BuildingTooltipBody,
+  CreatureTooltipBody,
+  RichTooltip,
+  SpellTooltipBody,
+} from './RichTooltip';
 
 export type TownTabId =
   | 'build'
@@ -78,8 +89,11 @@ export interface TownModalProps {
   ) => { give: number; receive: number };
   canBuildGrail: boolean;
   assets?: UiAssetResolver;
+  townNotice?: string | null;
+  onHoverBuilding?: (buildingId: BuildingId | null) => void;
   onBuildStructure: (buildingId: BuildingId) => void;
   onRecruitCreature: (creatureId: CreatureId, count: number) => void;
+  onRecruitAllAvailable?: () => void;
   onUpgradeArmySlot: (location: 'garrison' | 'visiting', slotIndex: number) => void;
   onSwapTownArmySlots: (
     from: { location: 'garrison' | 'visiting'; slot: number },
@@ -97,21 +111,16 @@ export interface TownModalProps {
   onClose: () => void;
 }
 
-/** Authentic HoMM III marketplace efficiency by owned marketplace count (1..9). */
 function getMarketSellAmount(
   sell: ResourceType,
   buy: ResourceType,
   marketplaceCount: number,
 ): number {
   const m = Math.max(1, Math.min(9, marketplaceCount));
-  // 1 market = 20% efficiency, 9 markets = 50% efficiency
   const efficiency = 0.2 + ((m - 1) / 8) * 0.3;
   const sellVal = RESOURCE_META[sell].marketBaseValue;
   const buyVal = RESOURCE_META[buy].marketBaseValue;
-  if (buy === 'gold') {
-    // Selling 1 unit of resource for gold -> returns gold received (handled separately)
-    return 1;
-  }
+  if (buy === 'gold') return 1;
   return Math.max(1, Math.ceil(buyVal / (sellVal * efficiency)));
 }
 
@@ -140,8 +149,11 @@ export const TownModal: React.FC<TownModalProps> = ({
   getMarketRate,
   canBuildGrail,
   assets,
+  townNotice,
+  onHoverBuilding,
   onBuildStructure,
   onRecruitCreature,
+  onRecruitAllAvailable,
   onUpgradeArmySlot,
   onSwapTownArmySlots,
   onSwapGarrisonVisitingHero,
@@ -216,6 +228,8 @@ export const TownModal: React.FC<TownModalProps> = ({
     });
   }
 
+  const totalAvailableUnits = recruitableTiers.reduce((acc, r) => acc + r.available, 0);
+
   const handleArmySlotClick = (
     location: 'garrison' | 'visiting',
     slot: number,
@@ -241,9 +255,19 @@ export const TownModal: React.FC<TownModalProps> = ({
 
   const tabs: Array<{ id: TownTabId; label: string; icon: React.ReactNode; show: boolean }> = [
     { id: 'build', label: 'Build Tree', icon: <Building2 size={13} />, show: true },
-    { id: 'recruit', label: 'Recruit', icon: <Swords size={13} />, show: true },
+    {
+      id: 'recruit',
+      label: `Recruit${totalAvailableUnits > 0 ? ` (${totalAvailableUnits})` : ''}`,
+      icon: <Swords size={13} />,
+      show: true,
+    },
     { id: 'army', label: 'Garrison & Hero', icon: <Shield size={13} />, show: true },
-    { id: 'mage_guild', label: `Mage Guild${mageGuildLevel ? ` L${mageGuildLevel}` : ''}`, icon: <BookOpen size={13} />, show: true },
+    {
+      id: 'mage_guild',
+      label: `Mage Guild${mageGuildLevel ? ` L${mageGuildLevel}` : ''}`,
+      icon: <BookOpen size={13} />,
+      show: true,
+    },
     { id: 'marketplace', label: 'Market', icon: <Coins size={13} />, show: true },
     { id: 'tavern', label: 'Tavern', icon: <Users size={13} />, show: true },
     { id: 'blacksmith', label: 'Blacksmith', icon: <Hammer size={13} />, show: true },
@@ -276,8 +300,10 @@ export const TownModal: React.FC<TownModalProps> = ({
     marketQty > 0 &&
     (player.resources[marketSell] ?? 0) >= totalGive;
 
+  const activeSpellHero = visitingHero ?? garrisonHero;
+
   return (
-    <div className="town-fullscreen">
+    <div className="town-fullscreen" data-faction={town.faction}>
       {/* Top Panoramic Interactive Town Scene */}
       <div className="town-scene-stage">
         <div
@@ -338,7 +364,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     Ready to construct a structure today (0/1)
                   </span>
                 )}{' '}
-                · Click structures in the town panorama or tabs below
+                · Hover structures below to preview blueprints in the diorama
               </div>
             </div>
           </div>
@@ -364,9 +390,33 @@ export const TownModal: React.FC<TownModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Town Action Notice Toast */}
+        {townNotice && (
+          <div
+            className="hud-glass-strong"
+            style={{
+              position: 'absolute',
+              bottom: 12,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '6px 16px',
+              borderRadius: 999,
+              fontSize: '0.78rem',
+              color: 'var(--gold-bright)',
+              zIndex: 12,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+            }}
+          >
+            <Sparkles size={13} />
+            <span>{townNotice}</span>
+          </div>
+        )}
       </div>
 
-      {/* Bottom Sleek Minimalist Control Deck */}
+      {/* Bottom Illuminated Control Deck */}
       <div className="town-control-deck">
         {/* Tabs Strip */}
         <div
@@ -375,7 +425,7 @@ export const TownModal: React.FC<TownModalProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '8px 14px',
-            borderBottom: '1px solid rgba(212, 175, 55, 0.18)',
+            borderBottom: '1px solid rgba(212, 175, 55, 0.22)',
             gap: 10,
             flexShrink: 0,
           }}
@@ -409,7 +459,7 @@ export const TownModal: React.FC<TownModalProps> = ({
 
         {/* Tab Content Panel */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', minHeight: 0 }}>
-          {/* 1. BUILD TREE */}
+          {/* 1. BUILD TREE (Hover previews blueprint on TownCanvas + RichTooltip!) */}
           {activeTab === 'build' && (
             <div
               style={{
@@ -417,6 +467,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                 gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))',
                 gap: 8,
               }}
+              onMouseLeave={() => onHoverBuilding?.(null)}
             >
               {buildings
                 .filter((b) => (b.id === 'shipyard' ? town.hasWaterAccess : true))
@@ -434,131 +485,183 @@ export const TownModal: React.FC<TownModalProps> = ({
                     (!isGrail || canBuildGrail);
 
                   return (
-                    <div
+                    <RichTooltip
                       key={b.id}
-                      style={{
-                        padding: '9px 10px',
-                        borderRadius: 9,
-                        background: isBuilt
-                          ? 'rgba(34, 197, 94, 0.08)'
-                          : canBuild
-                            ? 'rgba(212, 175, 55, 0.09)'
-                            : 'rgba(255, 255, 255, 0.03)',
-                        border: `1px solid ${
-                          isBuilt
-                            ? 'rgba(34, 197, 94, 0.35)'
-                            : canBuild
-                              ? 'rgba(247, 220, 132, 0.45)'
-                              : 'rgba(255, 255, 255, 0.08)'
-                        }`,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 5,
-                      }}
+                      style={{ width: '100%' }}
+                      content={
+                        <BuildingTooltipBody
+                          building={b}
+                          faction={town.faction}
+                          builtSet={builtSet}
+                          allBuildings={buildings}
+                          treasury={player.resources}
+                          builtToday={town.builtToday}
+                          assets={assets}
+                        />
+                      }
                     >
                       <div
+                        onMouseEnter={() => onHoverBuilding?.(isBuilt ? null : b.id)}
+                        onMouseLeave={() => onHoverBuilding?.(null)}
                         style={{
+                          width: '100%',
+                          padding: '9px 10px',
+                          borderRadius: 9,
+                          background: isBuilt
+                            ? 'rgba(34, 197, 94, 0.09)'
+                            : canBuild
+                              ? 'rgba(212, 175, 55, 0.1)'
+                              : 'rgba(255, 255, 255, 0.03)',
+                          border: `1px solid ${
+                            isBuilt
+                              ? 'rgba(34, 197, 94, 0.38)'
+                              : canBuild
+                                ? 'rgba(247, 220, 132, 0.5)'
+                                : 'rgba(255, 255, 255, 0.08)'
+                          }`,
                           display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 6,
+                          flexDirection: 'column',
+                          gap: 5,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <SafePortraitImg
-                            src={assets?.getBuildingIconUrl?.(b.id, town.faction)}
-                            alt={b.name}
-                            size={26}
-                            accent={factionMeta.accentHex}
-                            rounded={5}
-                          />
-                          <span
-                            style={{
-                              fontSize: '0.8rem',
-                              fontWeight: 600,
-                              color: isBuilt ? '#86efac' : 'var(--text-parchment)',
-                            }}
-                          >
-                            {b.name}
-                          </span>
-                        </div>
-                        {isBuilt ? (
-                          <Check size={14} color="#4ade80" />
-                        ) : !prereqsMet ? (
-                          <Lock size={13} color="#94a3b8" />
-                        ) : null}
-                      </div>
-
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                        {b.description}
-                      </div>
-
-                      {!isBuilt && (
-                        <>
-                          {missingPrereqs.length > 0 && (
-                            <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
-                              Requires:{' '}
-                              {missingPrereqs
-                                .map((id) => buildings.find((x) => x.id === id)?.name ?? humanizeId(id))
-                                .join(', ')}
-                            </div>
-                          )}
-                          {isGrail && !canBuildGrail && (
-                            <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
-                              Requires visiting hero carrying the unearthed Grail
-                            </div>
-                          )}
-                          <div
-                            style={{
-                              display: 'flex',
-                              flexWrap: 'wrap',
-                              gap: 6,
-                              marginTop: 'auto',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                            }}
-                          >
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                              {getCostEntries(b.cost).map(({ resource, amount }) => {
-                                const enough = (player.resources[resource] ?? 0) >= amount;
-                                return (
-                                  <span
-                                    key={resource}
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 3,
-                                      fontSize: '0.69rem',
-                                      color: enough ? 'var(--text-primary)' : '#f87171',
-                                    }}
-                                  >
-                                    <ResourceSvgIcon type={resource} size={12} />
-                                    {formatNumber(amount)}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                            <button
-                              type="button"
-                              className={`homm-btn ${canBuild ? 'homm-btn-primary' : ''}`}
-                              style={{ padding: '4px 10px', fontSize: '0.7rem' }}
-                              disabled={!canBuild}
-                              onClick={() => onBuildStructure(b.id)}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <SafePortraitImg
+                              src={assets?.getBuildingIconUrl?.(b.id, town.faction)}
+                              alt={b.name}
+                              size={26}
+                              accent={factionMeta.accentHex}
+                              rounded={5}
+                            />
+                            <span
+                              style={{
+                                fontSize: '0.8rem',
+                                fontWeight: 600,
+                                color: isBuilt ? '#86efac' : 'var(--text-parchment)',
+                              }}
                             >
-                              Build
-                            </button>
+                              {b.name}
+                            </span>
                           </div>
-                        </>
-                      )}
-                    </div>
+                          {isBuilt ? (
+                            <Check size={14} color="#4ade80" />
+                          ) : !prereqsMet ? (
+                            <Lock size={13} color="#94a3b8" />
+                          ) : null}
+                        </div>
+
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          {b.description}
+                        </div>
+
+                        {!isBuilt && (
+                          <>
+                            {missingPrereqs.length > 0 && (
+                              <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
+                                Requires:{' '}
+                                {missingPrereqs
+                                  .map(
+                                    (id) =>
+                                      buildings.find((x) => x.id === id)?.name ??
+                                      humanizeId(id),
+                                  )
+                                  .join(', ')}
+                              </div>
+                            )}
+                            {isGrail && !canBuildGrail && (
+                              <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
+                                Requires visiting hero carrying the unearthed Grail
+                              </div>
+                            )}
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: 6,
+                                marginTop: 'auto',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                {getCostEntries(b.cost).map(({ resource, amount }) => {
+                                  const enough = (player.resources[resource] ?? 0) >= amount;
+                                  return (
+                                    <span
+                                      key={resource}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3,
+                                        fontSize: '0.69rem',
+                                        color: enough ? 'var(--text-primary)' : '#f87171',
+                                      }}
+                                    >
+                                      <ResourceSvgIcon type={resource} size={12} />
+                                      {formatNumber(amount)}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                              <button
+                                type="button"
+                                className={`homm-btn ${canBuild ? 'homm-btn-primary' : ''}`}
+                                style={{ padding: '4px 10px', fontSize: '0.7rem' }}
+                                disabled={!canBuild}
+                                onClick={() => onBuildStructure(b.id)}
+                              >
+                                Build
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </RichTooltip>
                   );
                 })}
             </div>
           )}
 
-          {/* 2. RECRUIT & UPGRADE */}
+          {/* 2. RECRUIT & 1-CLICK RECRUIT ALL */}
           {activeTab === 'recruit' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {recruitableTiers.length > 0 && onRecruitAllAvailable && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    background: 'rgba(212, 175, 55, 0.08)',
+                    border: '1px solid rgba(212, 175, 55, 0.28)',
+                  }}
+                >
+                  <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                    <strong>{totalAvailableUnits}</strong> creature(s) ready to recruit across{' '}
+                    {recruitableTiers.length} dwelling(s)
+                  </span>
+                  <button
+                    type="button"
+                    className="homm-btn homm-btn-primary"
+                    style={{ padding: '5px 12px', fontSize: '0.74rem' }}
+                    disabled={totalAvailableUnits <= 0}
+                    onClick={onRecruitAllAvailable}
+                  >
+                    <Swords size={13} />
+                    Recruit All Available
+                  </button>
+                </div>
+              )}
+
               {recruitableTiers.length === 0 ? (
                 <div style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 24 }}>
                   Construct creature dwellings in the Build Tree to recruit troops.
@@ -595,66 +698,78 @@ export const TownModal: React.FC<TownModalProps> = ({
                           padding: '9px 11px',
                           borderRadius: 9,
                           background: 'rgba(255,255,255,0.035)',
-                          border: '1px solid rgba(212, 175, 55, 0.22)',
+                          border: '1px solid rgba(212, 175, 55, 0.24)',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: 6,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <SafePortraitImg
-                            src={assets?.getCreaturePortraitUrl?.(creature.id)}
-                            alt={creature.name}
-                            size={44}
-                            accent={factionMeta.accentHex}
-                          />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                              }}
-                            >
-                              <strong style={{ color: 'var(--text-parchment)', fontSize: '0.84rem' }}>
-                                T{tier} · {creature.name}
-                              </strong>
-                              <span
-                                className="pill-badge"
+                        <RichTooltip
+                          style={{ width: '100%' }}
+                          content={
+                            <CreatureTooltipBody
+                              creature={creature}
+                              count={available}
+                              assets={assets}
+                            />
+                          }
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}>
+                            <SafePortraitImg
+                              src={assets?.getCreaturePortraitUrl?.(creature.id)}
+                              fallbackSrc={assets?.getCreatureFallbackUrl?.(creature.id)}
+                              alt={creature.name}
+                              size={46}
+                              accent={factionMeta.accentHex}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
                                 style={{
-                                  background:
-                                    available > 0
-                                      ? 'rgba(74, 222, 128, 0.16)'
-                                      : 'rgba(255,255,255,0.06)',
-                                  color: available > 0 ? '#86efac' : 'var(--text-muted)',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
                                 }}
                               >
-                                Avail: {available}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>
-                              A:{creature.attack} D:{creature.defense} Dmg:{creature.minDamage}–
-                              {creature.maxDamage} HP:{creature.hp} Spd:{creature.speed} · +
-                              {creature.weeklyGrowth}/wk
-                            </div>
-                            <div style={{ display: 'flex', gap: 7, marginTop: 3 }}>
-                              {getCostEntries(creature.cost).map(({ resource, amount }) => (
+                                <strong style={{ color: 'var(--text-parchment)', fontSize: '0.84rem' }}>
+                                  T{tier} · {creature.name}
+                                </strong>
                                 <span
-                                  key={resource}
+                                  className="pill-badge"
                                   style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 3,
-                                    fontSize: '0.68rem',
+                                    background:
+                                      available > 0
+                                        ? 'rgba(74, 222, 128, 0.16)'
+                                        : 'rgba(255,255,255,0.06)',
+                                    color: available > 0 ? '#86efac' : 'var(--text-muted)',
                                   }}
                                 >
-                                  <ResourceSvgIcon type={resource} size={11} />
-                                  {formatNumber(amount)}
+                                  Avail: {available}
                                 </span>
-                              ))}
+                              </div>
+                              <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>
+                                A:{creature.attack} D:{creature.defense} Dmg:{creature.minDamage}–
+                                {creature.maxDamage} HP:{creature.hp} Spd:{creature.speed} · +
+                                {creature.weeklyGrowth}/wk
+                              </div>
+                              <div style={{ display: 'flex', gap: 7, marginTop: 3 }}>
+                                {getCostEntries(creature.cost).map(({ resource, amount }) => (
+                                  <span
+                                    key={resource}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3,
+                                      fontSize: '0.68rem',
+                                    }}
+                                  >
+                                    <ResourceSvgIcon type={resource} size={11} />
+                                    {formatNumber(amount)}
+                                  </span>
+                                ))}
+                              </div>
                             </div>
                           </div>
-                        </div>
+                        </RichTooltip>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                           <input
@@ -703,7 +818,7 @@ export const TownModal: React.FC<TownModalProps> = ({
             </div>
           )}
 
-          {/* 3. ARMY MANAGEMENT (Garrison <-> Visiting Hero + Upgrades) */}
+          {/* 3. ARMY MANAGEMENT (Garrison <-> Visiting Hero + Upgrades + Rich Tooltips) */}
           {activeTab === 'army' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div
@@ -762,7 +877,6 @@ export const TownModal: React.FC<TownModalProps> = ({
                           selectedArmyRef?.location === location &&
                           selectedArmyRef?.slot === idx;
 
-                        // Check if upgradable in this town
                         const upgradedId = creature?.upgradesTo;
                         const canUpgradeHere = Boolean(
                           creature &&
@@ -776,52 +890,72 @@ export const TownModal: React.FC<TownModalProps> = ({
                             key={idx}
                             style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
                           >
-                            <button
-                              type="button"
-                              className={`army-slot ${selected ? 'selected' : ''}`}
-                              onClick={(e) =>
-                                handleArmySlotClick(location, idx, e.shiftKey)
+                            <RichTooltip
+                              style={{ width: '100%' }}
+                              content={
+                                slot && creature ? (
+                                  <CreatureTooltipBody
+                                    creature={creature}
+                                    count={slot.count}
+                                    assets={assets}
+                                  />
+                                ) : null
                               }
                             >
-                              {slot && creature ? (
-                                <>
-                                  <SafePortraitImg
-                                    src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
-                                    alt={creature.name}
-                                    size={38}
-                                    accent={factionMeta.accentHex}
-                                  />
-                                  <span
-                                    style={{
-                                      fontSize: '0.64rem',
-                                      color: 'var(--text-secondary)',
-                                      maxWidth: '100%',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
-                                    }}
-                                  >
-                                    {creature.name}
-                                  </span>
-                                  <span className="army-slot-count">{slot.count}</span>
-                                </>
-                              ) : (
-                                <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
-                                  Empty
-                                </span>
-                              )}
-                            </button>
-                            {canUpgradeHere && (
                               <button
                                 type="button"
-                                className="hud-icon-btn"
-                                style={{ height: 22, fontSize: '0.64rem', width: '100%' }}
-                                onClick={() => onUpgradeArmySlot(location, idx)}
-                                title={`Upgrade to ${creaturesById[upgradedId!]?.name}`}
+                                className={`army-slot ${selected ? 'selected' : ''}`}
+                                style={{ width: '100%' }}
+                                onClick={(e) =>
+                                  handleArmySlotClick(location, idx, e.shiftKey)
+                                }
                               >
-                                <ArrowUpCircle size={11} color="#4ade80" />
-                                Upgrade
+                                {slot && creature ? (
+                                  <>
+                                    <SafePortraitImg
+                                      src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
+                                      fallbackSrc={assets?.getCreatureFallbackUrl?.(
+                                        slot.creatureId,
+                                      )}
+                                      alt={creature.name}
+                                      size={38}
+                                      accent={factionMeta.accentHex}
+                                    />
+                                    <span
+                                      style={{
+                                        fontSize: '0.64rem',
+                                        color: 'var(--text-secondary)',
+                                        maxWidth: '100%',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {creature.name}
+                                    </span>
+                                    <span className="army-slot-count">{slot.count}</span>
+                                  </>
+                                ) : (
+                                  <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                                    Empty
+                                  </span>
+                                )}
                               </button>
+                            </RichTooltip>
+                            {canUpgradeHere && (
+                              <RichTooltip
+                                content={`Upgrade ${slot?.count ?? 0} ${creature?.pluralName} to ${creaturesById[upgradedId!]?.pluralName}`}
+                              >
+                                <button
+                                  type="button"
+                                  className="hud-icon-btn"
+                                  style={{ height: 22, fontSize: '0.64rem', width: '100%' }}
+                                  onClick={() => onUpgradeArmySlot(location, idx)}
+                                >
+                                  <ArrowUpCircle size={11} color="#4ade80" />
+                                  Upgrade
+                                </button>
+                              </RichTooltip>
                             )}
                           </div>
                         );
@@ -846,7 +980,7 @@ export const TownModal: React.FC<TownModalProps> = ({
             </div>
           )}
 
-          {/* 4. MAGE GUILD */}
+          {/* 4. MAGE GUILD (Complete Spell Level, Wisdom Badges, School, Context & RichTooltip!) */}
           {activeTab === 'mage_guild' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div
@@ -854,14 +988,15 @@ export const TownModal: React.FC<TownModalProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: 10,
                 }}
               >
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                   {mageGuildLevel > 0
-                    ? `Mage Guild Level ${mageGuildLevel} — Visiting heroes automatically learn eligible spells and restore full mana.`
+                    ? `Mage Guild Level ${mageGuildLevel} — Visiting heroes with a Spellbook copy eligible spells (Level 3+ requires Wisdom) and restore full mana.`
                     : 'Construct Mage Guild Level 1 in the Build Tree to unlock spells.'}
                 </div>
-                {visitingHero && !visitingHero.hasSpellbook && mageGuildLevel > 0 && (
+                {activeSpellHero && !activeSpellHero.hasSpellbook && mageGuildLevel > 0 && (
                   <button
                     type="button"
                     className="homm-btn homm-btn-primary"
@@ -878,6 +1013,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {Array.from({ length: mageGuildLevel }).map((_, idx) => {
                     const tierSpells = town.mageGuildSpells[idx] ?? [];
+                    const tierNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
                     return (
                       <div
                         key={idx}
@@ -885,38 +1021,133 @@ export const TownModal: React.FC<TownModalProps> = ({
                           padding: '8px 10px',
                           borderRadius: 8,
                           background: 'rgba(255,255,255,0.03)',
-                          border: '1px solid rgba(212, 175, 55, 0.18)',
+                          border: '1px solid rgba(212, 175, 55, 0.2)',
                         }}
                       >
                         <div className="hud-section-header">
-                          <span>Level {idx + 1} Spells</span>
+                          <span>Level {tierNum} Spells</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            Wisdom: {formatWisdomShortBadge(tierNum)}
+                          </span>
                         </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))',
+                            gap: 7,
+                          }}
+                        >
                           {tierSpells.map((spellId) => {
                             const sp = spellsById[spellId];
+                            if (!sp) return null;
+                            const schoolMeta = SPELL_SCHOOL_META[sp.school];
+                            const mastery = getSpellMasteryForHero(activeSpellHero, sp);
+                            const manaCost = sp.scaling[mastery].manaCost;
+                            const known = Boolean(activeSpellHero?.spellbook.includes(spellId));
+                            const meetsWis = activeSpellHero
+                              ? heroMeetsWisdomForSpell(activeSpellHero, sp.tier)
+                              : true;
+                            const status:
+                              | 'known'
+                              | 'can_learn'
+                              | 'needs_spellbook'
+                              | 'needs_wisdom' = !activeSpellHero
+                              ? 'can_learn'
+                              : known
+                                ? 'known'
+                                : !activeSpellHero.hasSpellbook
+                                  ? 'needs_spellbook'
+                                  : !meetsWis
+                                    ? 'needs_wisdom'
+                                    : 'can_learn';
+
                             return (
-                              <div
+                              <RichTooltip
                                 key={spellId}
-                                title={sp?.scaling.basic.description ?? ''}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 7,
-                                  padding: '5px 9px',
-                                  borderRadius: 7,
-                                  background: 'rgba(212, 175, 55, 0.1)',
-                                  border: '1px solid rgba(212, 175, 55, 0.3)',
-                                  fontSize: '0.76rem',
-                                }}
+                                style={{ width: '100%' }}
+                                content={
+                                  <SpellTooltipBody
+                                    spell={sp}
+                                    hero={activeSpellHero}
+                                    assets={assets}
+                                    learnedStatus={activeSpellHero ? status : undefined}
+                                  />
+                                }
                               >
-                                <SafePortraitImg
-                                  src={assets?.getSpellIconUrl?.(spellId)}
-                                  alt={sp?.name ?? spellId}
-                                  size={22}
-                                  rounded={4}
-                                />
-                                <span>{sp?.name ?? humanizeId(spellId)}</span>
-                              </div>
+                                <div
+                                  style={{
+                                    width: '100%',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    padding: '6px 9px',
+                                    borderRadius: 8,
+                                    background:
+                                      status === 'known'
+                                        ? 'rgba(34, 197, 94, 0.1)'
+                                        : 'rgba(212, 175, 55, 0.08)',
+                                    border: `1px solid ${
+                                      status === 'known'
+                                        ? 'rgba(74, 222, 128, 0.42)'
+                                        : status === 'needs_wisdom'
+                                          ? 'rgba(239, 68, 68, 0.35)'
+                                          : 'rgba(212, 175, 55, 0.32)'
+                                    }`,
+                                  }}
+                                >
+                                  <SafePortraitImg
+                                    src={assets?.getSpellIconUrl?.(spellId)}
+                                    alt={sp.name}
+                                    size={30}
+                                    accent={schoolMeta.color}
+                                    rounded={5}
+                                  />
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: 4,
+                                      }}
+                                    >
+                                      <strong
+                                        style={{
+                                          fontSize: '0.76rem',
+                                          color: 'var(--text-parchment)',
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                        }}
+                                      >
+                                        {sp.name}
+                                      </strong>
+                                      {status === 'known' ? (
+                                        <Check size={12} color="#4ade80" />
+                                      ) : status === 'needs_wisdom' ||
+                                        status === 'needs_spellbook' ? (
+                                        <Lock size={11} color="#f59e0b" />
+                                      ) : null}
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        fontSize: '0.64rem',
+                                        marginTop: 1,
+                                      }}
+                                    >
+                                      <span style={{ color: schoolMeta.color }}>
+                                        L{sp.tier} · {sp.context === 'combat' ? 'Combat' : 'Adv.'}
+                                      </span>
+                                      <span style={{ color: '#93c5fd', fontWeight: 700 }}>
+                                        {manaCost} MP
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </RichTooltip>
                             );
                           })}
                         </div>
@@ -1059,7 +1290,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     town.tavernHeroTemplateIds.map((tplId) => {
                       const tpl = heroTemplatesById[tplId];
                       if (!tpl) return null;
-                      const blocked = Boolean(visitingHero);
+                      const blocked = Boolean(visitingHero && garrisonHero);
                       const affordable = player.resources.gold >= TAVERN_HERO_COST;
                       return (
                         <div
@@ -1076,6 +1307,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                         >
                           <SafePortraitImg
                             src={assets?.getHeroPortraitUrl?.(tpl.id, tpl.faction)}
+                            fallbackSrc={assets?.getHeroFallbackUrl?.(tpl.id, tpl.faction)}
                             alt={tpl.name}
                             size={54}
                             accent={FACTION_META[tpl.faction].accentHex}
@@ -1093,19 +1325,22 @@ export const TownModal: React.FC<TownModalProps> = ({
                               {tpl.startingStats.power} K:{tpl.startingStats.knowledge}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            className="homm-btn homm-btn-primary"
-                            disabled={blocked || !affordable}
-                            title={
+                          <RichTooltip
+                            content={
                               blocked
-                                ? 'Move the visiting hero out of the town gate first'
-                                : `Hire for ${formatNumber(TAVERN_HERO_COST)} Gold`
+                                ? 'Both town gate and garrison are occupied by heroes'
+                                : `Recruit ${tpl.name} for ${formatNumber(TAVERN_HERO_COST)} Gold`
                             }
-                            onClick={() => onHireHero(tpl.id)}
                           >
-                            Hire ({formatNumber(TAVERN_HERO_COST)}g)
-                          </button>
+                            <button
+                              type="button"
+                              className="homm-btn homm-btn-primary"
+                              disabled={blocked || !affordable}
+                              onClick={() => onHireHero(tpl.id)}
+                            >
+                              Hire ({formatNumber(TAVERN_HERO_COST)}g)
+                            </button>
+                          </RichTooltip>
                         </div>
                       );
                     })

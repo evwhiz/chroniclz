@@ -14,6 +14,7 @@ import type {
   FactionCreatureId,
   FactionId,
   HeroEquipment,
+  HeroState,
   HeroTemporaryBonuses,
   HeroWarMachines,
   MapSizeConfig,
@@ -27,12 +28,22 @@ import type {
   ResourceType,
   RoadType,
   SecondarySkillId,
+  SecondarySkillLevel,
   SkillLevel,
   SpellSchool,
+  SpellTier,
   TerrainType,
 } from './types';
 
 export const GAME_SCHEMA_VERSION = 1;
+
+// -----------------------------------------------------------------------------
+// Branding Constants
+// -----------------------------------------------------------------------------
+
+export const GAME_TITLE = 'Chroniclz';
+export const GAME_SUBTITLE = 'HD Fantasy Strategy';
+export const GAME_TAGLINE = 'Chronicles of Castle & Necropolis';
 
 // -----------------------------------------------------------------------------
 // Core Limits & Economy Constants
@@ -568,6 +579,52 @@ export const SPELL_SCHOOL_META: Record<
   fire: { id: 'fire', label: 'Fire Magic', color: '#fb923c', skillId: 'fire_magic' },
   water: { id: 'water', label: 'Water Magic', color: '#38bdf8', skillId: 'water_magic' },
 };
+
+// -----------------------------------------------------------------------------
+// Canonical Spell Tier Wisdom Requirements
+// -----------------------------------------------------------------------------
+
+export const SPELL_TIER_REQUIRED_WISDOM: Record<
+  SpellTier,
+  SecondarySkillLevel | null
+> = {
+  1: null,
+  2: null,
+  3: 'basic',
+  4: 'advanced',
+  5: 'expert',
+};
+
+const SKILL_LEVEL_RANK: Record<SecondarySkillLevel, number> = {
+  basic: 1,
+  advanced: 2,
+  expert: 3,
+};
+
+export function getRequiredWisdomForSpell(
+  tier: SpellTier
+): SecondarySkillLevel | null {
+  return SPELL_TIER_REQUIRED_WISDOM[tier];
+}
+
+export function formatWisdomRequirement(tier: SpellTier): string {
+  const req = SPELL_TIER_REQUIRED_WISDOM[tier];
+  if (req === null) return 'None (All Heroes)';
+  if (req === 'basic') return 'Basic Wisdom';
+  if (req === 'advanced') return 'Advanced Wisdom';
+  return 'Expert Wisdom';
+}
+
+export function heroMeetsWisdomForSpell(
+  hero: Pick<HeroState, 'secondarySkills'>,
+  tier: SpellTier
+): boolean {
+  const req = SPELL_TIER_REQUIRED_WISDOM[tier];
+  if (req === null) return true;
+  const wisdom = hero.secondarySkills.find((s) => s.skillId === 'wisdom');
+  if (!wisdom) return false;
+  return SKILL_LEVEL_RANK[wisdom.level] >= SKILL_LEVEL_RANK[req];
+}
 
 export const ARTIFACT_SLOTS: readonly ArtifactSlot[] = [
   'helm',

@@ -42,7 +42,7 @@ import type {
   SkillMastery,
   TownState,
 } from '../core';
-import { ARTIFACTS, CREATURES, SECONDARY_SKILLS, getBuildingDef } from '../data';
+import { ARTIFACTS, CREATURES, SECONDARY_SKILLS, SPELLS, getBuildingDef } from '../data';
 
 // -----------------------------------------------------------------------------
 // Deterministic PRNG (Mulberry32 step mutating state.rngState)
@@ -728,15 +728,81 @@ export function isPlayerAllied(
 }
 
 export function getAvailableSpellsForHero(hero: HeroState): Set<string> {
-  const spells = new Set<string>(hero.spellbook);
+  const spells = new Set<string>(hero.hasSpellbook ? hero.spellbook : []);
   for (const art of getEquippedArtifacts(hero)) {
     for (const e of art.effects) {
       if (e.kind === 'grant_spell' && e.spellId) {
         spells.add(e.spellId);
+      } else if (e.kind === 'grant_all_spells_school' && hero.hasSpellbook) {
+        for (const s of Object.values(SPELLS)) {
+          if (!e.school || s.school === e.school) {
+            if (!e.value || s.tier <= e.value || e.value === 1) {
+              spells.add(s.id);
+            }
+          }
+        }
       }
     }
   }
   return spells;
+}
+
+export function heroHasArtifactGrantedSpell(hero: HeroState, spellId: string): boolean {
+  for (const art of getEquippedArtifacts(hero)) {
+    for (const e of art.effects) {
+      if (e.kind === 'grant_spell' && e.spellId === spellId) return true;
+    }
+  }
+  return false;
+}
+
+export type DailyAdventureBuff = 'fly' | 'water_walk';
+
+const dailyAdventureBuffMap = new Map<string, Set<DailyAdventureBuff>>();
+
+export function grantDailyAdventureBuff(
+  state: GameState,
+  heroId: string,
+  buff: DailyAdventureBuff,
+): void {
+  const hero = state.heroes[heroId];
+  if (hero) {
+    if (buff === 'fly') hero.temporaryBonuses.flyActiveToday = true;
+    if (buff === 'water_walk') hero.temporaryBonuses.waterWalkActiveToday = true;
+  }
+  const key = `${state.id}:${heroId}`;
+  let set = dailyAdventureBuffMap.get(key);
+  if (!set) {
+    set = new Set();
+    dailyAdventureBuffMap.set(key, set);
+  }
+  set.add(buff);
+}
+
+export function hasDailyAdventureBuff(
+  state: GameState,
+  heroId: string,
+  buff: DailyAdventureBuff,
+): boolean {
+  const hero = state.heroes[heroId];
+  if (buff === 'fly' && hero) {
+    if (hero.temporaryBonuses.flyActiveToday) return true;
+    if (getEquippedArtifacts(hero).some((a) => a.id === 'angel_wings')) return true;
+  }
+  if (buff === 'water_walk' && hero) {
+    if (hero.temporaryBonuses.waterWalkActiveToday) return true;
+    if (getEquippedArtifacts(hero).some((a) => a.id === 'boots_of_levitation')) return true;
+  }
+  return dailyAdventureBuffMap.get(`${state.id}:${heroId}`)?.has(buff) ?? false;
+}
+
+export function clearDailyAdventureBuffs(state: GameState): void {
+  const prefix = `${state.id}:`;
+  for (const key of Array.from(dailyAdventureBuffMap.keys())) {
+    if (key.startsWith(prefix)) {
+      dailyAdventureBuffMap.delete(key);
+    }
+  }
 }
 
 export function clamp(val: number, min: number, max: number): number {

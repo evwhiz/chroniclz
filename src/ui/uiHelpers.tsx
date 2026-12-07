@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FACTION_META,
   MINE_DAILY_YIELD,
@@ -8,6 +8,7 @@ import {
   createEmptyResources,
   getXpForLevel,
   type ArtifactDefinition,
+  type CreatureAbilityId,
   type CreatureId,
   type FactionId,
   type GameState,
@@ -17,8 +18,10 @@ import {
   type ResourceBundle,
   type ResourceType,
   type SecondarySkillId,
+  type SkillLevel,
   type SkillMastery,
   type SpellDefinition,
+  type SpellTier,
 } from '../core';
 
 // -----------------------------------------------------------------------------
@@ -40,6 +43,180 @@ export function getMonsterQuantityTier(count: number): QuantityTierInfo {
   if (count <= 499) return { label: 'Swarm', range: '250–499' };
   if (count <= 999) return { label: 'Zounds', range: '500–999' };
   return { label: 'Legion', range: '1000+' };
+}
+
+// -----------------------------------------------------------------------------
+// Creature Ability Human-Readable Descriptions (All 30 Abilities)
+// -----------------------------------------------------------------------------
+
+export const CREATURE_ABILITY_INFO: Record<
+  CreatureAbilityId,
+  { name: string; description: string }
+> = {
+  undead: {
+    name: 'Undead',
+    description: 'Immune to Morale, Mind spells, Bless, Curse, and Resurrection; healed by Animate Dead.',
+  },
+  flying: {
+    name: 'Flying',
+    description: 'Flies effortlessly over battlefield obstacles, moats, and castle walls.',
+  },
+  shooter: {
+    name: 'Ranged Shooter',
+    description: 'Fires ranged volleys while no enemy stands adjacent.',
+  },
+  no_melee_penalty: {
+    name: 'No Melee Penalty',
+    description: 'Deals full damage in melee combat despite being a ranged unit.',
+  },
+  no_obstacle_penalty: {
+    name: 'No Obstacle Penalty',
+    description: 'Ranged attacks ignore castle wall obstacle damage reduction.',
+  },
+  no_retaliation: {
+    name: 'No Retaliation',
+    description: 'Enemies cannot retaliate against this creature’s melee strikes.',
+  },
+  extra_retaliation: {
+    name: 'Two Retaliations',
+    description: 'Can retaliate up to twice per combat round.',
+  },
+  unlimited_retaliation: {
+    name: 'Unlimited Retaliations',
+    description: 'Retaliates against every single melee attack received each round.',
+  },
+  double_strike: {
+    name: 'Double Strike',
+    description: 'Strikes twice in melee combat on every attack.',
+  },
+  double_shot: {
+    name: 'Double Shot',
+    description: 'Fires two consecutive ranged volleys per attack.',
+  },
+  jousting: {
+    name: 'Jousting Bonus',
+    description: 'Gains +5% attack damage for every hex traversed before striking.',
+  },
+  immune_to_jousting: {
+    name: 'Immune to Jousting',
+    description: 'Negates enemy Cavalier & Champion jousting charge bonuses.',
+  },
+  archangel_resurrect: {
+    name: 'Resurrect Allies',
+    description: 'Once per battle, permanently resurrects fallen allied creatures.',
+  },
+  morale_aura: {
+    name: 'Morale Aura (+1)',
+    description: 'Grants +1 Morale to all living creatures in its army.',
+  },
+  negative_morale_aura: {
+    name: 'Dread Aura (-1)',
+    description: 'Reduces enemy living creatures’ Morale by -1.',
+  },
+  hates_devils: {
+    name: 'Hates Devils',
+    description: 'Deals 150% damage against Devils and Arch Devils.',
+  },
+  disease: {
+    name: 'Disease',
+    description: '20% chance on hit to afflict living targets with -2 Attack & -2 Defense.',
+  },
+  regenerate_top: {
+    name: 'Regenerate',
+    description: 'Top creature restores full hit points at the start of its turn.',
+  },
+  mana_drain: {
+    name: 'Mana Drain',
+    description: 'Drains 2 Spell Points from the opposing hero at the start of each round.',
+  },
+  life_drain: {
+    name: 'Life Drain',
+    description: 'Drains life from living enemies to heal and resurrect fallen Vampires.',
+  },
+  death_cloud: {
+    name: 'Death Cloud',
+    description: 'Ranged attack unleashes a toxic cloud harming living units on the target & all 6 adjacent hexes.',
+  },
+  curse: {
+    name: 'Curse Strike',
+    description: '20% chance on hit to curse the target, forcing minimum damage.',
+  },
+  death_blow: {
+    name: 'Death Blow',
+    description: '20% chance on hit to inflict devastating double damage.',
+  },
+  aging: {
+    name: 'Aging',
+    description: '20% chance on hit to halve target maximum HP for 3 rounds.',
+  },
+  fear: {
+    name: 'Fear',
+    description: 'Terrifies adjacent living enemies, occasionally causing them to lose their turn.',
+  },
+  dragon_breath: {
+    name: 'Dragon Breath',
+    description: 'Melee breath attack strikes both the target hex and the hex directly behind it.',
+  },
+  magic_immunity: {
+    name: 'Magic Immunity',
+    description: 'Completely immune to all direct and area spells.',
+  },
+  spell_immunity_1_3: {
+    name: 'Spell Immunity (L1–3)',
+    description: 'Immune to all Level 1–3 spells.',
+  },
+  spell_immunity_1_4: {
+    name: 'Spell Immunity (L1–4)',
+    description: 'Immune to all Level 1–4 spells.',
+  },
+  mind_immunity: {
+    name: 'Mind Immunity',
+    description: 'Immune to Mind spells such as Blind, Berserk, Sorrow, and Forgetfulness.',
+  },
+};
+
+// -----------------------------------------------------------------------------
+// Wisdom Requirement Helpers (Aligned with HoMM III Tier 1-5 Rules)
+// -----------------------------------------------------------------------------
+
+export function getRequiredWisdomForTier(tier: SpellTier): SkillLevel | null {
+  if (tier <= 2) return null;
+  if (tier === 3) return 'basic';
+  if (tier === 4) return 'advanced';
+  return 'expert';
+}
+
+export function formatWisdomRequirementLabel(tier: SpellTier): string {
+  const req = getRequiredWisdomForTier(tier);
+  if (!req) return 'None (All Heroes)';
+  if (req === 'basic') return 'Basic Wisdom';
+  if (req === 'advanced') return 'Advanced Wisdom';
+  return 'Expert Wisdom';
+}
+
+export function formatWisdomShortBadge(tier: SpellTier): string {
+  const req = getRequiredWisdomForTier(tier);
+  if (!req) return 'No Wisdom';
+  if (req === 'basic') return 'Basic Wis.';
+  if (req === 'advanced') return 'Adv. Wis.';
+  return 'Exp. Wis.';
+}
+
+export function heroMeetsWisdomTier(
+  hero: HeroState | null | undefined,
+  tier: SpellTier,
+): boolean {
+  const req = getRequiredWisdomForTier(tier);
+  if (!req) return true;
+  if (!hero) return false;
+  const lvl = getHeroSkillMastery(hero, 'wisdom');
+  const rank: Record<SkillMastery, number> = {
+    none: 0,
+    basic: 1,
+    advanced: 2,
+    expert: 3,
+  };
+  return rank[lvl] >= rank[req];
 }
 
 // -----------------------------------------------------------------------------
@@ -360,12 +537,14 @@ export const FactionCrestSvg: React.FC<{
 };
 
 // -----------------------------------------------------------------------------
-// Portrait / Icon Renderer Helper with Safe Fallback
+// Portrait / Icon Renderer Helper with Graceful Illustrated -> Procedural Fallback
 // -----------------------------------------------------------------------------
 
 export interface UiAssetResolver {
   getCreaturePortraitUrl?: (creatureId: CreatureId) => string;
+  getCreatureFallbackUrl?: (creatureId: CreatureId) => string;
   getHeroPortraitUrl?: (templateId: string, faction: FactionId) => string;
+  getHeroFallbackUrl?: (templateId: string, faction: FactionId) => string;
   getArtifactIconUrl?: (artifactId: string) => string;
   getSpellIconUrl?: (spellId: string) => string;
   getBuildingIconUrl?: (buildingId: string, faction: FactionId) => string;
@@ -373,26 +552,42 @@ export interface UiAssetResolver {
 
 export const SafePortraitImg: React.FC<{
   src?: string;
+  fallbackSrc?: string;
   alt: string;
   size: number;
   fallbackLabel?: string;
   accent?: string;
   rounded?: number;
-}> = ({ src, alt, size, fallbackLabel, accent = '#d4af37', rounded = 6 }) => {
-  if (src) {
+}> = ({ src, fallbackSrc, alt, size, fallbackLabel, accent = '#d4af37', rounded = 6 }) => {
+  const [activeSrc, setActiveSrc] = useState<string | undefined>(src);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setActiveSrc(src);
+    setFailed(false);
+  }, [src]);
+
+  if (activeSrc && !failed) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt={alt}
         width={size}
         height={size}
         draggable={false}
+        onError={() => {
+          if (fallbackSrc && activeSrc !== fallbackSrc) {
+            setActiveSrc(fallbackSrc);
+          } else {
+            setFailed(true);
+          }
+        }}
         style={{
           width: size,
           height: size,
           objectFit: 'cover',
           borderRadius: rounded,
-          border: `1px solid ${accent}66`,
+          border: `1px solid ${accent}88`,
           background: '#0d101b',
           flexShrink: 0,
         }}
@@ -421,7 +616,6 @@ export const SafePortraitImg: React.FC<{
         fontSize: Math.max(10, Math.floor(size * 0.36)),
         flexShrink: 0,
       }}
-      title={alt}
     >
       {initials || '?'}
     </div>

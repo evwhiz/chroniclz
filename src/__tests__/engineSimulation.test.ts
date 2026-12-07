@@ -1,18 +1,27 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { NewGameConfig } from '../core';
-import { DAYS_WITHOUT_TOWN_LIMIT, DIFFICULTY_CONFIGS, RESOURCE_SCARCITY_CONFIGS } from '../core';
+import {
+  DAYS_WITHOUT_TOWN_LIMIT,
+  DIFFICULTY_CONFIGS,
+  RESOURCE_SCARCITY_CONFIGS,
+  heroMeetsWisdomForSpell,
+} from '../core';
+import { SPELLS } from '../data';
 import {
   advanceDay,
   buildStructure,
   buySpellbook,
   buyWarMachine,
   canBuildStructure,
+  canHeroLearnSpell,
+  castAdventureSpell,
   clearMemoryPersistenceForTests,
   confirmHotseatHandoff,
   createNewGame,
   deleteSaveSlot,
   endTurn,
   exportSaveJson,
+  getDimensionDoorValidTiles,
   getHallOfFame,
   getMarketplaceRate,
   hireHeroAtTavern,
@@ -20,6 +29,7 @@ import {
   listSaveSlots,
   loadGameFromSlot,
   recordHallOfFameEntry,
+  recruitAllAvailable,
   recruitCreature,
   runAiTurn,
   saveGameToSlot,
@@ -154,23 +164,38 @@ describe('Game Simulation, Town Management, AI & Persistence Engine', () => {
     expect(castleTown.builtToday).toBe(true);
     expect(canBuildStructure(state, castleTown.id, 'marketplace').ok).toBe(false);
 
-    // Advance day -> build Mage Guild 1 -> generates spells & teaches visiting hero
+    // Starting towns pre-build Mage Guild Level 1 with >=1 combat & >=1 adventure spell!
+    expect(castleTown.buildings).toContain('mage_guild_1');
+    expect(castleTown.mageGuildSpells[0].length).toBeGreaterThanOrEqual(2);
+    expect(castleTown.mageGuildSpells[0].some((sid) => SPELLS[sid].context === 'combat')).toBe(true);
+    expect(castleTown.mageGuildSpells[0].some((sid) => SPELLS[sid].context === 'adventure')).toBe(true);
+
+    // Advance day -> buy Spellbook (immediately learns Mage Guild 1 spells!) & build Mage Guild 2
     advanceDay(state);
     const hero0 = state.heroes[p0.heroIds[0]];
     hero0.coord = { ...castleTown.coord };
     castleTown.visitingHeroId = hero0.id;
     hero0.visitingTownId = castleTown.id;
 
-    // Build Mage Guild 1 first (required to buy Spellbook in HoMM III), then buy Spellbook
-    const mgRes = buildStructure(state, castleTown.id, 'mage_guild_1');
-    expect(mgRes.ok).toBe(true);
-    expect(castleTown.mageGuildSpells[0].length).toBeGreaterThan(0);
-
     if (!hero0.hasSpellbook) {
+      expect(canHeroLearnSpell(hero0, SPELLS.magic_arrow).reason).toBe('no_spellbook');
       const sbRes = buySpellbook(state, castleTown.id, hero0.id);
       expect(sbRes.ok).toBe(true);
     }
     expect(hero0.spellbook.length).toBeGreaterThan(0);
+
+    // Wisdom gating: Tier 1-2 allowed without Wisdom, Tier 3-5 gated
+    expect(heroMeetsWisdomForSpell(hero0, 1)).toBe(true);
+    expect(heroMeetsWisdomForSpell(hero0, 2)).toBe(true);
+    const hasWisdom = hero0.secondarySkills.some((s) => s.skillId === 'wisdom');
+    if (!hasWisdom) {
+      expect(canHeroLearnSpell(hero0, SPELLS.fireball).canLearn).toBe(false);
+      expect(canHeroLearnSpell(hero0, SPELLS.fireball).reason).toBe('needs_wisdom');
+    }
+
+    const mg2Res = buildStructure(state, castleTown.id, 'mage_guild_2');
+    expect(mg2Res.ok).toBe(true);
+    expect(castleTown.mageGuildSpells[1].length).toBeGreaterThan(0);
 
     // 2. Recruit Pikemen into visiting hero & upgrade dwelling -> upgrade Pikemen to Halberdiers
     const availPikemen = castleTown.availableCreatures.pikeman ?? 0;
@@ -231,6 +256,24 @@ describe('Game Simulation, Town Management, AI & Persistence Engine', () => {
     const dragonRes = transformSkeletons(state, necroTown.id, 'garrison', dragonSlotIdx);
     expect(dragonRes.ok).toBe(true);
     expect(necroTown.garrisonArmy.some((s) => s?.creatureId === 'bone_dragon' && s.count === 2)).toBe(true);
+
+    // 6. 1-click Recruit All Available recruits remaining troops cleanly
+    castleTown.availableCreatures.halberdier = 4;
+    const allRec = recruitAllAvailable(state, castleTown.id);
+    expect(allRec.ok).toBe(true);
+    expect(allRec.totalRecruited).toBeGreaterThanOrEqual(4);
+
+    // 7. Adventure Spells (View Earth, Visions, Fly, Dimension Door valid tiles)
+    hero0.hasSpellbook = true;
+    hero0.mana = 60;
+    hero0.maxMana = 60;
+    hero0.spellbook.push('view_earth', 'visions', 'fly', 'dimension_door');
+    expect(castAdventureSpell(state, hero0.id, 'view_earth').ok).toBe(true);
+    expect(castAdventureSpell(state, hero0.id, 'visions').ok).toBe(true);
+    expect(hero0.temporaryBonuses.visionsActiveToday).toBe(true);
+    expect(castAdventureSpell(state, hero0.id, 'fly').ok).toBe(true);
+    expect(hero0.temporaryBonuses.flyActiveToday).toBe(true);
+    expect(getDimensionDoorValidTiles(state, hero0.id).length).toBeGreaterThan(0);
   });
 
   it('runs Celestial Heavens AI cleanly across imp, intermediate, and impossible difficulties', () => {
@@ -269,7 +312,9 @@ describe('Game Simulation, Town Management, AI & Persistence Engine', () => {
     await deleteSaveSlot('slot_1');
     expect(await loadGameFromSlot('slot_1')).toBeNull();
 
-    // JSON export/import roundtrip + malformed rejection
+    // JSON export/import roundtrip + Chroniclz branding + malformed rejection
+    const defaultExport = exportSaveJson(state);
+    expect(importSaveJson(defaultExport).meta.name).toContain('Chroniclz');
     const exported = exportSaveJson(state, 'Backup');
     const imported = importSaveJson(exported);
     expect(imported.state.config.seed).toBe(5150);

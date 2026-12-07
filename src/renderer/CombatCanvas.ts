@@ -29,7 +29,11 @@ import type {
   TerrainType,
 } from '../core/types';
 import { COMBAT_GRID_COLS, COMBAT_GRID_ROWS } from '../core/constants';
-import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
+import {
+  SpriteFactory,
+  loadIllustratedTexture,
+  spriteFactory as defaultSpriteFactory,
+} from './spriteFactory';
 import { EffectsManager, type BadgeBurstKind, type ProjectileStyle } from './effects';
 
 // Logical canvas dimensions (clean 16:9-ish tactical staging)
@@ -412,6 +416,8 @@ export interface CombatCanvasCallbacks {
     hex: HexCoord | null,
     attackFromHex?: HexCoord,
     targetUnitId?: string,
+    screenX?: number,
+    screenY?: number,
   ) => void;
   onUnitRightClick?: (unit: CombatUnit) => void;
 }
@@ -419,6 +425,10 @@ export interface CombatCanvasCallbacks {
 export interface CombatUpdateOptions {
   reachableHexes?: HexCoord[];
   spellPreview?: SpellPreviewSpec | null;
+  /** Valid hex coordinates to highlight in pulsing cyan/gold when a combat spell is armed. */
+  validSpellHexes?: HexCoord[];
+  /** Valid unit IDs to highlight with pulsing arcane target rings when a combat spell is armed. */
+  validSpellUnitIds?: string[];
   /** Optional explicit flag whether active unit can currently shoot without melee block. */
   activeUnitCanShoot?: boolean;
   /** Optional explicit flag whether active unit has half-damage range penalty on hovered target. */
@@ -429,6 +439,7 @@ interface RenderedUnit {
   container: Container;
   sprite: Sprite;
   aura: Graphics;
+  hpBar: Graphics;
   pillBg: Graphics;
   pillText: Text;
   baseX: number;
@@ -454,6 +465,7 @@ export class CombatCanvasController {
   private readonly sceneRoot = new Container();
   private readonly backdropSprite = new Sprite();
   private readonly hexGridGraphic = new Graphics();
+  private readonly spellTargetGraphic = new Graphics();
   private readonly overlayGraphic = new Graphics();
   private readonly siegeLayer = new Container();
   private readonly obstacleLayer = new Container();
@@ -464,8 +476,11 @@ export class CombatCanvasController {
   private readonly unitViews = new Map<string, RenderedUnit>();
 
   private combat: CombatState | null = null;
+  private loadedArenaKey: string | null = null;
   private reachableSet = new Set<string>();
   private spellPreview: SpellPreviewSpec | null = null;
+  private validSpellHexes: HexCoord[] = [];
+  private validSpellUnitIdSet = new Set<string>();
   private activeUnitCanShootOverride?: boolean;
   private rangedPenaltyFn?: (hex: HexCoord) => boolean;
 
@@ -539,6 +554,7 @@ export class CombatCanvasController {
     this.backdropSprite.anchor.set(0.5);
     this.unitLayer.sortableChildren = true;
     this.sceneRoot.addChild(this.hexGridGraphic);
+    this.sceneRoot.addChild(this.spellTargetGraphic);
     this.sceneRoot.addChild(this.overlayGraphic);
     this.sceneRoot.addChild(this.siegeLayer);
     this.sceneRoot.addChild(this.obstacleLayer);
@@ -581,9 +597,11 @@ export class CombatCanvasController {
     this.viewH = Math.max(1, viewH);
 
     // Full-bleed edge-to-edge painted battlefield backdrop (zero letterbox bars)
-    const coverScale = Math.max(this.viewW / SCENE_W, this.viewH / SCENE_H);
-    this.backdropSprite.width = SCENE_W * coverScale;
-    this.backdropSprite.height = SCENE_H * coverScale;
+    const texW = Math.max(1, this.backdropSprite.texture?.width || SCENE_W);
+    const texH = Math.max(1, this.backdropSprite.texture?.height || SCENE_H);
+    const coverScale = Math.max(this.viewW / texW, this.viewH / texH);
+    this.backdropSprite.width = texW * coverScale;
+    this.backdropSprite.height = texH * coverScale;
     this.backdropSprite.position.set(this.viewW / 2, this.viewH / 2);
 
     // 15x11 hex grid, siege walls, and units cleanly contained inside viewport
@@ -603,6 +621,8 @@ export class CombatCanvasController {
     this.combat = combat;
     this.reachableSet = new Set((options.reachableHexes ?? []).map(hexKey));
     this.spellPreview = options.spellPreview ?? null;
+    this.validSpellHexes = options.validSpellHexes ?? [];
+    this.validSpellUnitIdSet = new Set(options.validSpellUnitIds ?? []);
     this.activeUnitCanShootOverride = options.activeUnitCanShoot;
     this.rangedPenaltyFn = options.rangedPenaltyAtHex;
 
@@ -841,9 +861,31 @@ export class CombatCanvasController {
       for (let col = 0; col < COMBAT_GRID_COLS; col++) {
         const { x, y } = hexToPixel({ col, row });
         this.drawHexPolygon(this.hexGridGraphic, x, y, HEX_RADIUS - 1);
-        this.hexGridGraphic.stroke({ width: 1.2, color: 0xf8fafc, alpha: 0.16 });
+        this.hexGridGraphic
+          .fill({ color: 0x070a12, alpha: 0.08 })
+          .stroke({ width: 1.15, color: 0xd4af37, alpha: 0.22 });
       }
     }
+  }
+
+  private resolveArenaAssetUrl(combat: CombatState): string | null {
+    if (combat.siege) {
+      return combat.siege.townFaction === 'necropolis'
+        ? '/assets/arenas/arena_siege_necropolis.png'
+        : '/assets/arenas/arena_siege_castle.png';
+    }
+    if (combat.terrain === 'water') return null;
+    if (
+      combat.terrain === 'subterranean' ||
+      combat.terrain === 'lava' ||
+      combat.terrain === 'rock'
+    ) {
+      return '/assets/arenas/arena_underground.png';
+    }
+    if (combat.terrain === 'dirt' || combat.terrain === 'swamp') {
+      return '/assets/arenas/arena_cursed.png';
+    }
+    return '/assets/arenas/arena_grass.png';
   }
 
   private syncScene(): void {
@@ -852,8 +894,23 @@ export class CombatCanvasController {
 
     const isNecroSiege = combat.siege?.townFaction === 'necropolis';
     const theme = getBackdropTheme(combat.terrain, isNecroSiege);
-    this.backdropSprite.texture = getCombatBackdropTexture(theme);
-    this.updateSceneFit(this.viewW, this.viewH);
+    const arenaUrl = this.resolveArenaAssetUrl(combat);
+    const arenaKey = arenaUrl ?? `proc:${theme}`;
+
+    if (this.loadedArenaKey !== arenaKey) {
+      this.loadedArenaKey = arenaKey;
+      this.backdropSprite.texture = getCombatBackdropTexture(theme);
+      this.updateSceneFit(this.viewW, this.viewH);
+      if (arenaUrl) {
+        void loadIllustratedTexture(arenaUrl, () => getCombatBackdropTexture(theme)).then(
+          (tex) => {
+            if (this.destroyed || !this.mounted || this.loadedArenaKey !== arenaKey) return;
+            this.backdropSprite.texture = tex;
+            this.updateSceneFit(this.viewW, this.viewH);
+          },
+        );
+      }
+    }
 
     this.effects.setAmbientEnvironment(
       theme === 'necropolis' ? 'combat_necropolis' : 'combat_castle',
@@ -864,6 +921,7 @@ export class CombatCanvasController {
     this.syncSiegeStructures();
     this.syncObstacles();
     this.syncUnits();
+    this.redrawSpellTargetHighlights();
     this.redrawTacticalOverlays();
     this.redrawCursor();
   }
@@ -1037,9 +1095,10 @@ export class CombatCanvasController {
         const container = new Container();
         const aura = new Graphics();
         const sprite = new Sprite(tex);
-        sprite.anchor.set(0.5, 0.85);
-        sprite.scale.set(0.48);
+        sprite.anchor.set(0.5, 0.86);
+        sprite.scale.set(0.42);
 
+        const hpBar = new Graphics();
         const pillBg = new Graphics();
         const pillText = new Text({
           text: String(unit.count),
@@ -1047,18 +1106,19 @@ export class CombatCanvasController {
             fontFamily: 'Inter, sans-serif',
             fontSize: 12,
             fontWeight: '800',
-            fill: '#ffffff',
+            fill: '#fef9c3',
           }),
         });
         pillText.anchor.set(0.5);
 
         container.addChild(aura);
         container.addChild(sprite);
+        container.addChild(hpBar);
         container.addChild(pillBg);
         container.addChild(pillText);
         this.unitLayer.addChild(container);
 
-        view = { container, sprite, aura, pillBg, pillText, baseX: cx, baseY: cy, unit };
+        view = { container, sprite, aura, hpBar, pillBg, pillText, baseX: cx, baseY: cy, unit };
         this.unitViews.set(unit.id, view);
       } else {
         view.unit = unit;
@@ -1071,12 +1131,13 @@ export class CombatCanvasController {
       view.container.position.set(cx, cy);
       view.container.zIndex = Math.round(cy * 10) + (unit.id === this.combat.activeUnitId ? 5 : 0);
 
-      // Draw buff/debuff + active spotlight aura ring
+      // Draw buff/debuff + active spotlight + valid spell target aura ring
       view.aura.clear();
       const isActive = unit.id === this.combat.activeUnitId;
+      const isSpellTarget = this.validSpellUnitIdSet.has(unit.id);
       const hasBuff = unit.statusEffects.some((s) => POSITIVE_STATUSES.has(s.type));
       const hasDebuff = unit.statusEffects.some((s) => !POSITIVE_STATUSES.has(s.type));
-      const rx = tailPx ? 46 : 26;
+      const rx = tailPx ? 48 : 28;
       const ry = 13;
 
       if (isActive) {
@@ -1085,6 +1146,12 @@ export class CombatCanvasController {
           .fill({ color: 0xfde047, alpha: 0.24 })
           .stroke({ width: 3, color: 0xfde047, alpha: 0.95 });
       }
+      if (isSpellTarget) {
+        view.aura
+          .ellipse(0, 6, rx + 7, ry + 4)
+          .fill({ color: 0x38bdf8, alpha: 0.2 })
+          .stroke({ width: 2.6, color: 0x67e8f9, alpha: 0.96 });
+      }
       if (hasBuff) {
         view.aura.ellipse(0, 6, rx, ry).stroke({ width: 2.4, color: 0x38bdf8, alpha: 0.9 });
       }
@@ -1092,19 +1159,44 @@ export class CombatCanvasController {
         view.aura.ellipse(0, 6, rx - 3, ry - 2).stroke({ width: 2.2, color: 0xc084fc, alpha: 0.9 });
       }
 
-      // Stack count pill badge
+      // Sleek concept-art Unit HP Micro-Bar beneath each creature
+      const hpRatio = Math.max(0, Math.min(1, unit.currentHp / Math.max(1, unit.maxHp)));
+      const barW = tailPx ? 54 : 38;
+      const barH = 5;
+      const barX = -barW / 2;
+      const barY = 18;
+      const barColor =
+        unit.side === 'attacker'
+          ? hpRatio > 0.45
+            ? 0x4ade80
+            : 0xfacc15
+          : hpRatio > 0.45
+            ? 0xef4444
+            : 0xf97316;
+      view.hpBar.clear();
+      view.hpBar
+        .roundRect(barX - 1, barY - 1, barW + 2, barH + 2, 2.5)
+        .fill({ color: 0x090b12, alpha: 0.92 })
+        .stroke({ width: 1, color: 0x8f7438, alpha: 0.72 });
+      if (hpRatio > 0) {
+        view.hpBar
+          .roundRect(barX, barY, Math.max(3, barW * hpRatio), barH, 2)
+          .fill({ color: barColor, alpha: 0.95 });
+      }
+
+      // Gilded stack count pill badge
       const countStr = String(unit.count);
       view.pillText.text = countStr;
       const pillW = Math.max(28, countStr.length * 8.5 + 12);
       const pillH = 18;
-      const pillX = unit.side === 'attacker' ? -rx * 0.55 - pillW / 2 : rx * 0.55 - pillW / 2;
-      const pillY = 6;
+      const pillX = unit.side === 'attacker' ? -rx * 0.62 - pillW / 2 : rx * 0.62 - pillW / 2;
+      const pillY = 1;
 
       view.pillBg.clear();
       view.pillBg
-        .roundRect(pillX, pillY, pillW, pillH, 9)
-        .fill({ color: unit.side === 'attacker' ? 0x1d4ed8 : 0x991b1b, alpha: 0.94 })
-        .stroke({ width: 1.5, color: isActive ? 0xfde047 : 0xe2e8f0, alpha: 0.9 });
+        .roundRect(pillX, pillY, pillW, pillH, 6)
+        .fill({ color: unit.side === 'attacker' ? 0x172554 : 0x450a0a, alpha: 0.95 })
+        .stroke({ width: 1.6, color: isActive ? 0xfde047 : 0xd4af37, alpha: 0.95 });
       view.pillText.position.set(pillX + pillW / 2, pillY + pillH / 2);
     }
 
@@ -1113,6 +1205,20 @@ export class CombatCanvasController {
         view.container.destroy({ children: true });
         this.unitViews.delete(id);
       }
+    }
+  }
+
+  private redrawSpellTargetHighlights(): void {
+    this.spellTargetGraphic.clear();
+    if (!this.combat || !this.spellPreview) return;
+
+    // Highlight every valid spell target hex in luminous arcane cyan/gold
+    for (const h of this.validSpellHexes) {
+      const p = hexToPixel(h);
+      this.drawHexPolygon(this.spellTargetGraphic, p.x, p.y, HEX_RADIUS - 2);
+      this.spellTargetGraphic
+        .fill({ color: 0x38bdf8, alpha: 0.18 })
+        .stroke({ width: 1.9, color: 0x67e8f9, alpha: 0.82 });
     }
   }
 
@@ -1299,7 +1405,12 @@ export class CombatCanvasController {
     };
   }
 
-  private updateHoverAt(sceneX: number, sceneY: number): void {
+  private updateHoverAt(
+    sceneX: number,
+    sceneY: number,
+    clientX?: number,
+    clientY?: number,
+  ): void {
     const hex = pixelToHex(sceneX, sceneY);
     this.hoveredHex = hex;
     this.hoveredApproachHex = undefined;
@@ -1329,17 +1440,19 @@ export class CombatCanvasController {
       this.hoveredHex,
       this.hoveredApproachHex,
       this.hoveredTargetUnitId,
+      clientX,
+      clientY,
     );
   }
 
   private handlePointerMove(e: PointerEvent): void {
     const pt = this.clientToScene(e.clientX, e.clientY);
-    this.updateHoverAt(pt.x, pt.y);
+    this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
   }
 
   private handlePointerDown(e: PointerEvent): void {
     const pt = this.clientToScene(e.clientX, e.clientY);
-    this.updateHoverAt(pt.x, pt.y);
+    this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
     if (!this.hoveredHex) return;
 
     if (e.button === 2) {
@@ -1363,12 +1476,16 @@ export class CombatCanvasController {
     this.hoveredTargetUnitId = undefined;
     this.redrawTacticalOverlays();
     this.redrawCursor();
-    this.callbacks.onHexHover?.(null);
+    this.callbacks.onHexHover?.(null, undefined, undefined, 0, 0);
   }
 
   private tick(dt: number): void {
     if (this.destroyed) return;
     this.animTime += dt;
+
+    if (this.spellPreview && this.validSpellHexes.length > 0) {
+      this.spellTargetGraphic.alpha = 0.65 + 0.35 * Math.sin(this.animTime * 4.8);
+    }
 
     // Gentle idle breathing & hovering animation on every creature stack
     let idx = 0;
@@ -1379,7 +1496,7 @@ export class CombatCanvasController {
         view.container.position.set(override.x, override.y);
       } else {
         const breath = 1 + Math.sin(this.animTime * 2.6 + idx * 0.9) * 0.028;
-        view.sprite.scale.set(0.48, 0.48 * breath);
+        view.sprite.scale.set(0.42, 0.42 * breath);
         const isFlyer =
           view.unit.creatureId.includes('angel') ||
           view.unit.creatureId.includes('griffin') ||

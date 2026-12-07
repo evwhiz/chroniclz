@@ -35,6 +35,7 @@ import {
   OBSERVATION_TOWER_RADIUS,
   applyViewAir,
   applyViewEarth,
+  isTileExplored,
   revealRadius,
   updateFogOfWar,
 } from '../map';
@@ -47,6 +48,7 @@ import {
   findAdjacentWaterCoord,
   findOpenArtifactSlot,
   getArmyStrength,
+  getAvailableSpellsForHero,
   getHeroAtCoord,
   getHeroEffectiveStats,
   getHeroMaxMana,
@@ -58,6 +60,9 @@ import {
   getObjectAtCoord,
   getPlayerById,
   getTownAtCoord,
+  grantDailyAdventureBuff,
+  hasDailyAdventureBuff,
+  heroHasArtifactGrantedSpell,
   isPlayerAllied,
   makeArmyFromSlots,
   nextInt,
@@ -72,7 +77,7 @@ import {
   stepAutoCombat,
   type CombatFinishResult,
 } from './combatEngine';
-import { swapArmySlots, teachTownSpellsToHero } from './townEngine';
+import { canHeroLearnSpell, swapArmySlots, teachTownSpellsToHero } from './townEngine';
 
 // -----------------------------------------------------------------------------
 // Result & Modal Prompt Contracts
@@ -195,7 +200,9 @@ export function stepHero(
   const targetHero = getHeroAtCoord(state, nextCoord, hero.id);
   const targetTown = getTownAtCoord(state, nextCoord);
 
-  // Check Boat embarkation / disembarkation
+  // Check Boat embarkation / disembarkation (or Water Walk / Fly buffs)
+  const canFly = hasDailyAdventureBuff(state, hero.id, 'fly');
+  const canWaterWalk = hasDailyAdventureBuff(state, hero.id, 'water_walk');
   const targetIsWater = targetTile.terrain === 'water';
   if (!hero.inBoat && targetIsWater) {
     if (targetObj?.type === 'boat' && !targetObj.data.boatHeroId) {
@@ -218,7 +225,9 @@ export function stepHero(
         sfx: 'boat_sail',
       };
     }
-    return { ok: false, message: 'Cannot walk on water without a boat.', stepsMoved: 0, sfx: 'error' };
+    if (!canWaterWalk && !canFly) {
+      return { ok: false, message: 'Cannot walk on water without a boat.', stepsMoved: 0, sfx: 'error' };
+    }
   }
 
   if (hero.inBoat && !targetIsWater) {
@@ -281,7 +290,7 @@ export function stepHero(
     );
   }
 
-  if (!targetTile.passable && !targetObj && !targetTown && !targetHero) {
+  if (!targetTile.passable && !targetObj && !targetTown && !targetHero && !canFly) {
     return { ok: false, message: 'Tile is impassable.', stepsMoved: 0, sfx: 'error' };
   }
 
@@ -808,23 +817,27 @@ export function interactWithObject(
     case 'shrine_1':
     case 'shrine_2':
     case 'shrine_3': {
-      const tier = obj.type === 'shrine_3' ? 3 : obj.type === 'shrine_2' ? 2 : 1;
       const spellId = obj.data.spellId;
-      if (!spellId || !SPELLS[spellId]) {
+      const spellDef = spellId ? SPELLS[spellId] : undefined;
+      if (!spellId || !spellDef) {
         return { ok: true, message: 'The shrine is silent.', stepsMoved: 0 };
       }
-      if (!hero.hasSpellbook) {
-        return { ok: true, message: `${hero.name} needs a Spellbook to learn ${SPELLS[spellId].name}.`, stepsMoved: 0 };
-      }
-      if (tier >= 3 && !getHeroSkillLevel(hero, 'wisdom')) {
-        return { ok: true, message: `${hero.name} needs Wisdom to learn ${SPELLS[spellId].name}.`, stepsMoved: 0 };
-      }
-      if (!hero.spellbook.includes(spellId)) {
+      const check = canHeroLearnSpell(hero, spellDef);
+      if (check.canLearn) {
         hero.spellbook.push(spellId);
-        addLogEntry(state, `${hero.name} learned ${SPELLS[spellId].name} at ${obj.name}.`, 'hero', player.id);
-        return { ok: true, message: `Learned ${SPELLS[spellId].name}!`, stepsMoved: 0, sfx: 'spell_buff' };
+        addLogEntry(state, `${hero.name} learned ${spellDef.name} at ${obj.name}.`, 'hero', player.id);
+        return { ok: true, message: `Learned ${spellDef.name}!`, stepsMoved: 0, sfx: 'spell_buff' };
       }
-      return { ok: true, message: `${hero.name} already knows ${SPELLS[spellId].name}.`, stepsMoved: 0 };
+      if (check.reason === 'no_spellbook') {
+        return { ok: true, message: `${hero.name} needs a Spellbook to learn ${spellDef.name}.`, stepsMoved: 0 };
+      }
+      if (check.reason === 'needs_wisdom') {
+        const req = check.requiredWisdom
+          ? `${check.requiredWisdom[0].toUpperCase()}${check.requiredWisdom.slice(1)} Wisdom`
+          : 'Wisdom';
+        return { ok: true, message: `${hero.name} needs ${req} to learn ${spellDef.name}.`, stepsMoved: 0 };
+      }
+      return { ok: true, message: `${hero.name} already knows ${spellDef.name}.`, stepsMoved: 0 };
     }
 
     // --- Witch Hut ---
@@ -1693,6 +1706,51 @@ export function digForGrail(
 // Adventure Spells (Dimension Door, Town Portal, Fly, Water Walk, Summon Boat, View Air/Earth)
 // -----------------------------------------------------------------------------
 
+export function getDimensionDoorValidTiles(
+  state: GameState,
+  heroId: string,
+): MapCoord[] {
+  const hero = state.heroes[heroId];
+  if (!hero || !hero.alive) return [];
+
+  const spell = SPELLS['dimension_door'];
+  const mastery = spell
+    ? getHeroSkillMastery(hero, SPELL_SCHOOL_META[spell.school].skillId)
+    : 'none';
+  const maxRange = mastery === 'expert' ? 8 : mastery === 'advanced' ? 7 : 6;
+  const player = getPlayerById(state, hero.ownerId);
+
+  const layer = hero.coord.layer;
+  const layerTiles = state.map.layers[layer];
+  if (!layerTiles) return [];
+
+  const minX = Math.max(0, hero.coord.x - maxRange);
+  const maxX = Math.min(state.map.width - 1, hero.coord.x + maxRange);
+  const minY = Math.max(0, hero.coord.y - maxRange);
+  const maxY = Math.min(state.map.height - 1, hero.coord.y + maxRange);
+
+  const valid: MapCoord[] = [];
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (x === hero.coord.x && y === hero.coord.y) continue;
+      if (Math.hypot(x - hero.coord.x, y - hero.coord.y) > maxRange) continue;
+      const tile = layerTiles[y]?.[x];
+      if (!tile || !tile.passable || tile.terrain === 'water' || tile.terrain === 'rock') continue;
+      const coord: MapCoord = { x, y, layer };
+      if (player && player.type === 'human' && !isTileExplored(state.map, player.visibility, coord)) {
+        continue;
+      }
+      if (getHeroAtCoord(state, coord, hero.id)) continue;
+      const obj = getObjectAtCoord(state, coord);
+      if (obj && (obj.type === 'border_guard' || obj.type === 'neutral_stack' || obj.type === 'town')) {
+        continue;
+      }
+      valid.push(coord);
+    }
+  }
+  return valid;
+}
+
 export function castAdventureSpell(
   state: GameState,
   heroId: string,
@@ -1707,7 +1765,15 @@ export function castAdventureSpell(
   if (!spell || spell.context !== 'adventure') {
     return { ok: false, message: 'Not an adventure map spell.', stepsMoved: 0, sfx: 'error' };
   }
-  if (!hero.spellbook.includes(spellId)) {
+  if (!hero.hasSpellbook && !heroHasArtifactGrantedSpell(hero, spellId)) {
+    return {
+      ok: false,
+      message: `${hero.name} needs a Spellbook to cast ${spell.name}. Purchase one at a Mage Guild.`,
+      stepsMoved: 0,
+      sfx: 'error',
+    };
+  }
+  if (!getAvailableSpellsForHero(hero).has(spellId)) {
     return { ok: false, message: `${hero.name} does not know ${spell.name}.`, stepsMoved: 0, sfx: 'error' };
   }
 
@@ -1730,8 +1796,22 @@ export function castAdventureSpell(
         return { ok: false, message: `Destination exceeds Dimension Door range (${maxRange} tiles).`, stepsMoved: 0, sfx: 'error' };
       }
       const tile = state.map.layers[dest.layer]?.[dest.y]?.[dest.x];
-      if (!tile || !tile.passable || tile.terrain === 'water') {
+      if (!tile || !tile.passable || tile.terrain === 'water' || tile.terrain === 'rock') {
         return { ok: false, message: 'Destination tile must be passable land.', stepsMoved: 0, sfx: 'error' };
+      }
+      if (getHeroAtCoord(state, dest, hero.id)) {
+        return { ok: false, message: 'Cannot teleport onto a tile occupied by another hero.', stepsMoved: 0, sfx: 'error' };
+      }
+      const maxCastsPerDay =
+        mastery === 'expert' ? 4 : mastery === 'advanced' ? 3 : mastery === 'basic' ? 2 : 1;
+      const castsSoFar = hero.temporaryBonuses.dimensionDoorCastsToday ?? 0;
+      if (castsSoFar >= maxCastsPerDay) {
+        return {
+          ok: false,
+          message: `${hero.name} has already used Dimension Door ${maxCastsPerDay} time(s) today.`,
+          stepsMoved: 0,
+          sfx: 'error',
+        };
       }
       const moveCost = mastery === 'expert' ? 200 : 300;
       if (hero.movement < moveCost) {
@@ -1739,10 +1819,16 @@ export function castAdventureSpell(
       }
       hero.mana -= scale.manaCost;
       hero.movement -= moveCost;
+      hero.temporaryBonuses.dimensionDoorCastsToday = castsSoFar + 1;
       leaveCurrentTown(state, hero);
       hero.coord = { ...dest };
       updateFogOfWar(state, hero.ownerId);
       addLogEntry(state, `${hero.name} cast Dimension Door!`, 'hero', hero.ownerId);
+      const landedObj = getObjectAtCoord(state, dest);
+      if (landedObj && landedObj.type !== 'neutral_stack' && landedObj.type !== 'border_guard') {
+        const res = interactWithObject(state, hero, landedObj);
+        return { ...res, stepsMoved: 1, sfx: 'portal' };
+      }
       return { ok: true, message: 'Teleported via Dimension Door!', stepsMoved: 1, sfx: 'portal' };
     }
 
@@ -1789,12 +1875,17 @@ export function castAdventureSpell(
     case 'fly':
     case 'water_walk': {
       hero.mana -= scale.manaCost;
+      grantDailyAdventureBuff(state, hero.id, spellId);
       const bonus = mastery === 'expert' ? 600 : mastery === 'advanced' ? 450 : 300;
       hero.movement += bonus;
-      addLogEntry(state, `${hero.name} cast ${spell.name} (+${bonus} swift movement).`, 'hero', hero.ownerId);
+      const desc =
+        spellId === 'fly'
+          ? `${hero.name} can now fly over terrain obstacles today (+${bonus} movement).`
+          : `${hero.name} can now walk across water today (+${bonus} movement).`;
+      addLogEntry(state, desc, 'hero', hero.ownerId);
       return {
         ok: true,
-        message: `${spell.name} active (+${bonus} movement)!`,
+        message: desc,
         stepsMoved: 0,
         sfx: 'spell_buff',
       };
@@ -1803,7 +1894,13 @@ export function castAdventureSpell(
     case 'summon_boat': {
       const waterCoord = findAdjacentWaterCoord(state, hero.coord);
       if (!waterCoord) {
-        return { ok: false, message: 'Stand adjacent to water to cast Summon Boat.', stepsMoved: 0, sfx: 'error' };
+        return { ok: false, message: 'Stand adjacent to coastal water to cast Summon Boat.', stepsMoved: 0, sfx: 'error' };
+      }
+      const existingAtShore = Object.values(state.map.objects).find(
+        (o) => o.type === 'boat' && !o.consumed && coordsEqual(o.coord, waterCoord),
+      );
+      if (existingAtShore) {
+        return { ok: false, message: 'A boat is already waiting at the adjacent shore.', stepsMoved: 0, sfx: 'error' };
       }
       hero.mana -= scale.manaCost;
       const emptyBoat = Object.values(state.map.objects).find(
@@ -1828,6 +1925,7 @@ export function castAdventureSpell(
         const wt = state.map.layers[waterCoord.layer]?.[waterCoord.y]?.[waterCoord.x];
         if (wt) wt.objectId = boatId;
       }
+      addLogEntry(state, `${hero.name} summoned a Boat to the shore.`, 'hero', hero.ownerId);
       return { ok: true, message: 'Summoned a Boat to the nearby shore!', stepsMoved: 0, sfx: 'boat_sail' };
     }
 
@@ -1835,12 +1933,15 @@ export function castAdventureSpell(
       hero.mana -= scale.manaCost;
       const view = applyViewAir(state, hero.ownerId, mastery);
       const revealed = view.markers.map((m) => ({ label: m.label, coord: m.coord }));
+      const msg = `View Air revealed ${revealed.length} location(s) (artifacts${mastery === 'advanced' || mastery === 'expert' ? ', heroes' : ''}${mastery === 'expert' ? ', towns' : ''}) on the map!`;
+      addLogEntry(state, `${hero.name}: ${msg}`, 'hero', hero.ownerId);
       return {
         ok: true,
-        message: `View Air revealed ${revealed.length} locations!`,
+        message: msg,
         stepsMoved: 0,
         sfx: 'spell_buff',
         revealedLocations: revealed,
+        prompt: { kind: 'info', title: 'View Air', message: msg },
       };
     }
 
@@ -1848,12 +1949,110 @@ export function castAdventureSpell(
       hero.mana -= scale.manaCost;
       const view = applyViewEarth(state, hero.ownerId, mastery);
       const revealed = view.markers.map((m) => ({ label: m.label, coord: m.coord }));
+      const msg = `View Earth revealed ${revealed.length} mine(s) & resource pile(s)${view.revealedFullTerrain ? ' plus the full world terrain' : ''} on the map!`;
+      addLogEntry(state, `${hero.name}: ${msg}`, 'hero', hero.ownerId);
       return {
         ok: true,
-        message: `View Earth revealed ${revealed.length} mines & resources!`,
+        message: msg,
         stepsMoved: 0,
         sfx: 'spell_buff',
         revealedLocations: revealed,
+        prompt: { kind: 'info', title: 'View Earth', message: msg },
+      };
+    }
+
+    case 'visions': {
+      hero.mana -= scale.manaCost;
+      hero.temporaryBonuses.visionsActiveToday = true;
+      const stats = getHeroEffectiveStats(hero);
+      const radius = Math.max(
+        3,
+        stats.power * (mastery === 'expert' ? 3 : mastery === 'advanced' ? 2 : 1),
+      );
+      const player = getPlayerById(state, hero.ownerId);
+      if (player) {
+        revealRadius(player.visibility, state.map.width, state.map.height, hero.coord, Math.min(radius, 12), 1);
+      }
+      const sightings: Array<{ label: string; coord: MapCoord }> = [];
+      for (const obj of Object.values(state.map.objects)) {
+        if (obj.consumed || obj.type !== 'neutral_stack' || obj.coord.layer !== hero.coord.layer) {
+          continue;
+        }
+        const dist = Math.hypot(obj.coord.x - hero.coord.x, obj.coord.y - hero.coord.y);
+        if (dist > radius) continue;
+        const cid = obj.data.creatureId ?? 'pikeman';
+        const cnt = obj.data.stackCount ?? 10;
+        const def = CREATURES[cid];
+        const dip = evaluateDiplomacy(state, hero, obj);
+        const attitude =
+          dip.outcome === 'join_free'
+            ? 'will join for free'
+            : dip.outcome === 'join_gold'
+              ? `may join for ${dip.costGold}g`
+              : dip.outcome === 'flee'
+                ? 'will likely flee'
+                : 'will fight';
+        sightings.push({
+          label: `${cnt} ${def?.pluralName ?? cid} (${attitude})`,
+          coord: obj.coord,
+        });
+      }
+      const summary =
+        sightings.length > 0
+          ? `Visions (radius ${radius}): ${sightings.slice(0, 5).map((s) => s.label).join('; ')}.`
+          : `Visions active (radius ${radius}): no neutral stacks detected nearby.`;
+      addLogEntry(state, `${hero.name}: ${summary}`, 'hero', hero.ownerId);
+      return {
+        ok: true,
+        message: summary,
+        stepsMoved: 0,
+        sfx: 'spell_buff',
+        revealedLocations: sightings,
+        prompt: { kind: 'info', title: 'Visions', message: summary },
+      };
+    }
+
+    case 'scuttle_boat': {
+      const range = mastery === 'expert' ? 12 : mastery === 'advanced' ? 6 : 2;
+      const targetBoat = Object.values(state.map.objects)
+        .filter(
+          (o) =>
+            o.type === 'boat' &&
+            !o.consumed &&
+            !o.data.boatHeroId &&
+            o.coord.layer === hero.coord.layer &&
+            Math.hypot(o.coord.x - hero.coord.x, o.coord.y - hero.coord.y) <= range,
+        )
+        .sort(
+          (a, b) =>
+            Math.hypot(a.coord.x - hero.coord.x, a.coord.y - hero.coord.y) -
+            Math.hypot(b.coord.x - hero.coord.x, b.coord.y - hero.coord.y),
+        )[0];
+      if (!targetBoat) {
+        return {
+          ok: false,
+          message: `No unoccupied boat within ${range} tiles to scuttle.`,
+          stepsMoved: 0,
+          sfx: 'error',
+        };
+      }
+      hero.mana -= scale.manaCost;
+      consumeMapObject(state, targetBoat);
+      addLogEntry(state, `${hero.name} scuttled a Boat at (${targetBoat.coord.x}, ${targetBoat.coord.y}).`, 'hero', hero.ownerId);
+      return { ok: true, message: 'Scuttled the unoccupied Boat!', stepsMoved: 0, sfx: 'boat_sail' };
+    }
+
+    case 'disguise': {
+      hero.mana -= scale.manaCost;
+      hero.temporaryBonuses.disguiseActiveToday = true;
+      const msg = `${hero.name}'s army is disguised from enemy scouts until tomorrow!`;
+      addLogEntry(state, msg, 'hero', hero.ownerId);
+      return {
+        ok: true,
+        message: msg,
+        stepsMoved: 0,
+        sfx: 'spell_buff',
+        prompt: { kind: 'info', title: 'Disguise', message: msg },
       };
     }
 

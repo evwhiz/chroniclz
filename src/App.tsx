@@ -3,22 +3,27 @@ import './ui/ui.css';
 import {
   DIFFICULTY_CONFIGS,
   RESOURCE_SCARCITY_CONFIGS,
+  type AdventureObject,
   type ArtifactSlot,
   type AudioSettings,
   type BuildingId,
   type CreatureId,
   type GameState,
   type HallOfFameEntry,
+  type HeroState,
   type HexCoord,
   type MapCoord,
   type MapLayer,
+  type MapTile,
   type MusicMood,
   type NewGameConfig,
+  type PlayerState,
   type ResourceType,
   type SaveSlotMeta,
   type SecondarySkillId,
   type SfxName,
   type SpellId,
+  type TownState,
   type WarMachineType,
 } from './core';
 import {
@@ -47,9 +52,12 @@ import {
   equipArtifact,
   evaluateVictory,
   exportSaveJson,
+  getCombatAttackHoverPreview,
+  getDimensionDoorValidTiles,
   getHallOfFame,
   getMarketplaceRate,
   getReachableHexes,
+  getValidCombatSpellTargets,
   hireHeroAtTavern,
   importSaveJson,
   interactWithObject,
@@ -58,6 +66,7 @@ import {
   moveHeroAlongPath,
   performCombatAction,
   recordVictoryToHallOfFame,
+  recruitAllAvailable,
   recruitCreature,
   resolveChestChoice,
   resolveDiplomacyChoice,
@@ -83,6 +92,8 @@ import {
   getArtifactIconUrl,
   getBuildingIconUrl,
   getCreaturePortraitUrl,
+  getFallbackCreaturePortraitUrl,
+  getFallbackHeroPortraitUrl,
   getHeroPortraitUrl,
   getSpellIconUrl,
   minimapClientToTile,
@@ -92,9 +103,11 @@ import {
 } from './renderer';
 import { audioEngine, ALL_SFX_NAMES } from './audio';
 import {
+  AdventureHoverTooltipBody,
   AdventureHud,
   CombatOverlay,
   DiplomacyModal,
+  FloatingTooltipCard,
   HallOfFameModal,
   HeroModal,
   HotseatHandoffModal,
@@ -113,6 +126,7 @@ import {
   VictoryDefeatModal,
   getSpellMasteryForHero,
   useHotkeys,
+  type CombatHoverPreviewState,
   type InspectTooltipData,
   type TownTabId,
   type UiAssetResolver,
@@ -138,6 +152,16 @@ function mapBuildingToTownTab(buildingId: BuildingId): TownTabId {
   return 'build';
 }
 
+interface AdventureHoverState {
+  screenX: number;
+  screenY: number;
+  tile: MapTile;
+  object: AdventureObject | null;
+  hero: HeroState | null;
+  town: TownState | null;
+  owner: PlayerState | null;
+}
+
 export function App(): React.ReactElement {
   // Core GameState (mutable engine state wrapped with revision counter for React sync)
   const gameRef = useRef<GameState | null>(null);
@@ -148,6 +172,7 @@ export function App(): React.ReactElement {
   const [currentLayer, setCurrentLayer] = useState<MapLayer>(0);
   const [openTownId, setOpenTownId] = useState<string | null>(null);
   const [townTab, setTownTab] = useState<TownTabId>('build');
+  const [townNotice, setTownNotice] = useState<string | null>(null);
   const [openHeroId, setOpenHeroId] = useState<string | null>(null);
   const [spellbookOpen, setSpellbookOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -158,8 +183,45 @@ export function App(): React.ReactElement {
   const [townPortalOpen, setTownPortalOpen] = useState(false);
   const [pendingDimensionDoor, setPendingDimensionDoor] = useState(false);
   const [selectedCombatSpellId, setSelectedCombatSpellId] = useState<SpellId | null>(null);
+  const [combatToast, setCombatToast] = useState<string | null>(null);
+  const [combatHoverPreview, setCombatHoverPreview] =
+    useState<CombatHoverPreviewState | null>(null);
+  const [adventureHover, setAdventureHover] = useState<AdventureHoverState | null>(null);
   const [activePrompt, setActivePrompt] = useState<AdventurePrompt | null>(null);
   const [inspectTooltip, setInspectTooltip] = useState<InspectTooltipData | null>(null);
+
+  // Timers for debounced hovers & transient toasts
+  const adventureHoverTimerRef = useRef<number | null>(null);
+  const combatToastTimerRef = useRef<number | null>(null);
+  const townNoticeTimerRef = useRef<number | null>(null);
+
+  const showCombatToast = useCallback((msg: string) => {
+    setCombatToast(msg);
+    if (combatToastTimerRef.current !== null) {
+      window.clearTimeout(combatToastTimerRef.current);
+    }
+    combatToastTimerRef.current = window.setTimeout(() => {
+      setCombatToast(null);
+    }, 2600);
+  }, []);
+
+  const showTownNotice = useCallback((msg: string) => {
+    setTownNotice(msg);
+    if (townNoticeTimerRef.current !== null) {
+      window.clearTimeout(townNoticeTimerRef.current);
+    }
+    townNoticeTimerRef.current = window.setTimeout(() => {
+      setTownNotice(null);
+    }, 3200);
+  }, []);
+
+  const clearAdventureHover = useCallback(() => {
+    if (adventureHoverTimerRef.current !== null) {
+      window.clearTimeout(adventureHoverTimerRef.current);
+      adventureHoverTimerRef.current = null;
+    }
+    setAdventureHover(null);
+  }, []);
 
   // Persistence caches
   const [saveSlots, setSaveSlots] = useState<SaveSlotMeta[]>([]);
@@ -188,13 +250,18 @@ export function App(): React.ReactElement {
 
   const isMovingHeroRef = useRef(false);
 
-  // Memoized HD Painterly Asset URL Resolver for React UI
+  // Memoized HD Illustrated + Procedural Fallback Asset URL Resolver
   const assets: UiAssetResolver = useMemo(
     () => ({
       getCreaturePortraitUrl: (creatureId) => getCreaturePortraitUrl(creatureId),
+      getCreatureFallbackUrl: (creatureId) => getFallbackCreaturePortraitUrl(creatureId),
       getHeroPortraitUrl: (templateId, faction) => {
         const tpl = HEROES[templateId];
         return getHeroPortraitUrl(templateId, faction, tpl?.portraitPalette);
+      },
+      getHeroFallbackUrl: (templateId, faction) => {
+        const tpl = HEROES[templateId];
+        return getFallbackHeroPortraitUrl(templateId, faction, tpl?.portraitPalette);
       },
       getArtifactIconUrl: (artifactId) => {
         const art = ARTIFACTS[artifactId];
@@ -235,6 +302,21 @@ export function App(): React.ReactElement {
   useEffect(() => {
     void refreshPersistence();
   }, [refreshPersistence]);
+
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      if (adventureHoverTimerRef.current !== null) {
+        window.clearTimeout(adventureHoverTimerRef.current);
+      }
+      if (combatToastTimerRef.current !== null) {
+        window.clearTimeout(combatToastTimerRef.current);
+      }
+      if (townNoticeTimerRef.current !== null) {
+        window.clearTimeout(townNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Track pointer position globally & unlock Web Audio on first user gesture
   useEffect(() => {
@@ -295,7 +377,7 @@ export function App(): React.ReactElement {
     setAudioSettings({ ...updated });
   }, []);
 
-  // Helper: sync AdventureCanvas & Minimap
+  // Helper: sync AdventureCanvas & Minimap (including Dimension Door highlights!)
   const syncAdventureViews = useCallback(
     (state: GameState, layerOverride?: MapLayer) => {
       const layer = layerOverride ?? currentLayer;
@@ -303,12 +385,17 @@ export function App(): React.ReactElement {
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
       const plannedPath =
         hero && hero.alive && hero.ownerId === viewer?.id ? hero.plannedPath ?? [] : [];
+      const dimensionDoorTiles =
+        pendingDimensionDoor && hero && hero.alive && hero.ownerId === viewer?.id
+          ? getDimensionDoorValidTiles(state, hero.id)
+          : [];
 
       if (adventureControllerRef.current) {
         adventureControllerRef.current.updateState(state, {
           activeLayer: layer,
           viewerPlayerId: viewer?.id,
           plannedPath,
+          dimensionDoorTiles,
         });
       }
       if (minimapCanvasRef.current) {
@@ -322,7 +409,7 @@ export function App(): React.ReactElement {
         });
       }
     },
-    [currentLayer],
+    [currentLayer, pendingDimensionDoor],
   );
 
   // Helper: inspect any pending level ups for current human player
@@ -346,6 +433,7 @@ export function App(): React.ReactElement {
         return;
       }
       if (prompt.kind === 'enter_town') {
+        clearAdventureHover();
         setOpenTownId(prompt.townId);
         setTownTab('build');
         return;
@@ -355,7 +443,7 @@ export function App(): React.ReactElement {
       }
       setActivePrompt(prompt);
     },
-    [checkPendingLevelUps],
+    [checkPendingLevelUps, clearAdventureHover],
   );
 
   // Move active hero along its plotted plannedPath with animation
@@ -371,6 +459,7 @@ export function App(): React.ReactElement {
 
     isMovingHeroRef.current = true;
     setInspectTooltip(null);
+    clearAdventureHover();
     const startCoord = { ...hero.coord };
     const prevPlanned = [...hero.plannedPath];
 
@@ -421,6 +510,7 @@ export function App(): React.ReactElement {
       if (res.combatStarted) {
         playSfxSafe('combat_start');
         setSelectedCombatSpellId(null);
+        setCombatHoverPreview(null);
       } else if (res.message && res.stepsMoved > 0) {
         adventureControllerRef.current?.showFloatingText(hero.coord, res.message);
       }
@@ -431,7 +521,89 @@ export function App(): React.ReactElement {
     } finally {
       isMovingHeroRef.current = false;
     }
-  }, [bump, currentLayer, handleAdventurePrompt]);
+  }, [bump, clearAdventureHover, currentLayer, handleAdventurePrompt]);
+
+  // Ref for latest Adventure Map tile hover handler (220ms non-intrusive tooltip)
+  const tileHoverHandlerRef = useRef<
+    (coord: MapCoord | null, screenX: number, screenY: number) => void
+  >(() => {});
+  tileHoverHandlerRef.current = (coord, screenX, screenY) => {
+    if (adventureHoverTimerRef.current !== null) {
+      window.clearTimeout(adventureHoverTimerRef.current);
+      adventureHoverTimerRef.current = null;
+    }
+
+    const state = gameRef.current;
+    if (
+      !coord ||
+      !state ||
+      state.combat ||
+      openTownId ||
+      openHeroId ||
+      spellbookOpen ||
+      pauseOpen ||
+      kingdomOpen ||
+      puzzleOpen ||
+      inspectTooltip ||
+      isMovingHeroRef.current
+    ) {
+      setAdventureHover(null);
+      return;
+    }
+
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp || cp.type !== 'human') {
+      setAdventureHover(null);
+      return;
+    }
+
+    const tile = state.map.layers[coord.layer]?.[coord.y]?.[coord.x];
+    if (!tile) {
+      setAdventureHover(null);
+      return;
+    }
+
+    const fogIdx = coord.y * state.map.width + coord.x;
+    const fogState = cp.visibility[coord.layer]?.[fogIdx] ?? 0;
+    if (fogState === 0) {
+      setAdventureHover(null);
+      return;
+    }
+
+    const obj = tile.objectId ? state.map.objects[tile.objectId] ?? null : null;
+    const heroOnTile =
+      Object.values(state.heroes).find(
+        (h) =>
+          h.alive &&
+          !h.garrisonedTownId &&
+          h.coord.layer === coord.layer &&
+          h.coord.x === coord.x &&
+          h.coord.y === coord.y,
+      ) ?? null;
+    const townOnTile =
+      obj?.type === 'town' && obj.data.townId
+        ? state.towns[obj.data.townId] ?? null
+        : Object.values(state.towns).find(
+            (t) =>
+              t.coord.layer === coord.layer &&
+              t.coord.x === coord.x &&
+              t.coord.y === coord.y,
+          ) ?? null;
+    const ownerId = heroOnTile?.ownerId ?? townOnTile?.ownerId ?? obj?.ownerId ?? null;
+    const owner = ownerId ? state.players.find((p) => p.id === ownerId) ?? null : null;
+
+    adventureHoverTimerRef.current = window.setTimeout(() => {
+      setAdventureHover({
+        screenX,
+        screenY,
+        tile,
+        object: obj,
+        hero: heroOnTile,
+        town: townOnTile,
+        owner,
+      });
+    }, 220);
+  };
 
   // Ref for latest tile click handler (avoid remounting PixiJS when state updates)
   const tileClickHandlerRef = useRef<(coord: MapCoord, button: 'left' | 'right') => void>(() => {});
@@ -443,6 +615,8 @@ export function App(): React.ReactElement {
 
     const tile = state.map.layers[coord.layer]?.[coord.y]?.[coord.x];
     if (!tile) return;
+
+    clearAdventureHover();
 
     if (button === 'right') {
       const fogIdx = coord.y * state.map.width + coord.x;
@@ -595,6 +769,8 @@ export function App(): React.ReactElement {
 
     const controller = new AdventureCanvasController({
       onTileClick: (coord, button) => tileClickHandlerRef.current(coord, button),
+      onTileHover: (coord, screenX, screenY) =>
+        tileHoverHandlerRef.current(coord, screenX, screenY),
       onCameraChange: (vp) => {
         cameraViewportRef.current = vp;
         const st = gameRef.current;
@@ -639,11 +815,11 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasGame, adventureHostEl]);
 
-  // Sync AdventureCanvas & Minimap on state/layer revisions
+  // Sync AdventureCanvas & Minimap on state/layer/DimensionDoor revisions
   useEffect(() => {
     if (!game) return;
     syncAdventureViews(game, currentLayer);
-  }, [game, rev, currentLayer, syncAdventureViews]);
+  }, [game, rev, currentLayer, pendingDimensionDoor, syncAdventureViews]);
 
   // Mount TownCanvasController when TownModal is open & host mounts
   useEffect(() => {
@@ -696,6 +872,68 @@ export function App(): React.ReactElement {
     return p?.type === 'human';
   }, [game, combat, rev]);
 
+  // Combat hex hover handler ref (live damage/kill/retaliation + unit status preview)
+  const combatHoverHandlerRef = useRef<
+    (
+      hex: HexCoord | null,
+      attackFromHex?: HexCoord,
+      targetUnitId?: string,
+      screenX?: number,
+      screenY?: number,
+    ) => void
+  >(() => {});
+  combatHoverHandlerRef.current = (hex, attackFromHex, targetUnitId, screenX, screenY) => {
+    const state = gameRef.current;
+    if (!hex || !state || !state.combat || state.combat.phase !== 'active') {
+      setCombatHoverPreview(null);
+      return;
+    }
+
+    const c = state.combat;
+    const hoveredUnit =
+      (targetUnitId ? c.units.find((u) => u.id === targetUnitId && u.count > 0) : null) ??
+      c.units.find(
+        (u) =>
+          u.count > 0 &&
+          ((u.hex.col === hex.col && u.hex.row === hex.row) ||
+            (u.tailHex && u.tailHex.col === hex.col && u.tailHex.row === hex.row)),
+      ) ??
+      null;
+
+    if (!hoveredUnit) {
+      setCombatHoverPreview(null);
+      return;
+    }
+
+    const activeUnit = c.units.find((u) => u.id === c.activeUnitId);
+    let attackPreview = null;
+    if (
+      isHumanCombatTurn &&
+      !c.autoCombat &&
+      !selectedCombatSpellId &&
+      activeUnit &&
+      activeUnit.side !== hoveredUnit.side
+    ) {
+      const shooterReady = canUnitShoot(c, activeUnit);
+      if (shooterReady || attackFromHex) {
+        attackPreview = getCombatAttackHoverPreview(
+          state,
+          c,
+          activeUnit.id,
+          hoveredUnit.id,
+          attackFromHex,
+        );
+      }
+    }
+
+    setCombatHoverPreview({
+      screenX: screenX ?? pointerPosRef.current.x,
+      screenY: screenY ?? pointerPosRef.current.y,
+      unit: hoveredUnit,
+      attackPreview,
+    });
+  };
+
   // Combat hex click handler ref
   const combatClickHandlerRef = useRef<
     (hex: HexCoord, attackFromHex?: HexCoord, targetUnitId?: string) => void
@@ -711,7 +949,7 @@ export function App(): React.ReactElement {
     const activeUnit = c.units.find((u) => u.id === c.activeUnitId);
     if (!activeUnit) return;
 
-    // 1. Casting armed spell
+    // 1. Casting armed spell (engine preserves mana & cast if invalid target!)
     if (selectedCombatSpellId) {
       const res = performCombatAction(state, {
         type: 'cast_spell',
@@ -727,7 +965,10 @@ export function App(): React.ReactElement {
           activeUnit.side,
         );
         setSelectedCombatSpellId(null);
+        setCombatToast(null);
         bump();
+      } else {
+        showCombatToast(res.message || 'Invalid spell target — choose a highlighted target.');
       }
       return;
     }
@@ -758,6 +999,7 @@ export function App(): React.ReactElement {
           }
           if (res.ended) {
             playSfxSafe(res.outcome?.winner === 'attacker' ? 'combat_win' : 'combat_lose');
+            setCombatHoverPreview(null);
           }
           bump();
         }
@@ -784,6 +1026,8 @@ export function App(): React.ReactElement {
     const controller = new CombatCanvasController({
       onHexClick: (hex, attackFromHex, targetUnitId) =>
         combatClickHandlerRef.current(hex, attackFromHex, targetUnitId),
+      onHexHover: (hex, attackFromHex, targetUnitId, screenX, screenY) =>
+        combatHoverHandlerRef.current(hex, attackFromHex, targetUnitId, screenX, screenY),
     });
     combatControllerRef.current = controller;
 
@@ -825,7 +1069,7 @@ export function App(): React.ReactElement {
     };
   }, [combatId, combatHostEl]);
 
-  // Keep CombatCanvas synced with combat state, reachable hexes & spell preview
+  // Keep CombatCanvas synced with combat state, reachable hexes, & spell target highlights
   useEffect(() => {
     if (!game || !combat || !combatControllerRef.current) return;
     const active = combat.units.find((u) => u.id === combat.activeUnitId);
@@ -833,8 +1077,9 @@ export function App(): React.ReactElement {
       isHumanCombatTurn && !combat.autoCombat && active && !selectedCombatSpellId
         ? getReachableHexes(game, combat, active.id)
         : [];
+    const activeSide = active?.side ?? 'attacker';
     const activeHeroForSpell =
-      active?.side === 'attacker'
+      activeSide === 'attacker'
         ? combat.attackerHeroId
           ? game.heroes[combat.attackerHeroId]
           : null
@@ -842,11 +1087,15 @@ export function App(): React.ReactElement {
           ? game.heroes[combat.defenderHeroId]
           : null;
     const spellDef = selectedCombatSpellId ? SPELLS[selectedCombatSpellId] : null;
+    const spellTargets = selectedCombatSpellId
+      ? getValidCombatSpellTargets(game, combat, activeSide, selectedCombatSpellId)
+      : null;
     const spellPreview: SpellPreviewSpec | null = spellDef
       ? {
           spellId: spellDef.id,
           targetType: spellDef.targetType,
           aoeRadius:
+            spellTargets?.aoeRadius ??
             spellDef.scaling[getSpellMasteryForHero(activeHeroForSpell, spellDef)]
               .aoeRadius,
         }
@@ -856,6 +1105,8 @@ export function App(): React.ReactElement {
       reachableHexes: reachable,
       activeUnitCanShoot: active ? canUnitShoot(combat, active) : false,
       spellPreview,
+      validSpellHexes: spellTargets?.validHexes ?? [],
+      validSpellUnitIds: spellTargets?.validUnitIds ?? [],
     });
   }, [game, combat, rev, isHumanCombatTurn, selectedCombatSpellId]);
 
@@ -872,6 +1123,7 @@ export function App(): React.ReactElement {
       if (res.sfx) playSfxSafe(res.sfx);
       if (res.ended) {
         playSfxSafe(res.outcome?.winner === 'attacker' ? 'combat_win' : 'combat_lose');
+        setCombatHoverPreview(null);
       }
       bump();
     }, 320);
@@ -895,7 +1147,6 @@ export function App(): React.ReactElement {
       if (endRes.victory) {
         playSfxSafe('combat_win');
       }
-      // Center on next human hero if it's now a human's turn
       const nextP = st.players[st.currentPlayerIndex];
       if (nextP?.type === 'human') {
         const h = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
@@ -931,13 +1182,16 @@ export function App(): React.ReactElement {
       setActivePrompt(null);
       setInspectTooltip(null);
       setSelectedCombatSpellId(null);
+      setCombatHoverPreview(null);
+      setCombatToast(null);
       setPendingDimensionDoor(false);
+      clearAdventureHover();
       setCurrentLayer(0);
       playSfxSafe('new_day');
       void saveAutosave(nextState).then(() => refreshPersistence());
       bump();
     },
-    [bump, refreshPersistence],
+    [bump, clearAdventureHover, refreshPersistence],
   );
 
   const handleReturnToMenu = useCallback(() => {
@@ -952,14 +1206,18 @@ export function App(): React.ReactElement {
     setActivePrompt(null);
     setInspectTooltip(null);
     setSelectedCombatSpellId(null);
+    setCombatHoverPreview(null);
+    setCombatToast(null);
     setPendingDimensionDoor(false);
+    clearAdventureHover();
     bump();
-  }, [bump]);
+  }, [bump, clearAdventureHover]);
 
   const handleEndTurn = useCallback(() => {
     const state = gameRef.current;
     if (!state || state.combat || state.turnPhase !== 'player_turn') return;
     setInspectTooltip(null);
+    clearAdventureHover();
     setPendingDimensionDoor(false);
     const res = endTurn(state);
     if (res.dayAdvanced) {
@@ -978,7 +1236,7 @@ export function App(): React.ReactElement {
       }
     }
     bump();
-  }, [bump, refreshPersistence]);
+  }, [bump, clearAdventureHover, refreshPersistence]);
 
   const handleSelectHero = useCallback(
     (heroId: string) => {
@@ -1051,8 +1309,9 @@ export function App(): React.ReactElement {
     const next: MapLayer = currentLayer === 0 ? 1 : 0;
     setCurrentLayer(next);
     adventureControllerRef.current?.setLayer(next);
+    clearAdventureHover();
     playSfxSafe('portal');
-  }, [currentLayer]);
+  }, [clearAdventureHover, currentLayer]);
 
   const handleDigGrail = useCallback(() => {
     const state = gameRef.current;
@@ -1077,26 +1336,12 @@ export function App(): React.ReactElement {
       // Combat spell
       if (state.combat) {
         setSpellbookOpen(false);
-        const autoTargetTypes = new Set([
-          'all_enemies',
-          'all_allies',
-          'all_units',
-          'self',
-        ]);
         const c = state.combat;
         const active = c.units.find((u) => u.id === c.activeUnitId);
-        const castingHero =
-          active?.side === 'attacker'
-            ? c.attackerHeroId
-              ? state.heroes[c.attackerHeroId]
-              : null
-            : c.defenderHeroId
-              ? state.heroes[c.defenderHeroId]
-              : null;
-        const mastery = getSpellMasteryForHero(castingHero, spell);
-        const isMass = Boolean(spell.scaling[mastery]?.massTarget);
+        const activeSide = active?.side ?? 'attacker';
+        const targets = getValidCombatSpellTargets(state, c, activeSide, spellId);
 
-        if (autoTargetTypes.has(spell.targetType) || isMass) {
+        if (targets.isAutoCast) {
           const res = performCombatAction(state, {
             type: 'cast_spell',
             spellId,
@@ -1108,9 +1353,16 @@ export function App(): React.ReactElement {
               [active.hex],
               active.side,
             );
+          } else if (!res.ok) {
+            showCombatToast(res.message);
           }
           bump();
         } else {
+          if (targets.validHexes.length === 0 && targets.validUnitIds.length === 0) {
+            playSfxSafe('error');
+            showCombatToast(`No valid targets on the battlefield for ${spell.name}.`);
+            return;
+          }
           setSelectedCombatSpellId(spellId);
           playSfxSafe('click');
         }
@@ -1120,8 +1372,19 @@ export function App(): React.ReactElement {
       // Adventure spell
       if (!state.activeHeroId) return;
       setSpellbookOpen(false);
+      clearAdventureHover();
 
       if (spellId === 'dimension_door') {
+        const validTiles = getDimensionDoorValidTiles(state, state.activeHeroId);
+        if (validTiles.length === 0) {
+          playSfxSafe('error');
+          setActivePrompt({
+            kind: 'info',
+            title: 'Dimension Door',
+            message: 'No explored passable destination tiles within Dimension Door range.',
+          });
+          return;
+        }
         setPendingDimensionDoor(true);
         playSfxSafe('click');
         return;
@@ -1155,12 +1418,18 @@ export function App(): React.ReactElement {
 
       const res = castAdventureSpell(state, state.activeHeroId, spellId);
       playSfxSafe(res.sfx);
+      if (res.ok) {
+        const hero = state.heroes[state.activeHeroId];
+        if (hero) {
+          adventureControllerRef.current?.showFloatingText(hero.coord, spell.name, '#93c5fd');
+        }
+      }
       if (res.message) {
         setActivePrompt({ kind: 'info', title: spell.name, message: res.message });
       }
       bump();
     },
-    [bump],
+    [bump, clearAdventureHover, showCombatToast],
   );
 
   // ---------------------------------------------------------------------------
@@ -1196,6 +1465,7 @@ export function App(): React.ReactElement {
       setSaveLoadMode(null);
       setActivePrompt(null);
       setInspectTooltip(null);
+      clearAdventureHover();
       const h = loaded.state.activeHeroId
         ? loaded.state.heroes[loaded.state.activeHeroId]
         : null;
@@ -1203,7 +1473,7 @@ export function App(): React.ReactElement {
       playSfxSafe('new_day');
       bump();
     },
-    [bump],
+    [bump, clearAdventureHover],
   );
 
   const handleDeleteSlot = useCallback(
@@ -1218,12 +1488,15 @@ export function App(): React.ReactElement {
   const handleExportJson = useCallback(() => {
     const state = gameRef.current;
     if (!state) return;
-    const json = exportSaveJson(state, `Heroes Save M${state.date.month}W${state.date.week}D${state.date.day}`);
+    const json = exportSaveJson(
+      state,
+      `Chroniclz Save M${state.date.month}W${state.date.week}D${state.date.day}`,
+    );
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `heroes-save-day-${state.date.totalDays}.json`;
+    a.download = `chroniclz-save-day-${state.date.totalDays}.json`;
     a.click();
     URL.revokeObjectURL(url);
     playSfxSafe('click');
@@ -1239,12 +1512,15 @@ export function App(): React.ReactElement {
       setPauseOpen(false);
       setSaveLoadMode(null);
       setActivePrompt(null);
-      const h = parsed.state.activeHeroId ? parsed.state.heroes[parsed.state.activeHeroId] : null;
+      clearAdventureHover();
+      const h = parsed.state.activeHeroId
+        ? parsed.state.heroes[parsed.state.activeHeroId]
+        : null;
       setCurrentLayer(h?.coord.layer ?? 0);
       playSfxSafe('new_day');
       bump();
     },
-    [bump],
+    [bump, clearAdventureHover],
   );
 
   // ---------------------------------------------------------------------------
@@ -1284,9 +1560,35 @@ export function App(): React.ReactElement {
     onMoveHero: () => void handleMoveActiveHero(),
     onSpellbook: () => {
       if (combat) {
-        if (isHumanCombatTurn) setSpellbookOpen(true);
+        if (isHumanCombatTurn) {
+          const active = combat.units.find((u) => u.id === combat.activeUnitId);
+          const hero =
+            active?.side === 'defender'
+              ? combat.defenderHeroId
+                ? game?.heroes[combat.defenderHeroId]
+                : null
+              : combat.attackerHeroId
+                ? game?.heroes[combat.attackerHeroId]
+                : null;
+          if (!hero?.hasSpellbook) {
+            showCombatToast(
+              `${hero?.name ?? 'Hero'} needs a Spellbook (500 Gold at a Town Mage Guild).`,
+            );
+            playSfxSafe('error');
+            return;
+          }
+          setSpellbookOpen(true);
+        }
       } else if (activeHero?.hasSpellbook) {
         setSpellbookOpen(true);
+      } else if (activeHero) {
+        playSfxSafe('error');
+        setActivePrompt({
+          kind: 'info',
+          title: 'No Spellbook',
+          message:
+            'This hero does not carry a Spellbook yet. Visit your Town’s Mage Guild to purchase one for 500 Gold.',
+        });
       }
     },
     onToggleUnderground: handleToggleLayer,
@@ -1384,8 +1686,8 @@ export function App(): React.ReactElement {
   return (
     <div
       className="homm-app-root"
+      data-faction={openTown?.faction ?? currentPlayer?.faction ?? 'castle'}
       onContextMenu={(e) => {
-        // Prevent default browser menu on game canvases
         if (game) e.preventDefault();
       }}
     >
@@ -1402,7 +1704,7 @@ export function App(): React.ReactElement {
         />
       )}
 
-      {/* 2. Adventure Map WebGL Canvas & Sleek HUD */}
+      {/* 2. Adventure Map WebGL Canvas & Illuminated HUD */}
       {game && (
         <>
           <div ref={setAdventureHostEl} className="homm-canvas-host" />
@@ -1417,16 +1719,16 @@ export function App(): React.ReactElement {
                 left: '50%',
                 transform: 'translateX(-50%)',
                 zIndex: 30,
-                padding: '7px 14px',
+                padding: '7px 16px',
                 borderRadius: 999,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
-                borderColor: '#60a5fa',
+                borderColor: '#38bdf8',
                 fontSize: '0.8rem',
               }}
             >
-              <span>Click any explored passable tile to teleport with Dimension Door</span>
+              <span>Click any glowing cyan tile to teleport with Dimension Door</span>
               <button
                 type="button"
                 className="hud-icon-btn"
@@ -1443,6 +1745,7 @@ export function App(): React.ReactElement {
               state={game}
               currentLayer={currentLayer}
               audioSettings={audioSettings}
+              creaturesById={CREATURES}
               assets={assets}
               minimapCanvasRef={minimapCanvasRef}
               onMinimapInteract={(clientX, clientY) => {
@@ -1459,11 +1762,13 @@ export function App(): React.ReactElement {
               onSelectHero={handleSelectHero}
               onOpenHeroModal={(hid) => {
                 playSfxSafe('click');
+                clearAdventureHover();
                 setOpenHeroId(hid);
               }}
               onSelectTown={handleSelectTown}
               onOpenTownModal={(tid) => {
                 playSfxSafe('click');
+                clearAdventureHover();
                 game.activeTownId = tid;
                 setOpenTownId(tid);
                 setTownTab('build');
@@ -1474,34 +1779,57 @@ export function App(): React.ReactElement {
               onOpenSpellbook={() => {
                 if (activeHero?.hasSpellbook) {
                   playSfxSafe('click');
+                  clearAdventureHover();
                   setSpellbookOpen(true);
                 } else {
                   playSfxSafe('error');
+                  const townName =
+                    currentPlayer?.townIds[0] && game.towns[currentPlayer.townIds[0]]
+                      ? game.towns[currentPlayer.townIds[0]].name
+                      : 'a Town';
                   setActivePrompt({
                     kind: 'info',
                     title: 'No Spellbook',
-                    message:
-                      'This hero does not carry a Spellbook yet. Visit a Town Mage Guild to purchase one for 500 Gold.',
+                    message: `This hero does not carry a Spellbook yet. Visit ${townName}’s Mage Guild to purchase one for 500 Gold and copy Level 1 spells.`,
                   });
                 }
               }}
               onOpenKingdomOverview={() => {
                 playSfxSafe('click');
+                clearAdventureHover();
                 setKingdomOpen(true);
               }}
               onOpenPuzzleMap={() => {
                 playSfxSafe('click');
+                clearAdventureHover();
                 setPuzzleOpen(true);
               }}
               onDigGrail={handleDigGrail}
               onToggleLayer={handleToggleLayer}
               onOpenPause={() => {
                 playSfxSafe('click');
+                clearAdventureHover();
                 setPauseOpen(true);
               }}
               onUpdateAudio={handleUpdateAudio}
               artifactsById={ARTIFACTS}
             />
+          )}
+
+          {/* Adventure Map 220ms Debounced Hover Tooltip */}
+          {adventureHover && !combat && !openTown && !hasModalOpen && !inspectTooltip && (
+            <FloatingTooltipCard x={adventureHover.screenX} y={adventureHover.screenY}>
+              <AdventureHoverTooltipBody
+                tile={adventureHover.tile}
+                object={adventureHover.object}
+                hero={adventureHover.hero}
+                town={adventureHover.town}
+                owner={adventureHover.owner}
+                creaturesById={CREATURES}
+                artifactsById={ARTIFACTS}
+                assets={assets}
+              />
+            </FloatingTooltipCard>
           )}
 
           {/* 3. Fullscreen Panoramic Town Modal */}
@@ -1519,6 +1847,7 @@ export function App(): React.ReactElement {
               activeTab={townTab}
               onChangeTab={(tab) => {
                 playSfxSafe('click');
+                townControllerRef.current?.setPreviewBuilding(null);
                 setTownTab(tab);
               }}
               buildings={getFactionBuildings(openTown.faction)}
@@ -1538,23 +1867,39 @@ export function App(): React.ReactElement {
                   game.heroes[openTown.visitingHeroId]?.backpack.includes('grail'),
               )}
               assets={assets}
+              townNotice={townNotice}
+              onHoverBuilding={(buildingId) => {
+                townControllerRef.current?.setPreviewBuilding(buildingId);
+              }}
               onBuildStructure={(buildingId) => {
                 const res = buildStructure(game, openTown.id, buildingId);
                 playSfxSafe(res.sfx ?? (res.ok ? 'build_structure' : 'error'));
                 if (res.ok) {
+                  townControllerRef.current?.setPreviewBuilding(null);
                   townControllerRef.current?.playBuildCelebration(buildingId);
+                  showTownNotice(res.message);
                   evaluateVictory(game);
+                } else {
+                  showTownNotice(res.message);
                 }
                 bump();
               }}
               onRecruitCreature={(creatureId: CreatureId, count: number) => {
                 const res = recruitCreature(game, openTown.id, creatureId, count);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                showTownNotice(res.message);
+                bump();
+              }}
+              onRecruitAllAvailable={() => {
+                const res = recruitAllAvailable(game, openTown.id);
+                playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                showTownNotice(res.summary);
                 bump();
               }}
               onUpgradeArmySlot={(location, slotIndex) => {
                 const res = upgradeCreatureInTown(game, openTown.id, location, slotIndex);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
+                showTownNotice(res.message);
                 bump();
               }}
               onSwapTownArmySlots={(from, to, split) => {
@@ -1587,14 +1932,23 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onBuySpellbook={() => {
-                if (!openTown.visitingHeroId) return;
-                const res = buySpellbook(game, openTown.id, openTown.visitingHeroId);
+                const heroId = openTown.visitingHeroId ?? openTown.garrisonHeroId;
+                if (!heroId) return;
+                const res = buySpellbook(game, openTown.id, heroId);
                 playSfxSafe(res.sfx ?? 'spell_buff');
+                if (res.ok && res.learnedSpells && res.learnedSpells.length > 0) {
+                  showTownNotice(
+                    `Purchased Spellbook & learned ${res.learnedSpells.length} spell(s)!`,
+                  );
+                } else {
+                  showTownNotice(res.message);
+                }
                 bump();
               }}
               onTradeResource={(sell: ResourceType, buy: ResourceType, qty: number) => {
                 const res = tradeMarketResource(game, currentPlayer.id, sell, buy, qty);
                 playSfxSafe(res.sfx ?? 'pickup_resource');
+                showTownNotice(res.message);
                 bump();
               }}
               onHireHero={(templateId) => {
@@ -1603,22 +1957,26 @@ export function App(): React.ReactElement {
                 if (res.ok) {
                   updateFogOfWar(game, currentPlayer.id);
                 }
+                showTownNotice(res.message);
                 bump();
               }}
               onBuyWarMachine={(machine: WarMachineType) => {
                 if (!openTown.visitingHeroId) return;
                 const res = buyWarMachine(game, openTown.id, openTown.visitingHeroId, machine);
                 playSfxSafe(res.sfx ?? 'build_structure');
+                showTownNotice(res.message);
                 bump();
               }}
               onBuildBoat={() => {
                 const res = buildShip(game, openTown.id);
                 playSfxSafe(res.sfx ?? 'boat_sail');
+                showTownNotice(res.message);
                 bump();
               }}
               onTransformSkeletons={(location, slotIndex) => {
                 const res = transformSkeletons(game, openTown.id, location, slotIndex);
                 playSfxSafe(res.sfx ?? 'undead_hit');
+                showTownNotice(res.message);
                 bump();
               }}
               onOpenVisitingHeroSheet={() => {
@@ -1628,6 +1986,7 @@ export function App(): React.ReactElement {
               }}
               onClose={() => {
                 playSfxSafe('click');
+                setTownNotice(null);
                 setOpenTownId(null);
               }}
             />
@@ -1649,6 +2008,8 @@ export function App(): React.ReactElement {
               combatCanvasHostRef={setCombatHostEl}
               selectedSpellId={selectedCombatSpellId}
               isHumanTurn={isHumanCombatTurn}
+              hoverPreview={combatHoverPreview}
+              combatToast={combatToast}
               assets={assets}
               onWait={() => {
                 const res = performCombatAction(game, { type: 'wait' });
@@ -1662,9 +2023,13 @@ export function App(): React.ReactElement {
               }}
               onOpenSpellbook={() => {
                 playSfxSafe('click');
+                setCombatHoverPreview(null);
                 setSpellbookOpen(true);
               }}
-              onCancelSpell={() => setSelectedCombatSpellId(null)}
+              onCancelSpell={() => {
+                setSelectedCombatSpellId(null);
+                setCombatToast(null);
+              }}
               onToggleAutoCombat={() => {
                 performCombatAction(game, { type: 'toggle_auto_combat' });
                 playSfxSafe('click');
@@ -1683,6 +2048,8 @@ export function App(): React.ReactElement {
               onContinueAfterCombat={() => {
                 const { levelUpChoices } = completeCombatAndAwardXp(game);
                 setSelectedCombatSpellId(null);
+                setCombatHoverPreview(null);
+                setCombatToast(null);
                 setSpellbookOpen(false);
                 evaluateVictory(game);
                 if (levelUpChoices.length > 0) {
@@ -1772,10 +2139,10 @@ export function App(): React.ReactElement {
                 combat
                   ? isHumanCombatTurn &&
                     !(
-                      (combat.units.find((u) => u.id === combat.activeUnitId)?.side ===
+                      combat.units.find((u) => u.id === combat.activeUnitId)?.side ===
                       'defender'
                         ? combat.defenderCastThisRound
-                        : combat.attackerCastThisRound)
+                        : combat.attackerCastThisRound
                     )
                   : game.turnPhase === 'player_turn' && !openTown
               }

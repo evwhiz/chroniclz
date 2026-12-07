@@ -1,12 +1,12 @@
 // =============================================================================
-// Spells Data — 55 Classic HoMM III Spells Across Air, Earth, Fire & Water
+// Spells Data — 58 Classic Spells Across Air, Earth, Fire & Water (Tiers 1–5)
 // =============================================================================
 
 import type { SpellDefinition, SpellId, SpellSchool, SpellTier } from '../core/types';
 
 export const SPELLS: Record<SpellId, SpellDefinition> = {
   // ===========================================================================
-  // AIR MAGIC (13)
+  // AIR MAGIC (14)
   // ===========================================================================
   haste: {
     id: 'haste',
@@ -17,6 +17,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'haste',
     affectsUndead: true,
+    description: 'Accelerates allied troops, boosting their tactical Speed and initiative.',
     scaling: {
       none: { manaCost: 6, baseValue: 3, powerMultiplier: 0, description: 'Target allied stack gains +3 Speed.' },
       basic: { manaCost: 5, baseValue: 3, powerMultiplier: 0, description: 'Target allied stack gains +3 Speed.' },
@@ -33,6 +34,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Fires a focused bolt of arcane force at a single enemy creature stack.',
     scaling: {
       none: { manaCost: 5, baseValue: 10, powerMultiplier: 10, description: 'Deals 10 + 10×Power damage to target enemy stack.' },
       basic: { manaCost: 4, baseValue: 10, powerMultiplier: 10, description: 'Deals 10 + 10×Power damage to target enemy stack.' },
@@ -47,11 +49,27 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 1,
     context: 'adventure',
     targetType: 'self',
+    description: 'Scans the winds to reveal unclaimed artifacts, enemy heroes, and towns across the map.',
     scaling: {
-      none: { manaCost: 2, baseValue: 1, powerMultiplier: 0, description: 'Reveals all unclaimed artifacts on the world map.' },
-      basic: { manaCost: 1, baseValue: 1, powerMultiplier: 0, description: 'Reveals all artifacts on the world map.' },
-      advanced: { manaCost: 1, baseValue: 2, powerMultiplier: 0, description: 'Reveals artifacts and enemy heroes on the map.' },
-      expert: { manaCost: 1, baseValue: 3, powerMultiplier: 0, description: 'Reveals artifacts, enemy heroes, and all towns.' },
+      none: { manaCost: 2, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Reveals all unclaimed artifacts on the world map.' },
+      basic: { manaCost: 1, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Reveals all unclaimed artifacts on the world map.' },
+      advanced: { manaCost: 1, baseValue: 2, powerMultiplier: 0, durationRounds: 1, description: 'Reveals artifacts and enemy heroes on the map.' },
+      expert: { manaCost: 1, baseValue: 3, powerMultiplier: 0, durationRounds: 1, description: 'Reveals artifacts, enemy heroes, and all towns.' },
+    },
+  },
+  disguise: {
+    id: 'disguise',
+    name: 'Disguise',
+    school: 'air',
+    tier: 2,
+    context: 'adventure',
+    targetType: 'self',
+    description: 'Masks the hero’s army composition from rival scouts for the rest of the day.',
+    scaling: {
+      none: { manaCost: 4, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Displays all troops as your strongest creature type for 1 day.' },
+      basic: { manaCost: 3, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Displays all troops as your strongest creature type for 1 day.' },
+      advanced: { manaCost: 3, baseValue: 2, powerMultiplier: 0, durationRounds: 1, description: 'Displays all troops as your strongest unit with inflated numbers.' },
+      expert: { manaCost: 3, baseValue: 3, powerMultiplier: 0, durationRounds: 1, description: 'Projects an overwhelming phantom army to enemy scouts.' },
     },
   },
   disrupting_ray: {
@@ -63,6 +81,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     statusEffect: 'disrupting_ray',
     affectsUndead: true,
+    description: 'Shatters a foe’s armor, permanently lowering their Defense for the remainder of combat.',
     scaling: {
       none: { manaCost: 10, baseValue: 3, powerMultiplier: 0, durationRounds: 99, description: 'Permanently reduces target Defense by 3 for the battle.' },
       basic: { manaCost: 8, baseValue: 3, powerMultiplier: 0, durationRounds: 99, description: 'Permanently reduces target Defense by 3 for the battle.' },
@@ -79,6 +98,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'fortune',
     affectsUndead: true,
+    description: 'Invokes favorable winds to elevate allied troops’ Luck in combat.',
     scaling: {
       none: { manaCost: 7, baseValue: 1, powerMultiplier: 0, description: 'Increases target ally Luck by +1.' },
       basic: { manaCost: 5, baseValue: 1, powerMultiplier: 0, description: 'Increases target ally Luck by +1.' },
@@ -95,6 +115,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Calls down a jagged bolt of storm lightning upon a single enemy stack.',
     scaling: {
       none: { manaCost: 10, baseValue: 10, powerMultiplier: 25, description: 'Strikes target enemy for 10 + 25×Power damage.' },
       basic: { manaCost: 8, baseValue: 10, powerMultiplier: 25, description: 'Strikes target enemy for 10 + 25×Power damage.' },
@@ -111,6 +132,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'precision',
     affectsUndead: true,
+    description: 'Guides arrows and magical bolts straight to weak points, raising ranged Attack.',
     scaling: {
       none: { manaCost: 8, baseValue: 3, powerMultiplier: 0, description: 'Target ranged unit gains +3 Attack for ranged shots.' },
       basic: { manaCost: 6, baseValue: 3, powerMultiplier: 0, description: 'Target ranged unit gains +3 Attack for ranged shots.' },
@@ -127,6 +149,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'air_shield',
     affectsUndead: true,
+    description: 'Surrounds allied units in swirling gusts that deflect incoming ranged attacks.',
     scaling: {
       none: { manaCost: 12, baseValue: 25, powerMultiplier: 0, description: 'Reduces ranged damage taken by target ally by 25%.' },
       basic: { manaCost: 9, baseValue: 25, powerMultiplier: 0, description: 'Reduces ranged damage taken by target ally by 25%.' },
@@ -144,6 +167,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     isDamageSpell: true,
     onlyUndead: true,
     affectsUndead: true,
+    description: 'Unleashes a purifying shockwave that sears every Undead stack on the battlefield.',
     scaling: {
       none: { manaCost: 15, baseValue: 10, powerMultiplier: 10, description: 'Deals 10 + 10×Power holy damage to all Undead units.' },
       basic: { manaCost: 12, baseValue: 10, powerMultiplier: 10, description: 'Deals 10 + 10×Power holy damage to all Undead units.' },
@@ -160,6 +184,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Sends a lethal arc of lightning leaping across nearby units (halving damage per jump).',
     scaling: {
       none: { manaCost: 24, baseValue: 25, powerMultiplier: 40, aoeRadius: 4, description: 'Arcs across 4 targets (halving each jump), base 25 + 40×Power.' },
       basic: { manaCost: 20, baseValue: 25, powerMultiplier: 40, aoeRadius: 4, description: 'Arcs across 4 targets, base 25 + 40×Power.' },
@@ -176,6 +201,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'counterstrike',
     affectsUndead: true,
+    description: 'Sharpens reflexes so affected allied stacks can retaliate additional times per round.',
     scaling: {
       none: { manaCost: 24, baseValue: 1, powerMultiplier: 0, description: 'Target ally gains +1 extra retaliation per round.' },
       basic: { manaCost: 20, baseValue: 1, powerMultiplier: 0, description: 'Target ally gains +1 extra retaliation per round.' },
@@ -190,11 +216,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 5,
     context: 'adventure',
     targetType: 'map_tile',
+    description: 'Tears open a spatial rift, teleporting your hero to a visible passable adventure tile.',
     scaling: {
-      none: { manaCost: 25, baseValue: 1, powerMultiplier: 0, aoeRadius: 8, description: 'Teleports hero to a visible passable tile (once per day).' },
-      basic: { manaCost: 20, baseValue: 1, powerMultiplier: 0, aoeRadius: 8, description: 'Teleports hero to a visible passable tile (once per day).' },
-      advanced: { manaCost: 20, baseValue: 2, powerMultiplier: 0, aoeRadius: 9, description: 'Teleports hero up to twice per day (reduced movement cost).' },
-      expert: { manaCost: 20, baseValue: 4, powerMultiplier: 0, aoeRadius: 10, description: 'Teleports hero up to 4 times per day at minimal movement cost.' },
+      none: { manaCost: 25, baseValue: 1, powerMultiplier: 0, aoeRadius: 8, durationRounds: 1, description: 'Teleports hero to a visible passable tile (once per day).' },
+      basic: { manaCost: 20, baseValue: 1, powerMultiplier: 0, aoeRadius: 8, durationRounds: 1, description: 'Teleports hero to a visible passable tile (once per day).' },
+      advanced: { manaCost: 20, baseValue: 2, powerMultiplier: 0, aoeRadius: 9, durationRounds: 1, description: 'Teleports hero up to twice per day (reduced movement cost).' },
+      expert: { manaCost: 20, baseValue: 4, powerMultiplier: 0, aoeRadius: 10, durationRounds: 1, description: 'Teleports hero up to 4 times per day at minimal movement cost.' },
     },
   },
   fly: {
@@ -204,16 +231,17 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 5,
     context: 'adventure',
     targetType: 'self',
+    description: 'Grants spectral wings so your hero can soar over mountains, forests, and rivers for one day.',
     scaling: {
-      none: { manaCost: 20, baseValue: 60, powerMultiplier: 0, description: 'Allows hero to fly over obstacles at 60% movement rate for one turn.' },
-      basic: { manaCost: 15, baseValue: 60, powerMultiplier: 0, description: 'Allows hero to fly over obstacles at 60% movement rate.' },
-      advanced: { manaCost: 15, baseValue: 80, powerMultiplier: 0, description: 'Allows hero to fly over obstacles at 80% movement rate.' },
-      expert: { manaCost: 15, baseValue: 100, powerMultiplier: 0, description: 'Allows hero to fly over obstacles at 100% movement rate.' },
+      none: { manaCost: 20, baseValue: 60, powerMultiplier: 0, durationRounds: 1, description: 'Allows hero to fly over obstacles at 60% movement rate for one turn.' },
+      basic: { manaCost: 15, baseValue: 60, powerMultiplier: 0, durationRounds: 1, description: 'Allows hero to fly over obstacles at 60% movement rate.' },
+      advanced: { manaCost: 15, baseValue: 80, powerMultiplier: 0, durationRounds: 1, description: 'Allows hero to fly over obstacles at 80% movement rate.' },
+      expert: { manaCost: 15, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: 'Allows hero to fly over obstacles at 100% movement rate.' },
     },
   },
 
   // ===========================================================================
-  // EARTH MAGIC (15)
+  // EARTH MAGIC (16)
   // ===========================================================================
   shield: {
     id: 'shield',
@@ -224,6 +252,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'shield',
     affectsUndead: true,
+    description: 'Raises a ward of earthen force that blunts incoming melee blows.',
     scaling: {
       none: { manaCost: 5, baseValue: 15, powerMultiplier: 0, description: 'Reduces melee damage taken by target ally by 15%.' },
       basic: { manaCost: 4, baseValue: 15, powerMultiplier: 0, description: 'Reduces melee damage taken by target ally by 15%.' },
@@ -240,6 +269,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     statusEffect: 'slow',
     affectsUndead: true,
+    description: 'Binds enemy troops in heavy earth, slashing their combat Speed and initiative.',
     scaling: {
       none: { manaCost: 6, baseValue: 25, powerMultiplier: 0, description: 'Reduces target enemy Speed by 25%.' },
       basic: { manaCost: 5, baseValue: 25, powerMultiplier: 0, description: 'Reduces target enemy Speed by 25%.' },
@@ -256,6 +286,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'stone_skin',
     affectsUndead: true,
+    description: 'Hardens allied armor and flesh like granite, increasing Defense.',
     scaling: {
       none: { manaCost: 5, baseValue: 3, powerMultiplier: 0, description: 'Increases target ally Defense by +3.' },
       basic: { manaCost: 4, baseValue: 3, powerMultiplier: 0, description: 'Increases target ally Defense by +3.' },
@@ -270,11 +301,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 1,
     context: 'adventure',
     targetType: 'self',
+    description: 'Communes with the soil to expose resource piles, mines, and terrain across the realm.',
     scaling: {
-      none: { manaCost: 2, baseValue: 1, powerMultiplier: 0, description: 'Reveals all loose resource piles on the world map.' },
-      basic: { manaCost: 1, baseValue: 1, powerMultiplier: 0, description: 'Reveals all resource piles on the world map.' },
-      advanced: { manaCost: 1, baseValue: 2, powerMultiplier: 0, description: 'Reveals resource piles and mines on the world map.' },
-      expert: { manaCost: 1, baseValue: 3, powerMultiplier: 0, description: 'Reveals terrain, mines, and resources across the map.' },
+      none: { manaCost: 2, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Reveals all loose resource piles on the world map.' },
+      basic: { manaCost: 1, baseValue: 1, powerMultiplier: 0, durationRounds: 1, description: 'Reveals all resource piles on the world map.' },
+      advanced: { manaCost: 1, baseValue: 2, powerMultiplier: 0, durationRounds: 1, description: 'Reveals resource piles and mines on the world map.' },
+      expert: { manaCost: 1, baseValue: 3, powerMultiplier: 0, durationRounds: 1, description: 'Reveals terrain, mines, and resources across the map.' },
     },
   },
   death_ripple: {
@@ -286,6 +318,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'all_units',
     isDamageSpell: true,
     affectsUndead: false,
+    description: 'Emits a pulse of necrotic energy that harms every living creature on the field.',
     scaling: {
       none: { manaCost: 10, baseValue: 10, powerMultiplier: 5, description: 'Deals 10 + 5×Power necrotic damage to all living creatures.' },
       basic: { manaCost: 8, baseValue: 10, powerMultiplier: 5, description: 'Deals 10 + 5×Power necrotic damage to all living creatures.' },
@@ -300,11 +333,27 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 2,
     context: 'combat',
     targetType: 'empty_hex',
+    description: 'Conjures hidden quicksand pits across the battlefield that halt walking enemies.',
     scaling: {
-      none: { manaCost: 8, baseValue: 4, powerMultiplier: 0, description: 'Places 4 hidden quicksand traps that halt walking enemies.' },
-      basic: { manaCost: 6, baseValue: 4, powerMultiplier: 0, description: 'Places 4 hidden quicksand traps.' },
-      advanced: { manaCost: 6, baseValue: 6, powerMultiplier: 0, description: 'Places 6 hidden quicksand traps.' },
-      expert: { manaCost: 6, baseValue: 8, powerMultiplier: 0, description: 'Places 8 hidden quicksand traps.' },
+      none: { manaCost: 8, baseValue: 4, powerMultiplier: 0, durationRounds: 99, description: 'Places 4 hidden quicksand traps that halt walking enemies.' },
+      basic: { manaCost: 6, baseValue: 4, powerMultiplier: 0, durationRounds: 99, description: 'Places 4 hidden quicksand traps.' },
+      advanced: { manaCost: 6, baseValue: 6, powerMultiplier: 0, durationRounds: 99, description: 'Places 6 hidden quicksand traps.' },
+      expert: { manaCost: 6, baseValue: 8, powerMultiplier: 0, durationRounds: 99, description: 'Places 8 hidden quicksand traps.' },
+    },
+  },
+  visions: {
+    id: 'visions',
+    name: 'Visions',
+    school: 'earth',
+    tier: 2,
+    context: 'adventure',
+    targetType: 'self',
+    description: 'Grants prophetic insight into nearby neutral stack sizes, dispositions, and enemy heroes.',
+    scaling: {
+      none: { manaCost: 4, baseValue: 1, powerMultiplier: 0, aoeRadius: 6, durationRounds: 1, description: 'Reveals exact counts and join odds of nearby wandering monsters.' },
+      basic: { manaCost: 2, baseValue: 1, powerMultiplier: 0, aoeRadius: 8, durationRounds: 1, description: 'Reveals exact counts and join odds of wandering monsters within 8 tiles.' },
+      advanced: { manaCost: 2, baseValue: 2, powerMultiplier: 0, aoeRadius: 12, durationRounds: 1, description: 'Reveals monster counts, join odds, and nearby enemy hero stats.' },
+      expert: { manaCost: 2, baseValue: 3, powerMultiplier: 0, aoeRadius: 18, durationRounds: 1, description: 'Reveals detailed monster, hero, and town garrison intelligence nearby.' },
     },
   },
   animate_dead: {
@@ -316,6 +365,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'dead_ally',
     onlyUndead: true,
     affectsUndead: true,
+    description: 'Channels dark earth magic to permanently reanimate slain allied Undead troops.',
     scaling: {
       none: { manaCost: 15, baseValue: 30, powerMultiplier: 50, description: 'Permanently restores 30 + 50×Power HP to an allied Undead stack.' },
       basic: { manaCost: 12, baseValue: 30, powerMultiplier: 50, description: 'Permanently restores 30 + 50×Power HP to an allied Undead stack.' },
@@ -332,6 +382,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'anti_magic',
     affectsUndead: true,
+    description: 'Cloaks an allied stack in a null-field granting immunity to combat spells.',
     scaling: {
       none: { manaCost: 15, baseValue: 3, powerMultiplier: 0, description: 'Target ally becomes immune to level 1–3 spells.' },
       basic: { manaCost: 12, baseValue: 3, powerMultiplier: 0, description: 'Target ally becomes immune to level 1–3 spells.' },
@@ -346,6 +397,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 3,
     context: 'combat',
     targetType: 'obstacle',
+    description: 'Shakes the foundations of a besieged fortress, fracturing castle wall sections.',
     scaling: {
       none: { manaCost: 20, baseValue: 2, powerMultiplier: 0, description: 'Damages 2 random siege wall sections.' },
       basic: { manaCost: 17, baseValue: 2, powerMultiplier: 0, description: 'Damages 2 random siege wall sections.' },
@@ -360,6 +412,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 3,
     context: 'combat',
     targetType: 'empty_hex',
+    description: 'Erects an impassable shimmering wall across empty combat hexes for 2 rounds.',
     scaling: {
       none: { manaCost: 12, baseValue: 2, powerMultiplier: 0, durationRounds: 2, description: 'Creates a 2-hex impassable arcane barrier for 2 rounds.' },
       basic: { manaCost: 9, baseValue: 2, powerMultiplier: 0, durationRounds: 2, description: 'Creates a 2-hex impassable barrier for 2 rounds.' },
@@ -376,6 +429,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'hex_area_1',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Rains blazing meteors onto a 7-hex cluster, devastating all stacks within.',
     scaling: {
       none: { manaCost: 16, baseValue: 25, powerMultiplier: 25, aoeRadius: 1, description: 'Calls fiery boulders across a 7-hex cluster for 25 + 25×Power damage.' },
       basic: { manaCost: 12, baseValue: 25, powerMultiplier: 25, aoeRadius: 1, description: 'Deals 25 + 25×Power damage in a 7-hex area.' },
@@ -391,6 +445,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     context: 'combat',
     targetType: 'dead_ally',
     affectsUndead: false,
+    description: 'Restores fallen living allies back into the battle (permanently with Earth Magic).',
     scaling: {
       none: { manaCost: 20, baseValue: 40, powerMultiplier: 50, description: 'Temporarily resurrects 40 + 50×Power HP of fallen living troops.' },
       basic: { manaCost: 16, baseValue: 40, powerMultiplier: 50, description: 'Permanently resurrects 40 + 50×Power HP of fallen living troops.' },
@@ -408,6 +463,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'sorrow',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Fills living enemy soldiers with dread, eroding their Morale.',
     scaling: {
       none: { manaCost: 16, baseValue: 1, powerMultiplier: 0, description: 'Reduces target living enemy’s Morale by -1.' },
       basic: { manaCost: 12, baseValue: 1, powerMultiplier: 0, description: 'Reduces target living enemy’s Morale by -1.' },
@@ -422,11 +478,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 4,
     context: 'adventure',
     targetType: 'town',
+    description: 'Whisks the hero instantaneously back to an allied town across the realm.',
     scaling: {
-      none: { manaCost: 16, baseValue: 300, powerMultiplier: 0, description: 'Teleports hero to the nearest allied unoccupied town (300 movement).' },
-      basic: { manaCost: 12, baseValue: 300, powerMultiplier: 0, description: 'Teleports hero to the nearest allied town.' },
-      advanced: { manaCost: 12, baseValue: 300, powerMultiplier: 0, description: 'Teleports hero to any allied unoccupied town.' },
-      expert: { manaCost: 12, baseValue: 200, powerMultiplier: 0, description: 'Teleports hero to any allied town (200 movement).' },
+      none: { manaCost: 16, baseValue: 300, powerMultiplier: 0, durationRounds: 1, description: 'Teleports hero to the nearest allied unoccupied town (300 movement).' },
+      basic: { manaCost: 12, baseValue: 300, powerMultiplier: 0, durationRounds: 1, description: 'Teleports hero to the nearest allied town.' },
+      advanced: { manaCost: 12, baseValue: 300, powerMultiplier: 0, durationRounds: 1, description: 'Teleports hero to any allied unoccupied town.' },
+      expert: { manaCost: 12, baseValue: 200, powerMultiplier: 0, durationRounds: 1, description: 'Teleports hero to any allied town (200 movement).' },
     },
   },
   implosion: {
@@ -438,6 +495,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Creates a catastrophic gravitational vacuum dealing massive single-target damage.',
     scaling: {
       none: { manaCost: 30, baseValue: 100, powerMultiplier: 75, description: 'Crushes target enemy stack for 100 + 75×Power damage.' },
       basic: { manaCost: 25, baseValue: 100, powerMultiplier: 75, description: 'Crushes target enemy stack for 100 + 75×Power damage.' },
@@ -458,6 +516,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'bloodlust',
     affectsUndead: true,
+    description: 'Ignites battle fury in allied troops, boosting their melee Attack rating.',
     scaling: {
       none: { manaCost: 5, baseValue: 3, powerMultiplier: 0, description: 'Target ally gains +3 Attack for melee strikes.' },
       basic: { manaCost: 4, baseValue: 3, powerMultiplier: 0, description: 'Target ally gains +3 Attack for melee strikes.' },
@@ -474,6 +533,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     statusEffect: 'curse',
     affectsUndead: true,
+    description: 'Hexes enemy weapons so every attack rolls minimum damage.',
     scaling: {
       none: { manaCost: 6, baseValue: 0, powerMultiplier: 0, description: 'Forces target enemy stack to deal minimum damage.' },
       basic: { manaCost: 5, baseValue: 0, powerMultiplier: 0, description: 'Forces target enemy stack to deal minimum damage.' },
@@ -491,6 +551,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'blind',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Dazzles a living enemy stack, immobilizing it until struck or cleansed.',
     scaling: {
       none: { manaCost: 10, baseValue: 50, powerMultiplier: 0, description: 'Blinds target living enemy until attacked (retaliates at 50%).' },
       basic: { manaCost: 8, baseValue: 50, powerMultiplier: 0, description: 'Blinds target living enemy (retaliates at 50% when woken).' },
@@ -507,6 +568,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'empty_hex',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Raises a blazing curtain across combat hexes that scorches any creature passing through.',
     scaling: {
       none: { manaCost: 8, baseValue: 10, powerMultiplier: 10, durationRounds: 2, description: 'Ignites 2 hexes dealing 10 + 10×Power damage to units entering.' },
       basic: { manaCost: 6, baseValue: 10, powerMultiplier: 10, durationRounds: 2, description: 'Ignites 2 hexes dealing 10 + 10×Power damage.' },
@@ -523,6 +585,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'hex_area_1',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Hurls an explosive sphere of flame across a 7-hex tactical radius.',
     scaling: {
       none: { manaCost: 15, baseValue: 15, powerMultiplier: 10, aoeRadius: 1, description: 'Detonates across 7 hexes for 15 + 10×Power fire damage.' },
       basic: { manaCost: 12, baseValue: 15, powerMultiplier: 10, aoeRadius: 1, description: 'Deals 15 + 10×Power fire damage in a 7-hex blast.' },
@@ -539,11 +602,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'empty_hex',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Scatters concealed runic explosives that detonate beneath marching enemy troops.',
     scaling: {
-      none: { manaCost: 18, baseValue: 25, powerMultiplier: 10, description: 'Places 4 explosive mines dealing 25 + 10×Power damage.' },
-      basic: { manaCost: 15, baseValue: 25, powerMultiplier: 10, description: 'Places 4 explosive mines dealing 25 + 10×Power damage.' },
-      advanced: { manaCost: 15, baseValue: 50, powerMultiplier: 10, description: 'Places 6 explosive mines dealing 50 + 10×Power damage.' },
-      expert: { manaCost: 15, baseValue: 100, powerMultiplier: 10, description: 'Places 8 explosive mines dealing 100 + 10×Power damage.' },
+      none: { manaCost: 18, baseValue: 25, powerMultiplier: 10, durationRounds: 99, description: 'Places 4 explosive mines dealing 25 + 10×Power damage.' },
+      basic: { manaCost: 15, baseValue: 25, powerMultiplier: 10, durationRounds: 99, description: 'Places 4 explosive mines dealing 25 + 10×Power damage.' },
+      advanced: { manaCost: 15, baseValue: 50, powerMultiplier: 10, durationRounds: 99, description: 'Places 6 explosive mines dealing 50 + 10×Power damage.' },
+      expert: { manaCost: 15, baseValue: 100, powerMultiplier: 10, durationRounds: 99, description: 'Places 8 explosive mines dealing 100 + 10×Power damage.' },
     },
   },
   misfortune: {
@@ -555,6 +619,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     statusEffect: 'misfortune',
     affectsUndead: true,
+    description: 'Casts an ill omen over opposing units, suppressing their Luck.',
     scaling: {
       none: { manaCost: 12, baseValue: 1, powerMultiplier: 0, description: 'Reduces target enemy’s Luck by -1.' },
       basic: { manaCost: 9, baseValue: 1, powerMultiplier: 0, description: 'Reduces target enemy’s Luck by -1.' },
@@ -571,6 +636,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'all_units',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Bathes the entire battlefield in apocalyptic flame, sparing only magic-immune units.',
     scaling: {
       none: { manaCost: 24, baseValue: 30, powerMultiplier: 50, description: 'Scorches every non-immune stack on the field for 30 + 50×Power.' },
       basic: { manaCost: 20, baseValue: 30, powerMultiplier: 50, description: 'Scorches every unit on the field for 30 + 50×Power.' },
@@ -588,11 +654,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'berserk',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Inflicts uncontrollable madness, forcing living foes to attack the nearest stack.',
     scaling: {
-      none: { manaCost: 20, baseValue: 1, powerMultiplier: 0, aoeRadius: 0, description: 'Drives target living enemy to attack the nearest creature.' },
-      basic: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 0, description: 'Drives target living enemy to attack the nearest creature.' },
-      advanced: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 1, description: 'Inflicts Berserk on all living enemies in a 7-hex cluster.' },
-      expert: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 2, description: 'Inflicts Berserk across a wide 19-hex area.' },
+      none: { manaCost: 20, baseValue: 1, powerMultiplier: 0, aoeRadius: 0, durationRounds: 1, description: 'Drives target living enemy to attack the nearest creature.' },
+      basic: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 0, durationRounds: 1, description: 'Drives target living enemy to attack the nearest creature.' },
+      advanced: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 1, durationRounds: 1, description: 'Inflicts Berserk on all living enemies in a 7-hex cluster.' },
+      expert: { manaCost: 16, baseValue: 1, powerMultiplier: 0, aoeRadius: 2, durationRounds: 1, description: 'Inflicts Berserk across a wide 19-hex area.' },
     },
   },
   fire_shield: {
@@ -604,6 +671,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'fire_shield',
     affectsUndead: true,
+    description: 'Envelops an allied stack in searing flames that burn melee attackers.',
     scaling: {
       none: { manaCost: 16, baseValue: 20, powerMultiplier: 0, description: 'Reflects 20% of melee damage back onto attackers as fire.' },
       basic: { manaCost: 12, baseValue: 20, powerMultiplier: 0, description: 'Reflects 20% of melee damage back onto attackers.' },
@@ -621,11 +689,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'frenzy',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Sacrifices an ally’s Defense to surge its Attack power to devastating heights.',
     scaling: {
-      none: { manaCost: 16, baseValue: 100, powerMultiplier: 0, description: 'Drops Defense to 0 and adds 100% of Defense to Attack.' },
-      basic: { manaCost: 12, baseValue: 100, powerMultiplier: 0, description: 'Drops Defense to 0 and adds 100% of Defense to Attack.' },
-      advanced: { manaCost: 12, baseValue: 150, powerMultiplier: 0, description: 'Drops Defense to 0 and adds 150% of Defense to Attack.' },
-      expert: { manaCost: 12, baseValue: 200, powerMultiplier: 0, description: 'Drops Defense to 0 and adds 200% of Defense to Attack.' },
+      none: { manaCost: 16, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: 'Drops Defense to 0 and adds 100% of Defense to Attack.' },
+      basic: { manaCost: 12, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: 'Drops Defense to 0 and adds 100% of Defense to Attack.' },
+      advanced: { manaCost: 12, baseValue: 150, powerMultiplier: 0, durationRounds: 1, description: 'Drops Defense to 0 and adds 150% of Defense to Attack.' },
+      expert: { manaCost: 12, baseValue: 200, powerMultiplier: 0, durationRounds: 1, description: 'Drops Defense to 0 and adds 200% of Defense to Attack.' },
     },
   },
   inferno: {
@@ -637,6 +706,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'hex_area_2',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Erupts in a towering 19-hex conflagration that incinerates clustered formations.',
     scaling: {
       none: { manaCost: 16, baseValue: 20, powerMultiplier: 10, aoeRadius: 2, description: 'Engulfs a 19-hex radius for 20 + 10×Power fire damage.' },
       basic: { manaCost: 12, baseValue: 20, powerMultiplier: 10, aoeRadius: 2, description: 'Engulfs a 19-hex radius for 20 + 10×Power fire damage.' },
@@ -653,6 +723,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'slayer',
     affectsUndead: true,
+    description: 'Empowers an allied stack with +8 Attack against Dragons and apex high-tier foes.',
     scaling: {
       none: { manaCost: 16, baseValue: 8, powerMultiplier: 0, description: 'Grants +8 Attack against Dragons and tier-7 titans.' },
       basic: { manaCost: 12, baseValue: 8, powerMultiplier: 0, description: 'Grants +8 Attack against Dragons and tier-7 titans.' },
@@ -662,7 +733,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
   },
 
   // ===========================================================================
-  // WATER MAGIC (14)
+  // WATER MAGIC (15)
   // ===========================================================================
   bless: {
     id: 'bless',
@@ -673,6 +744,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'bless',
     affectsUndead: false,
+    description: 'Consecrates living allied troops so every strike inflicts maximum base damage.',
     scaling: {
       none: { manaCost: 5, baseValue: 0, powerMultiplier: 0, description: 'Target living ally deals maximum base damage.' },
       basic: { manaCost: 4, baseValue: 0, powerMultiplier: 0, description: 'Target living ally deals maximum base damage.' },
@@ -688,6 +760,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     context: 'combat',
     targetType: 'single_ally',
     affectsUndead: false,
+    description: 'Cleanses harmful debuffs and heals wounds on living allied creatures.',
     scaling: {
       none: { manaCost: 6, baseValue: 10, powerMultiplier: 5, description: 'Removes negative spells and heals 10 + 5×Power HP.' },
       basic: { manaCost: 5, baseValue: 10, powerMultiplier: 5, description: 'Removes negative spells and heals 10 + 5×Power HP.' },
@@ -703,6 +776,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     context: 'combat',
     targetType: 'single_ally',
     affectsUndead: true,
+    description: 'Washes away active magical enchantments and hexes from combat units.',
     scaling: {
       none: { manaCost: 5, baseValue: 1, powerMultiplier: 0, description: 'Removes all spell effects from target allied stack.' },
       basic: { manaCost: 4, baseValue: 1, powerMultiplier: 0, description: 'Removes all spell effects from target allied stack.' },
@@ -717,11 +791,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 1,
     context: 'adventure',
     targetType: 'self',
+    description: 'Calls an empty vessel across the waves to an adjacent coastal water tile.',
     scaling: {
-      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, description: '50% chance to summon an unoccupied boat to adjacent water.' },
-      basic: { manaCost: 7, baseValue: 50, powerMultiplier: 0, description: '50% chance to summon an existing boat to adjacent water.' },
-      advanced: { manaCost: 7, baseValue: 75, powerMultiplier: 0, description: '75% chance to summon or conjure a boat to adjacent water.' },
-      expert: { manaCost: 7, baseValue: 100, powerMultiplier: 0, description: '100% guaranteed to summon or conjure a boat to adjacent water.' },
+      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to summon an unoccupied boat to adjacent water.' },
+      basic: { manaCost: 7, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to summon an existing boat to adjacent water.' },
+      advanced: { manaCost: 7, baseValue: 75, powerMultiplier: 0, durationRounds: 1, description: '75% chance to summon or conjure a boat to adjacent water.' },
+      expert: { manaCost: 7, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: '100% guaranteed to summon or conjure a boat to adjacent water.' },
     },
   },
   ice_bolt: {
@@ -733,6 +808,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Hurls a razor-sharp spear of conjured ice at a single enemy stack.',
     scaling: {
       none: { manaCost: 8, baseValue: 10, powerMultiplier: 20, description: 'Launches an icy spear for 10 + 20×Power damage.' },
       basic: { manaCost: 6, baseValue: 10, powerMultiplier: 20, description: 'Deals 10 + 20×Power cold damage to target enemy.' },
@@ -747,11 +823,27 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 2,
     context: 'combat',
     targetType: 'obstacle',
+    description: 'Clears a battlefield boulder, tree, or magical barrier blocking troop movement.',
     scaling: {
       none: { manaCost: 7, baseValue: 1, powerMultiplier: 0, description: 'Removes a natural battlefield obstacle.' },
       basic: { manaCost: 5, baseValue: 1, powerMultiplier: 0, description: 'Removes a natural battlefield obstacle.' },
       advanced: { manaCost: 5, baseValue: 2, powerMultiplier: 0, description: 'Removes a natural obstacle or Fire Wall.' },
       expert: { manaCost: 5, baseValue: 3, powerMultiplier: 0, description: 'Removes any obstacle including magical traps and barriers.' },
+    },
+  },
+  scuttle_boat: {
+    id: 'scuttle_boat',
+    name: 'Scuttle Boat',
+    school: 'water',
+    tier: 2,
+    context: 'adventure',
+    targetType: 'self',
+    description: 'Sinks an unoccupied nearby boat to deny enemy naval crossings.',
+    scaling: {
+      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to destroy an adjacent unoccupied boat.' },
+      basic: { manaCost: 6, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to destroy an adjacent unoccupied boat.' },
+      advanced: { manaCost: 6, baseValue: 75, powerMultiplier: 0, durationRounds: 1, description: '75% chance to destroy an adjacent unoccupied boat.' },
+      expert: { manaCost: 6, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: '100% guaranteed to sink an adjacent unoccupied boat.' },
     },
   },
   weakness: {
@@ -763,6 +855,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_enemy',
     statusEffect: 'weakness',
     affectsUndead: true,
+    description: 'Drains physical strength from enemy stacks, lowering their Attack rating.',
     scaling: {
       none: { manaCost: 8, baseValue: 3, powerMultiplier: 0, description: 'Reduces target enemy Attack by -3.' },
       basic: { manaCost: 6, baseValue: 3, powerMultiplier: 0, description: 'Reduces target enemy Attack by -3.' },
@@ -780,6 +873,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'forgetfulness',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Clouds the minds of living archers and casters, impairing or halting ranged attacks.',
     scaling: {
       none: { manaCost: 12, baseValue: 50, powerMultiplier: 0, description: 'Target ranged enemy deals 50% ranged damage.' },
       basic: { manaCost: 9, baseValue: 50, powerMultiplier: 0, description: 'Target ranged enemy deals 50% ranged damage.' },
@@ -796,6 +890,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'hex_area_1',
     isDamageSpell: true,
     affectsUndead: true,
+    description: 'Unleashes a ring of biting frost across the 6 hexes surrounding the chosen center.',
     scaling: {
       none: { manaCost: 12, baseValue: 15, powerMultiplier: 10, aoeRadius: 1, description: 'Freezes the 6 hexes around the target for 15 + 10×Power damage.' },
       basic: { manaCost: 9, baseValue: 15, powerMultiplier: 10, aoeRadius: 1, description: 'Deals 15 + 10×Power damage to the 6 surrounding hexes.' },
@@ -813,6 +908,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     statusEffect: 'mirth',
     isMindSpell: true,
     affectsUndead: false,
+    description: 'Lifts the spirits of living allied troops, increasing their Morale.',
     scaling: {
       none: { manaCost: 12, baseValue: 1, powerMultiplier: 0, description: 'Increases target living ally’s Morale by +1.' },
       basic: { manaCost: 9, baseValue: 1, powerMultiplier: 0, description: 'Increases target living ally’s Morale by +1.' },
@@ -828,6 +924,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     context: 'combat',
     targetType: 'single_ally',
     affectsUndead: true,
+    description: 'Instantly blinks an allied stack to an open tactical hex anywhere on the field.',
     scaling: {
       none: { manaCost: 15, baseValue: 1, powerMultiplier: 0, description: 'Instantly teleports an allied stack to any unoccupied hex.' },
       basic: { manaCost: 12, baseValue: 1, powerMultiplier: 0, description: 'Teleports an allied stack to an unoccupied hex.' },
@@ -843,6 +940,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     context: 'combat',
     targetType: 'single_ally',
     affectsUndead: true,
+    description: 'Conjures a full-strength illusory duplicate of an allied stack (shatters if damaged).',
     scaling: {
       none: { manaCost: 24, baseValue: 5, powerMultiplier: 0, description: 'Creates a fragile combat clone of an allied tier 1–5 stack.' },
       basic: { manaCost: 20, baseValue: 5, powerMultiplier: 0, description: 'Clones an allied tier 1–5 stack (vanishes upon taking damage).' },
@@ -859,6 +957,7 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'single_ally',
     statusEffect: 'prayer',
     affectsUndead: true,
+    description: 'Invokes a radiant blessing raising allied Attack, Defense, and Speed together.',
     scaling: {
       none: { manaCost: 16, baseValue: 2, powerMultiplier: 0, description: 'Target ally gains +2 Attack, +2 Defense, and +2 Speed.' },
       basic: { manaCost: 12, baseValue: 2, powerMultiplier: 0, description: 'Target ally gains +2 Attack, +2 Defense, and +2 Speed.' },
@@ -873,11 +972,12 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     tier: 4,
     context: 'adventure',
     targetType: 'self',
+    description: 'Freezes a shimmering path beneath the hero’s boots to cross oceans without a boat.',
     scaling: {
-      none: { manaCost: 12, baseValue: 60, powerMultiplier: 0, description: 'Allows hero to march across water at 60% speed for one turn.' },
-      basic: { manaCost: 8, baseValue: 60, powerMultiplier: 0, description: 'Walk across water at 60% movement rate for one turn.' },
-      advanced: { manaCost: 8, baseValue: 80, powerMultiplier: 0, description: 'Walk across water at 80% movement rate for one turn.' },
-      expert: { manaCost: 8, baseValue: 100, powerMultiplier: 0, description: 'Walk across water at 100% movement rate for one turn.' },
+      none: { manaCost: 12, baseValue: 60, powerMultiplier: 0, durationRounds: 1, description: 'Allows hero to march across water at 60% speed for one turn.' },
+      basic: { manaCost: 8, baseValue: 60, powerMultiplier: 0, durationRounds: 1, description: 'Walk across water at 60% movement rate for one turn.' },
+      advanced: { manaCost: 8, baseValue: 80, powerMultiplier: 0, durationRounds: 1, description: 'Walk across water at 80% movement rate for one turn.' },
+      expert: { manaCost: 8, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: 'Walk across water at 100% movement rate for one turn.' },
     },
   },
 };

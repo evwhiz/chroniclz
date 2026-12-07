@@ -279,7 +279,7 @@ export function exportSaveJson(
   const id = `export_${Date.now()}`;
   const name =
     slotName ??
-    `Heroes Save M${state.date.month} W${state.date.week} D${state.date.day}`;
+    `Chroniclz Save M${state.date.month} W${state.date.week} D${state.date.day}`;
   const payload: SerializedGameState = {
     schemaVersion: GAME_SCHEMA_VERSION,
     meta: buildSaveMeta(state, id, name, false),
@@ -309,7 +309,7 @@ export function importSaveJson(json: string): SerializedGameState {
     !candidate.state.map ||
     !candidate.state.date
   ) {
-    throw new Error('Invalid save file: missing required Heroes game state fields.');
+    throw new Error('Invalid save file: missing required Chroniclz game state fields.');
   }
 
   if (candidate.schemaVersion > GAME_SCHEMA_VERSION) {

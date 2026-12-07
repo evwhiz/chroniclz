@@ -31,6 +31,8 @@ export class AudioEngine implements AudioController {
   private masterGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private masterWarmShelf: BiquadFilterNode | null = null;
+  private masterSilkRollOff: BiquadFilterNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
 
   private composer: MusicComposer | null = null;
@@ -171,11 +173,15 @@ export class AudioEngine implements AudioController {
     safeDisconnect(this.musicGain);
     safeDisconnect(this.sfxGain);
     safeDisconnect(this.masterGain);
+    safeDisconnect(this.masterWarmShelf);
+    safeDisconnect(this.masterSilkRollOff);
     safeDisconnect(this.limiter);
 
     this.musicGain = null;
     this.sfxGain = null;
     this.masterGain = null;
+    this.masterWarmShelf = null;
+    this.masterSilkRollOff = null;
     this.limiter = null;
 
     if (this.ctx) {
@@ -234,15 +240,28 @@ export class AudioEngine implements AudioController {
   private buildAudioGraph(ctx: AudioContext): void {
     // Gentle master dynamics limiter prevents clipping during intense combat + spells
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -8;
-    limiter.knee.value = 12;
-    limiter.ratio.value = 4;
-    limiter.attack.value = 0.005;
-    limiter.release.value = 0.14;
+    limiter.threshold.value = -9;
+    limiter.knee.value = 14;
+    limiter.ratio.value = 3.5;
+    limiter.attack.value = 0.006;
+    limiter.release.value = 0.16;
     limiter.connect(ctx.destination);
 
+    // Fatigue-free mastering silk roll-off (~6.5 kHz) + gentle low-shelf warmth
+    const silkRollOff = ctx.createBiquadFilter();
+    silkRollOff.type = 'lowpass';
+    silkRollOff.frequency.value = 6500;
+    silkRollOff.Q.value = 0.55;
+    silkRollOff.connect(limiter);
+
+    const warmShelf = ctx.createBiquadFilter();
+    warmShelf.type = 'lowshelf';
+    warmShelf.frequency.value = 155;
+    warmShelf.gain.value = 1.8;
+    warmShelf.connect(silkRollOff);
+
     const masterGain = ctx.createGain();
-    masterGain.connect(limiter);
+    masterGain.connect(warmShelf);
 
     const musicGain = ctx.createGain();
     musicGain.connect(masterGain);
@@ -251,6 +270,8 @@ export class AudioEngine implements AudioController {
     sfxGain.connect(masterGain);
 
     this.limiter = limiter;
+    this.masterSilkRollOff = silkRollOff;
+    this.masterWarmShelf = warmShelf;
     this.masterGain = masterGain;
     this.musicGain = musicGain;
     this.sfxGain = sfxGain;

@@ -33,6 +33,7 @@ import {
 import {
   addLogEntry,
   addResources,
+  clearDailyAdventureBuffs,
   cloneResources,
   getHeroMaxMana,
   getHeroMaxMovement,
@@ -167,6 +168,7 @@ export function createNewGame(config: NewGameConfig): GameState {
       faction,
       owner?.id ?? null,
       obj.coord,
+      Boolean(owner),
     );
 
     // Give neutral towns a modest garrison guard so conquering them is meaningful
@@ -317,6 +319,7 @@ export function advanceDay(state: GameState): DayAdvanceReport {
 
   const diffCfg = DIFFICULTY_CONFIGS[state.config.difficulty];
   const eliminatedPlayerIds: string[] = [];
+  clearDailyAdventureBuffs(state);
 
   // 1. Daily income, AI bonuses, build reset, hero refresh & 7-day townless check
   for (const player of state.players) {
@@ -358,6 +361,12 @@ export function advanceDay(state: GameState): DayAdvanceReport {
     player.heroIds = aliveHeroes.map((h) => h.id);
 
     for (const hero of aliveHeroes) {
+      hero.temporaryBonuses.flyActiveToday = false;
+      hero.temporaryBonuses.waterWalkActiveToday = false;
+      hero.temporaryBonuses.visionsActiveToday = false;
+      hero.temporaryBonuses.disguiseActiveToday = false;
+      hero.temporaryBonuses.dimensionDoorCastsToday = 0;
+
       hero.maxMovement = getHeroMaxMovement(state, hero);
       hero.movement = hero.maxMovement;
 

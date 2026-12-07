@@ -40,6 +40,7 @@ import {
   clamp,
   createEmptyArmy,
   findOpenArtifactSlot,
+  getAvailableSpellsForHero,
   getHeroEffectiveStats,
   getHeroLuck,
   getHeroMorale,
@@ -50,6 +51,7 @@ import {
   getPlayerById,
   hasCreatureAbility,
   hasEquippedArtifactEffect,
+  heroHasArtifactGrantedSpell,
   nextInt,
   nextRandom,
   normalizeArmy,
@@ -85,6 +87,24 @@ export interface DamagePreview {
   hasObstaclePenalty: boolean;
   hasMeleePenalty: boolean;
   willRetaliate: boolean;
+}
+
+export interface CombatAttackHoverPreview {
+  mode: 'melee' | 'ranged';
+  minDamage: number;
+  maxDamage: number;
+  minKills: number;
+  maxKills: number;
+  targetWillRetaliate: boolean;
+  rangedPenalty: boolean;
+  joustBonusPct: number;
+}
+
+export interface ValidCombatSpellTargets {
+  isAutoCast: boolean;
+  validUnitIds: string[];
+  validHexes: HexCoord[];
+  aoeRadius: number;
 }
 
 export interface ValidAttackOption {
@@ -1677,6 +1697,210 @@ export function getHeroSpellMastery(hero: HeroState, spell: SpellDefinition): Sk
   return getHeroSkillMastery(hero, skillId);
 }
 
+export function getCombatAttackHoverPreview(
+  state: GameState,
+  combat: CombatState,
+  attackerUnitId: string,
+  targetUnitId: string,
+  approachHex?: HexCoord,
+): CombatAttackHoverPreview {
+  const attacker = combat.units.find((u) => u.id === attackerUnitId);
+  const defender = combat.units.find((u) => u.id === targetUnitId);
+  if (!attacker || !defender || attacker.count <= 0 || defender.count <= 0) {
+    return {
+      mode: 'melee',
+      minDamage: 0,
+      maxDamage: 0,
+      minKills: 0,
+      maxKills: 0,
+      targetWillRetaliate: false,
+      rangedPenalty: false,
+      joustBonusPct: 0,
+    };
+  }
+
+  const isRanged = canUnitShoot(combat, attacker);
+  const hexesTraveled =
+    !isRanged && approachHex ? hexDistance(attacker.hex, approachHex) : 0;
+
+  const preview = computeDamagePreview(state, combat, attackerUnitId, targetUnitId, {
+    isRanged,
+    hexesTraveled,
+  });
+
+  const attDef = CREATURES[attacker.creatureId];
+  const defDef = CREATURES[defender.creatureId];
+  const joustBonusPct =
+    !isRanged &&
+    hexesTraveled > 0 &&
+    hasCreatureAbility(attDef, 'jousting') &&
+    !hasCreatureAbility(defDef, 'immune_to_jousting')
+      ? hexesTraveled * 5
+      : 0;
+
+  return {
+    mode: isRanged ? 'ranged' : 'melee',
+    minDamage: preview.minDamage,
+    maxDamage: preview.maxDamage,
+    minKills: preview.minKills,
+    maxKills: preview.maxKills,
+    targetWillRetaliate: preview.willRetaliate,
+    rangedPenalty: preview.hasRangePenalty || preview.hasObstaclePenalty,
+    joustBonusPct,
+  };
+}
+
+export function getValidCombatSpellTargets(
+  state: GameState,
+  combat: CombatState,
+  side: CombatSide,
+  spellId: SpellId,
+): ValidCombatSpellTargets {
+  const spell = SPELLS[spellId];
+  if (!spell || spell.context !== 'combat') {
+    return { isAutoCast: false, validUnitIds: [], validHexes: [], aoeRadius: 0 };
+  }
+
+  const hero = getSideHero(state, combat, side);
+  const mastery: SkillMastery = hero ? getHeroSpellMastery(hero, spell) : 'none';
+  const scale = spell.scaling[mastery];
+  const aoeRadius =
+    scale.aoeRadius ??
+    (spell.targetType === 'hex_area_2' ? 2 : spell.targetType === 'hex_area_1' ? 1 : 0);
+
+  const isGlobalSpell =
+    Boolean(scale.massTarget) ||
+    spell.targetType === 'all_enemies' ||
+    spell.targetType === 'all_allies' ||
+    spell.targetType === 'all_units' ||
+    spell.targetType === 'self' ||
+    spellId === 'earthquake' ||
+    spellId === 'armageddon' ||
+    spellId === 'destroy_undead' ||
+    spellId === 'death_ripple' ||
+    spellId === 'land_mine' ||
+    spellId === 'quicksand';
+
+  const validUnitIds: string[] = [];
+  const validHexes: HexCoord[] = [];
+  const seenHex = new Set<string>();
+  const pushHex = (h: HexCoord) => {
+    const k = hexKey(h);
+    if (!seenHex.has(k)) {
+      seenHex.add(k);
+      validHexes.push(h);
+    }
+  };
+
+  if (spellId === 'resurrection' || spellId === 'animate_dead' || spell.targetType === 'dead_ally') {
+    const isUndeadSpell = spellId === 'animate_dead';
+    for (const u of combat.units) {
+      if (u.side !== side || u.isClone || u.isSummoned) continue;
+      if (u.count >= u.initialCount && u.currentHp >= u.maxHp) continue;
+      const def = CREATURES[u.creatureId];
+      if (hasCreatureAbility(def, 'undead') !== isUndeadSpell) continue;
+      if (isUnitImmuneToSpell(u, spell)) continue;
+      validUnitIds.push(u.id);
+      pushHex(u.hex);
+      if (u.tailHex) pushHex(u.tailHex);
+    }
+    return { isAutoCast: false, validUnitIds, validHexes, aoeRadius };
+  }
+
+  if (spellId === 'earthquake') {
+    if (combat.siege) {
+      for (const w of Object.values(combat.siege.walls)) {
+        if (w.state !== 'destroyed') pushHex(w.hex);
+      }
+    }
+    return { isAutoCast: true, validUnitIds: [], validHexes, aoeRadius: 0 };
+  }
+
+  if (spellId === 'land_mine' || spellId === 'quicksand') {
+    return { isAutoCast: true, validUnitIds: [], validHexes: [], aoeRadius: 0 };
+  }
+
+  if (spell.targetType === 'obstacle' || spellId === 'remove_obstacle') {
+    for (const obs of combat.obstacles) {
+      for (const h of obs.hexes) pushHex(h);
+    }
+    return { isAutoCast: false, validUnitIds: [], validHexes, aoeRadius: 0 };
+  }
+
+  if (spell.targetType === 'hex_area_1' || spell.targetType === 'hex_area_2') {
+    for (let row = 0; row < COMBAT_GRID_ROWS; row++) {
+      for (let col = 0; col < COMBAT_GRID_COLS; col++) {
+        pushHex({ col, row });
+      }
+    }
+    for (const u of combat.units) {
+      if (u.count > 0 && u.side !== side && !isUnitImmuneToSpell(u, spell)) {
+        validUnitIds.push(u.id);
+      }
+    }
+    return { isAutoCast: false, validUnitIds, validHexes, aoeRadius: Math.max(1, aoeRadius) };
+  }
+
+  if (spell.targetType === 'empty_hex' || spellId === 'fire_wall' || spellId === 'force_field') {
+    const occupied = new Set<string>();
+    for (const u of combat.units) {
+      if (u.count <= 0) continue;
+      for (const h of getUnitOccupiedHexes(u)) occupied.add(hexKey(h));
+    }
+    for (let row = 0; row < COMBAT_GRID_ROWS; row++) {
+      for (let col = 0; col < COMBAT_GRID_COLS; col++) {
+        const h = { col, row };
+        if (!occupied.has(hexKey(h))) pushHex(h);
+      }
+    }
+    return { isAutoCast: false, validUnitIds: [], validHexes, aoeRadius };
+  }
+
+  // Unit-targeted or global/mass unit spells
+  for (const u of combat.units) {
+    if (u.count <= 0) continue;
+    if (isUnitImmuneToSpell(u, spell)) continue;
+    if (spellId === 'destroy_undead' && !hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+      continue;
+    }
+    if (spellId === 'death_ripple' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+      continue;
+    }
+    if (spellId === 'cure' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+      continue;
+    }
+
+    const wantsEnemy =
+      spell.targetType === 'single_enemy' ||
+      spell.targetType === 'all_enemies' ||
+      (spell.statusEffect !== undefined && !isPositiveStatus(spell.statusEffect) && spell.targetType !== 'all_units');
+    const wantsAlly =
+      spell.targetType === 'single_ally' ||
+      spell.targetType === 'all_allies' ||
+      spellId === 'cure' ||
+      spellId === 'clone' ||
+      (spell.statusEffect !== undefined && isPositiveStatus(spell.statusEffect) && spell.targetType !== 'all_units');
+
+    if (spell.targetType === 'all_units' || spellId === 'armageddon' || spellId === 'destroy_undead' || spellId === 'death_ripple' || (spellId === 'dispel' && scale.massTarget)) {
+      validUnitIds.push(u.id);
+    } else if (wantsAlly && !wantsEnemy) {
+      if (u.side === side) validUnitIds.push(u.id);
+    } else if (wantsEnemy && !wantsAlly) {
+      if (u.side !== side) validUnitIds.push(u.id);
+    } else {
+      validUnitIds.push(u.id);
+    }
+  }
+
+  for (const uid of validUnitIds) {
+    const u = combat.units.find((x) => x.id === uid);
+    if (!u) continue;
+    for (const h of getUnitOccupiedHexes(u)) pushHex(h);
+  }
+
+  return { isAutoCast: isGlobalSpell, validUnitIds, validHexes, aoeRadius };
+}
+
 export function castCombatSpell(
   state: GameState,
   combat: CombatState,
@@ -1699,12 +1923,147 @@ export function castCombatSpell(
     return { ok: false, message: 'Not a valid combat spell.', ended: false, sfx: 'error' };
   }
 
+  // Validate spellbook & spell knowledge BEFORE spending mana or round cast!
+  if (!hero.hasSpellbook && !heroHasArtifactGrantedSpell(hero, spellId)) {
+    return {
+      ok: false,
+      message: `${hero.name} does not have a Spellbook! Purchase one at a Mage Guild.`,
+      ended: false,
+      sfx: 'error',
+    };
+  }
+  if (!getAvailableSpellsForHero(hero).has(spellId)) {
+    return {
+      ok: false,
+      message: `${hero.name} does not know ${spell.name}.`,
+      ended: false,
+      sfx: 'error',
+    };
+  }
+
   const mastery = getHeroSpellMastery(hero, spell);
   const scale = spell.scaling[mastery];
   if (hero.mana < scale.manaCost) {
     return { ok: false, message: `Not enough mana (need ${scale.manaCost}).`, ended: false, sfx: 'error' };
   }
 
+  const targetInfo = getValidCombatSpellTargets(state, combat, side, spellId);
+  const isResurrectLike = spellId === 'resurrection' || spellId === 'animate_dead';
+
+  const targetUnit = targetUnitId
+    ? combat.units.find((u) => u.id === targetUnitId)
+    : targetHex
+      ? combat.units.find(
+          (u) =>
+            (u.count > 0 || isResurrectLike) &&
+            (u.count > 0
+              ? getUnitOccupiedHexes(u).some((h) => hexesEqual(h, targetHex))
+              : hexesEqual(u.hex, targetHex)),
+        )
+      : undefined;
+
+  // Validate target BEFORE spending mana or consuming the round's cast!
+  if (targetInfo.isAutoCast) {
+    if (spellId === 'earthquake') {
+      if (!combat.siege || targetInfo.validHexes.length === 0) {
+        return {
+          ok: false,
+          message: 'Earthquake can only be cast against intact siege walls.',
+          ended: false,
+          sfx: 'error',
+        };
+      }
+    } else if (spellId !== 'land_mine' && spellId !== 'quicksand' && targetInfo.validUnitIds.length === 0) {
+      return {
+        ok: false,
+        message: `No valid targets on the battlefield for ${spell.name}.`,
+        ended: false,
+        sfx: 'error',
+      };
+    }
+  } else if (isResurrectLike) {
+    if (targetUnit) {
+      if (!targetInfo.validUnitIds.includes(targetUnit.id)) {
+        return {
+          ok: false,
+          message: `${spell.name} requires a fallen ${spellId === 'animate_dead' ? 'undead' : 'living'} allied stack.`,
+          ended: false,
+          sfx: 'error',
+        };
+      }
+    } else if (targetInfo.validUnitIds.length === 0) {
+      return {
+        ok: false,
+        message: `No fallen ${spellId === 'animate_dead' ? 'undead' : 'living'} allies to restore with ${spell.name}.`,
+        ended: false,
+        sfx: 'error',
+      };
+    }
+  } else if (spell.targetType === 'obstacle' || spellId === 'remove_obstacle') {
+    if (combat.obstacles.length === 0) {
+      return {
+        ok: false,
+        message: 'There are no battlefield obstacles to remove.',
+        ended: false,
+        sfx: 'error',
+      };
+    }
+  } else if (spellId === 'teleport') {
+    if (!targetUnit || targetUnit.side !== side || targetUnit.count <= 0) {
+      return { ok: false, message: 'Select an allied unit to teleport.', ended: false, sfx: 'error' };
+    }
+    if (!targetHex || !isValidHex(targetHex)) {
+      return { ok: false, message: 'Select a valid destination hex.', ended: false, sfx: 'error' };
+    }
+    const blocked = buildBlockedHexMap(combat, targetUnit);
+    if (!canUnitStandAt(combat, targetUnit, targetHex, blocked)) {
+      return { ok: false, message: 'Destination hex is blocked for Teleport.', ended: false, sfx: 'error' };
+    }
+  } else if (spell.targetType === 'empty_hex' || spellId === 'fire_wall' || spellId === 'force_field') {
+    if (!targetHex || !isValidHex(targetHex)) {
+      return { ok: false, message: `Select a valid empty hex for ${spell.name}.`, ended: false, sfx: 'error' };
+    }
+  } else if (spell.targetType === 'hex_area_1' || spell.targetType === 'hex_area_2') {
+    const chosenHex = targetHex ?? targetUnit?.hex;
+    if (!chosenHex || !isValidHex(chosenHex)) {
+      return { ok: false, message: `Select a target hex for ${spell.name}.`, ended: false, sfx: 'error' };
+    }
+  } else if (spell.targetType === 'single_enemy') {
+    if (!targetUnit || targetUnit.count <= 0 || targetUnit.side === side) {
+      return { ok: false, message: `Select an enemy unit for ${spell.name}.`, ended: false, sfx: 'error' };
+    }
+    if (isUnitImmuneToSpell(targetUnit, spell)) {
+      return {
+        ok: false,
+        message: `${CREATURES[targetUnit.creatureId].pluralName} are immune to ${spell.name}!`,
+        ended: false,
+        sfx: 'error',
+      };
+    }
+  } else if (spell.targetType === 'single_ally') {
+    if (!targetUnit || targetUnit.count <= 0 || targetUnit.side !== side) {
+      return { ok: false, message: `Select an allied unit for ${spell.name}.`, ended: false, sfx: 'error' };
+    }
+    if (isUnitImmuneToSpell(targetUnit, spell) || (spellId === 'cure' && hasCreatureAbility(CREATURES[targetUnit.creatureId], 'undead'))) {
+      return {
+        ok: false,
+        message: `${CREATURES[targetUnit.creatureId].pluralName} cannot be affected by ${spell.name}!`,
+        ended: false,
+        sfx: 'error',
+      };
+    }
+    if (spellId === 'clone') {
+      const blocked = buildBlockedHexMap(combat, targetUnit);
+      const hasOpenAdj = getHexNeighbors(targetUnit.hex).some((h) =>
+        canUnitStandAt(combat, targetUnit, h, blocked),
+      );
+      if (!hasOpenAdj) {
+        return { ok: false, message: 'No open adjacent hex to place the Clone.', ended: false, sfx: 'error' };
+      }
+    }
+  }
+
+  // All validations passed — now deduct mana and mark cast for this round!
   hero.mana -= scale.manaCost;
   if (side === 'attacker') combat.attackerCastThisRound = true;
   else combat.defenderCastThisRound = true;
@@ -1725,15 +2084,6 @@ export function castCombatSpell(
       : 0;
   const damageMultiplier = 1 + sorcFrac + artSpFrac + specBonus;
 
-  const targetUnit = targetUnitId
-    ? combat.units.find((u) => u.id === targetUnitId)
-    : targetHex
-      ? combat.units.find(
-          (u) =>
-            u.count > 0 &&
-            getUnitOccupiedHexes(u).some((h) => hexesEqual(h, targetHex)),
-        )
-      : undefined;
   const centerHex = targetHex ?? targetUnit?.hex ?? { col: 7, row: 5 };
 
   const rawValue = scale.baseValue + spellPower * scale.powerMultiplier;
@@ -2374,8 +2724,9 @@ export function stepAutoCombat(state: GameState): CombatStepResult {
       'stone_skin',
       'bloodlust',
     ];
+    const availSpells = getAvailableSpellsForHero(hero);
     for (const sid of prioritySpells) {
-      if (!hero.spellbook.includes(sid)) continue;
+      if (!availSpells.has(sid)) continue;
       const sDef = SPELLS[sid];
       if (!sDef || sDef.context !== 'combat') continue;
       const mastery = getHeroSpellMastery(hero, sDef);

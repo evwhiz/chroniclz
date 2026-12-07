@@ -1,12 +1,17 @@
 // =============================================================================
-// Heroes of Might & Magic — Renderer Barrel Exports
+// Heroes of Might & Magic (Chroniclz) — Renderer Barrel Exports
 // =============================================================================
 
 export {
   SpriteFactory,
   spriteFactory,
+  loadIllustratedTexture,
+  getHomeScreenBackdropUrl,
   getCreaturePortraitUrl,
+  getFallbackCreaturePortraitUrl,
   getHeroPortraitUrl,
+  getFallbackHeroPortraitUrl,
+  getFallbackPortraitUrl,
   getArtifactIconUrl,
   getSpellIconUrl,
   getResourceIconUrl,

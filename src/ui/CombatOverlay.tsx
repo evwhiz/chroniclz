@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Castle,
   ChevronDown,
@@ -20,6 +21,7 @@ import {
   type ArtifactDefinition,
   type ArtifactId,
   type CombatState,
+  type CombatUnit,
   type CreatureDefinition,
   type CreatureId,
   type HeroState,
@@ -32,6 +34,20 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import {
+  CombatHoverTooltipBody,
+  CreatureTooltipBody,
+  FloatingTooltipCard,
+  RichTooltip,
+  type CombatAttackPreviewData,
+} from './RichTooltip';
+
+export interface CombatHoverPreviewState {
+  screenX: number;
+  screenY: number;
+  unit: CombatUnit;
+  attackPreview?: CombatAttackPreviewData | null;
+}
 
 export interface CombatOverlayProps {
   combat: CombatState;
@@ -43,6 +59,8 @@ export interface CombatOverlayProps {
   combatCanvasHostRef: React.Ref<HTMLDivElement>;
   selectedSpellId: SpellId | null;
   isHumanTurn: boolean;
+  hoverPreview?: CombatHoverPreviewState | null;
+  combatToast?: string | null;
   assets?: UiAssetResolver;
   onWait: () => void;
   onDefend: () => void;
@@ -64,6 +82,8 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   combatCanvasHostRef,
   selectedSpellId,
   isHumanTurn,
+  hoverPreview,
+  combatToast,
   assets,
   onWait,
   onDefend,
@@ -103,6 +123,18 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
       combat.surrenderCost > 0,
   );
 
+  const spellDisabledTooltip = !canAct
+    ? combat.autoCombat
+      ? 'Disable Auto-Combat (Q) to cast spells manually.'
+      : 'Wait for your unit’s turn to cast a spell.'
+    : !activeSideHero
+      ? 'No hero is commanding this side.'
+      : !activeSideHero.hasSpellbook
+        ? `${activeSideHero.name} does not own a Spellbook! Purchase one for 500 Gold at any Town’s Mage Guild.`
+        : alreadyCastThisRound
+          ? 'You have already cast a spell this combat round (1 spell per round).'
+          : 'Open Hero Spellbook to cast a Combat Spell (Hotkey: C).';
+
   const intactWalls = combat.siege
     ? Object.values(combat.siege.walls).filter((w) => w.state !== 'destroyed').length
     : 0;
@@ -130,7 +162,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             alignItems: 'center',
             gap: 10,
             minWidth: 225,
-            borderColor: 'rgba(59, 130, 246, 0.5)',
+            borderColor: 'rgba(59, 130, 246, 0.55)',
           }}
         >
           <SafePortraitImg
@@ -142,13 +174,37 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   )
                 : undefined
             }
+            fallbackSrc={
+              attackerHero
+                ? assets?.getHeroFallbackUrl?.(
+                    attackerHero.templateId,
+                    attackerHero.faction,
+                  )
+                : undefined
+            }
             alt={attackerHero?.name ?? 'Attacker'}
-            size={40}
+            size={42}
             accent="#3b82f6"
           />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-parchment)' }}>
-              {attackerHero?.name ?? 'Attacking Force'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-parchment)' }}>
+                {attackerHero?.name ?? 'Attacking Force'}
+              </span>
+              {attackerHero && !attackerHero.hasSpellbook && (
+                <RichTooltip content="Buy a Spellbook at your Town's Mage Guild for 500 Gold to unlock combat magic.">
+                  <span
+                    className="pill-badge"
+                    style={{
+                      background: 'rgba(245, 158, 11, 0.16)',
+                      color: '#fde68a',
+                      fontSize: '0.6rem',
+                    }}
+                  >
+                    No Spellbook
+                  </span>
+                </RichTooltip>
+              )}
             </div>
             {attackerHero ? (
               <>
@@ -179,7 +235,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
           </div>
         </div>
 
-        {/* Center Round & Siege Status */}
+        {/* Center Ornate Plaque: Round, Siege, Spell Target Banner & Error Toast */}
         <div
           style={{
             display: 'flex',
@@ -188,36 +244,26 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             gap: 6,
           }}
         >
-          <div
-            className="hud-glass"
-            style={{
-              padding: '6px 16px',
-              borderRadius: 999,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              fontSize: '0.78rem',
-            }}
-          >
+          <div className="chroniclz-plaque" style={{ fontSize: '0.78rem' }}>
             <Swords size={14} color="#f7dc84" />
-            <span className="font-display" style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>
-              Round {combat.round}
-            </span>
-            <span style={{ color: 'var(--text-secondary)' }}>
+            <span>Round {combat.round}</span>
+            <span style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-sans)', textTransform: 'none', letterSpacing: 0 }}>
               · {humanizeId(combat.terrain)}
             </span>
             {combat.siege && (
               <span
                 className="pill-badge"
                 style={{
-                  background: 'rgba(245, 158, 11, 0.16)',
+                  background: 'rgba(245, 158, 11, 0.18)',
                   color: '#fde68a',
-                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  fontFamily: 'var(--font-sans)',
+                  textTransform: 'none',
                 }}
               >
                 <Castle size={11} />
-                Siege ({humanizeId(combat.siege.fortificationLevel)} · {intactWalls}/5 Walls ·{' '}
-                {aliveTowers} Towers)
+                {humanizeId(combat.siege.fortificationLevel)} · {intactWalls}/5 Walls ·{' '}
+                {aliveTowers} Towers
               </span>
             )}
           </div>
@@ -231,13 +277,14 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
-                borderColor: '#60a5fa',
+                borderColor: '#38bdf8',
                 fontSize: '0.78rem',
               }}
             >
-              <Sparkles size={14} color="#60a5fa" />
+              <Sparkles size={14} color="#38bdf8" />
               <span>
-                Select target for <strong style={{ color: '#bae6fd' }}>{activeSpell.name}</strong>
+                Click a highlighted target for{' '}
+                <strong style={{ color: '#bae6fd' }}>{activeSpell.name}</strong>
               </span>
               <button
                 type="button"
@@ -247,6 +294,25 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               >
                 <X size={12} /> Cancel
               </button>
+            </div>
+          )}
+
+          {combatToast && (
+            <div
+              className="hud-glass-strong"
+              style={{
+                padding: '6px 14px',
+                borderRadius: 999,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                borderColor: 'rgba(248, 113, 113, 0.7)',
+                color: '#fecaca',
+                fontSize: '0.76rem',
+              }}
+            >
+              <AlertTriangle size={13} color="#f87171" />
+              <span>{combatToast}</span>
             </div>
           )}
         </div>
@@ -261,7 +327,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             alignItems: 'center',
             gap: 10,
             minWidth: 225,
-            borderColor: 'rgba(239, 68, 68, 0.5)',
+            borderColor: 'rgba(239, 68, 68, 0.55)',
             flexDirection: 'row-reverse',
             textAlign: 'right',
           }}
@@ -275,8 +341,16 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   )
                 : undefined
             }
+            fallbackSrc={
+              defenderHero
+                ? assets?.getHeroFallbackUrl?.(
+                    defenderHero.templateId,
+                    defenderHero.faction,
+                  )
+                : undefined
+            }
             alt={defenderHero?.name ?? 'Defenders'}
-            size={40}
+            size={42}
             accent="#ef4444"
           />
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -312,6 +386,18 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Battlefield Hover Tooltip (Damage/Kills/Retaliation + Unit Stats) */}
+      {hoverPreview && combat.phase === 'active' && creaturesById[hoverPreview.unit.creatureId] && (
+        <FloatingTooltipCard x={hoverPreview.screenX} y={hoverPreview.screenY}>
+          <CombatHoverTooltipBody
+            targetUnit={hoverPreview.unit}
+            targetCreature={creaturesById[hoverPreview.unit.creatureId]}
+            attackPreview={hoverPreview.attackPreview}
+            assets={assets}
+          />
+        </FloatingTooltipCard>
+      )}
 
       {/* Collapsible Combat Log Drawer */}
       <div
@@ -391,125 +477,150 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             const isActive = unit.id === combat.activeUnitId;
             const sideColor = unit.side === 'attacker' ? '#3b82f6' : '#ef4444';
             return (
-              <div
+              <RichTooltip
                 key={unit.id}
-                title={`${unit.count} ${cr?.name ?? unit.creatureId} (${unit.side}) · HP ${unit.currentHp}/${unit.maxHp}`}
-                style={{
-                  position: 'relative',
-                  padding: 3,
-                  borderRadius: 8,
-                  border: `2px solid ${isActive ? '#f7dc84' : sideColor}`,
-                  background: isActive
-                    ? 'rgba(247, 220, 132, 0.2)'
-                    : 'rgba(10, 12, 20, 0.75)',
-                  boxShadow: isActive ? '0 0 14px rgba(247, 220, 132, 0.45)' : 'none',
-                  flexShrink: 0,
-                  opacity: unit.hasActedThisRound ? 0.55 : 1,
-                }}
+                content={
+                  cr ? (
+                    <CreatureTooltipBody
+                      creature={cr}
+                      count={unit.count}
+                      liveUnit={unit}
+                      assets={assets}
+                    />
+                  ) : null
+                }
               >
-                <SafePortraitImg
-                  src={assets?.getCreaturePortraitUrl?.(unit.creatureId)}
-                  alt={cr?.name ?? unit.creatureId}
-                  size={38}
-                  accent={sideColor}
-                />
-                <span className="army-slot-count" style={{ top: 'auto', bottom: 1, right: 2 }}>
-                  {unit.count}
-                </span>
-                {unit.hasWaitedThisRound && (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: -4,
-                      right: -4,
-                      background: '#0f172a',
-                      border: '1px solid #f7dc84',
-                      borderRadius: '50%',
-                      width: 15,
-                      height: 15,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.58rem',
-                      color: '#f7dc84',
-                    }}
-                  >
-                    W
+                <div
+                  style={{
+                    position: 'relative',
+                    padding: 3,
+                    borderRadius: 8,
+                    border: `2px solid ${isActive ? '#f7dc84' : sideColor}`,
+                    background: isActive
+                      ? 'rgba(247, 220, 132, 0.22)'
+                      : 'rgba(10, 12, 20, 0.8)',
+                    boxShadow: isActive ? '0 0 14px rgba(247, 220, 132, 0.48)' : 'none',
+                    flexShrink: 0,
+                    opacity: unit.hasActedThisRound ? 0.55 : 1,
+                  }}
+                >
+                  <SafePortraitImg
+                    src={assets?.getCreaturePortraitUrl?.(unit.creatureId)}
+                    fallbackSrc={assets?.getCreatureFallbackUrl?.(unit.creatureId)}
+                    alt={cr?.name ?? unit.creatureId}
+                    size={38}
+                    accent={sideColor}
+                  />
+                  <span className="army-slot-count" style={{ top: 'auto', bottom: 1, right: 2 }}>
+                    {unit.count}
                   </span>
-                )}
-              </div>
+                  {unit.hasWaitedThisRound && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -4,
+                        right: -4,
+                        background: '#0f172a',
+                        border: '1px solid #f7dc84',
+                        borderRadius: '50%',
+                        width: 15,
+                        height: 15,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '0.58rem',
+                        color: '#f7dc84',
+                      }}
+                    >
+                      W
+                    </span>
+                  )}
+                </div>
+              </RichTooltip>
             );
           })}
         </div>
 
-        {/* Action Buttons */}
+        {/* Action Buttons with Rich Tooltips */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            disabled={!canWait}
-            onClick={onWait}
-            title="Wait until end of round (W)"
-          >
-            <Hourglass size={14} />
-            <span>Wait (W)</span>
-          </button>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            disabled={!canAct}
-            onClick={onDefend}
-            title="Defend +20% Defense (D)"
-          >
-            <Shield size={14} />
-            <span>Defend (D)</span>
-          </button>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            disabled={!canOpenSpellbook}
-            onClick={onOpenSpellbook}
-            title="Cast Combat Spell (C)"
-          >
-            <BookOpen size={14} />
-            <span>Spells (C)</span>
-          </button>
-          <button
-            type="button"
-            className={`hud-icon-btn ${combat.autoCombat ? 'active' : ''}`}
-            disabled={combat.phase !== 'active'}
-            onClick={onToggleAutoCombat}
-            title="Toggle Auto-Combat AI (Q)"
-          >
-            <Cpu size={14} />
-            <span>Auto (Q)</span>
-          </button>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            disabled={!canAct}
-            onClick={onRetreat}
-            title="Retreat from battle (hero returns to tavern pool)"
-          >
-            <Flag size={14} />
-            <span>Retreat</span>
-          </button>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            disabled={!canSurrender}
-            onClick={onSurrender}
-            title={
+          <RichTooltip content="Delay this stack’s turn until the end of the round in reverse speed order (Hotkey: W)">
+            <button
+              type="button"
+              className="hud-icon-btn"
+              disabled={!canWait}
+              onClick={onWait}
+            >
+              <Hourglass size={14} />
+              <span>Wait (W)</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="End stack’s turn and gain +20% Defense until its next turn (Hotkey: D)">
+            <button
+              type="button"
+              className="hud-icon-btn"
+              disabled={!canAct}
+              onClick={onDefend}
+            >
+              <Shield size={14} />
+              <span>Defend (D)</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content={spellDisabledTooltip}>
+            <span style={{ display: 'inline-flex' }}>
+              <button
+                type="button"
+                className={`hud-icon-btn ${selectedSpellId ? 'active' : ''}`}
+                disabled={!canOpenSpellbook}
+                onClick={onOpenSpellbook}
+              >
+                <BookOpen size={14} />
+                <span>Spells (C)</span>
+              </button>
+            </span>
+          </RichTooltip>
+          <RichTooltip content="Toggle tactical Auto-Combat AI control (Hotkey: Q)">
+            <button
+              type="button"
+              className={`hud-icon-btn ${combat.autoCombat ? 'active' : ''}`}
+              disabled={combat.phase !== 'active'}
+              onClick={onToggleAutoCombat}
+            >
+              <Cpu size={14} />
+              <span>Auto (Q)</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="Flee the battlefield — hero survives to be re-hired at a Tavern, but remaining troops are lost.">
+            <button
+              type="button"
+              className="hud-icon-btn"
+              disabled={!canAct}
+              onClick={onRetreat}
+            >
+              <Flag size={14} />
+              <span>Retreat</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip
+            content={
               combat.surrenderCost
-                ? `Surrender and keep remaining army for ${formatNumber(combat.surrenderCost)} Gold`
-                : 'Surrender only available against enemy heroes'
+                ? `Pay ${formatNumber(combat.surrenderCost)} Gold ransom to keep your hero and surviving army.`
+                : 'Surrender is only available when fighting an enemy hero.'
             }
           >
-            <Handshake size={14} />
-            <span>
-              Surrender{combat.surrenderCost ? ` (${formatNumber(combat.surrenderCost)}g)` : ''}
+            <span style={{ display: 'inline-flex' }}>
+              <button
+                type="button"
+                className="hud-icon-btn"
+                disabled={!canSurrender}
+                onClick={onSurrender}
+              >
+                <Handshake size={14} />
+                <span>
+                  Surrender{combat.surrenderCost ? ` (${formatNumber(combat.surrenderCost)}g)` : ''}
+                </span>
+              </button>
             </span>
-          </button>
+          </RichTooltip>
         </div>
       </div>
 
@@ -546,7 +657,6 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               className="homm-modal-body"
               style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
             >
-              {/* XP & Necromancy / Artifacts */}
               <div
                 style={{
                   display: 'grid',
@@ -629,7 +739,6 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 </div>
               </div>
 
-              {/* Necromancy Raised Skeletons */}
               {combat.outcome.raisedUndead && combat.outcome.raisedUndead.count > 0 && (
                 <div
                   style={{
@@ -655,7 +764,6 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 </div>
               )}
 
-              {/* Artifacts Looted */}
               {combat.outcome.artifactsCaptured.length > 0 && (
                 <div
                   style={{

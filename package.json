@@ -1,5 +1,6 @@
 {
-  "name": "heroes-of-might-and-magic-web",
+  "name": "chroniclz",
+  "description": "Chroniclz — HD Fantasy Turn-Based Strategy",
   "private": true,
   "version": "0.1.0",
   "type": "module",

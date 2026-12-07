@@ -4,10 +4,12 @@ import {
   castCombatSpell,
   createNewGame,
   finishCombat,
+  getCombatAttackHoverPreview,
   getHexNeighbors,
   getReachableHexes,
   getTailHex,
   getUnitOccupiedHexes,
+  getValidCombatSpellTargets,
   hexDistance,
   isValidHex,
   makeArmyFromSlots,
@@ -211,7 +213,7 @@ describe('15×11 Hex Tactical Combat Engine, Abilities, Spells & Sieges', () => 
     expect(archerTotalHpAfter).toBeLessThan(archerTotalHpBefore);
   });
 
-  it('casts combat damage and buff spells with mana deduction & 1-cast-per-round enforcement', () => {
+  it('casts combat damage/buff spells, validates targets BEFORE spending mana/cast, and provides hover & target previews', () => {
     const state = makeBaseState(202);
     const hero = state.heroes[state.players[0].heroIds[0]];
     hero.hasSpellbook = true;
@@ -224,22 +226,50 @@ describe('15×11 Hex Tactical Combat Engine, Abilities, Spells & Sieges', () => 
       terrain: 'grass',
       attackerPlayerId: 'player_0',
       attackerHeroId: hero.id,
-      attackerArmy: makeArmyFromSlots([{ creatureId: 'archangel', count: 5 }]),
+      attackerArmy: makeArmyFromSlots([
+        { creatureId: 'archangel', count: 5 },
+        { creatureId: 'archer', count: 10 },
+      ]),
       defenderPlayerId: null,
       defenderHeroId: null,
       defenderArmy: makeArmyFromSlots([{ creatureId: 'skeleton', count: 50 }]),
     });
 
+    const ally = combat.units.find((u) => u.creatureId === 'archangel')!;
+    const archer = combat.units.find((u) => u.creatureId === 'archer')!;
     const skel = combat.units.find((u) => u.creatureId === 'skeleton')!;
+
+    // Target discovery helpers
+    const arrowTargets = getValidCombatSpellTargets(state, combat, 'attacker', 'magic_arrow');
+    expect(arrowTargets.validUnitIds).toContain(skel.id);
+    expect(arrowTargets.validUnitIds).not.toContain(ally.id);
+    const hasteTargets = getValidCombatSpellTargets(state, combat, 'attacker', 'haste');
+    expect(hasteTargets.validUnitIds).toContain(ally.id);
+
+    // Attack hover preview (ranged archer -> skeleton)
+    const preview = getCombatAttackHoverPreview(state, combat, archer.id, skel.id);
+    expect(preview).not.toBeNull();
+    expect(preview?.mode).toBe('ranged');
+    expect(preview?.minDamage).toBeGreaterThan(0);
+    expect(preview?.maxDamage).toBeGreaterThanOrEqual(preview?.minDamage ?? 0);
+
+    // CRITICAL FIX CHECK: Invalid target (Magic Arrow on ally) must NOT spend mana or consume round cast!
+    const badCast = castCombatSpell(state, combat, 'attacker', 'magic_arrow', ally.id);
+    expect(badCast.ok).toBe(false);
+    expect(hero.mana).toBe(50);
+    expect(combat.attackerCastThisRound).toBe(false);
+
+    // Now valid cast succeeds and deducts mana
     const hpBefore = (skel.count - 1) * skel.maxHp + skel.currentHp;
     const cast1 = castCombatSpell(state, combat, 'attacker', 'magic_arrow', skel.id);
     expect(cast1.ok).toBe(true);
     expect(hero.mana).toBeLessThan(50);
+    expect(combat.attackerCastThisRound).toBe(true);
     const hpAfter = (skel.count - 1) * skel.maxHp + skel.currentHp;
     expect(hpAfter).toBeLessThan(hpBefore);
 
     // Second spell in same round rejected
-    const cast2 = castCombatSpell(state, combat, 'attacker', 'haste', combat.units[0].id);
+    const cast2 = castCombatSpell(state, combat, 'attacker', 'haste', ally.id);
     expect(cast2.ok).toBe(false);
   });
 

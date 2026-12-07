@@ -37,6 +37,7 @@ import {
   type ResourceScarcityId,
 } from '../core';
 import { FactionCrestSvg, ResourceSvgIcon, formatNumber } from './uiHelpers';
+import { RichTooltip } from './RichTooltip';
 
 export interface StartScreenProps {
   onStartGame: (config: NewGameConfig) => void;
@@ -57,6 +58,19 @@ const DEFAULT_NAMES = [
   'Sir Christian',
   'Vidomina',
   'Sir Orrin',
+];
+
+const AMBIENT_EMBERS = [
+  { left: '8%', size: 3, dur: '11s', delay: '0s' },
+  { left: '16%', size: 4, dur: '14s', delay: '2.4s' },
+  { left: '25%', size: 2.5, dur: '10s', delay: '1.1s' },
+  { left: '34%', size: 3.5, dur: '13s', delay: '4.2s' },
+  { left: '46%', size: 3, dur: '12s', delay: '0.7s' },
+  { left: '58%', size: 4, dur: '15s', delay: '3.1s' },
+  { left: '68%', size: 2.5, dur: '9.5s', delay: '5.0s' },
+  { left: '77%', size: 3.5, dur: '13.5s', delay: '1.8s' },
+  { left: '86%', size: 3, dur: '11.5s', delay: '3.8s' },
+  { left: '93%', size: 4, dur: '14.5s', delay: '0.4s' },
 ];
 
 function makeInitialPlayers(count: number): NewGamePlayerConfig[] {
@@ -176,7 +190,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       ...p,
       name: p.name.trim() || `Lord ${idx + 1}`,
     }));
-    // Ensure at least one human player unless user intentionally wants hotseat
     if (!sanitizedPlayers.some((p) => p.type === 'human')) {
       sanitizedPlayers[0] = { ...sanitizedPlayers[0], type: 'human' };
     }
@@ -194,53 +207,81 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
   return (
     <div className="start-screen-bg">
+      {/* Subtle floating ember motes */}
+      <div className="chroniclz-embers-layer" aria-hidden="true">
+        {AMBIENT_EMBERS.map((e, i) => (
+          <span
+            key={i}
+            className="chroniclz-ember"
+            style={{
+              left: e.left,
+              width: e.size,
+              height: e.size,
+              animationDuration: e.dur,
+              animationDelay: e.delay,
+            }}
+          />
+        ))}
+      </div>
+
       {/* Subtle top-right audio control */}
       {audioSettings && onToggleMute && (
         <div style={{ position: 'fixed', top: 14, right: 16, zIndex: 20 }}>
-          <button
-            type="button"
-            className="hud-icon-btn hud-glass"
-            onClick={() => {
-              onPlayClick?.();
-              onToggleMute();
-            }}
-            title={audioSettings.muted ? 'Unmute Audio' : 'Mute Audio'}
+          <RichTooltip
+            content={
+              <span>
+                {audioSettings.muted
+                  ? 'Click to unmute Chroniclz orchestral & lo-fi soundtrack'
+                  : 'Click to mute soundtrack & sound effects'}
+              </span>
+            }
           >
-            {audioSettings.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-            <span>{audioSettings.muted ? 'Muted' : 'Audio On'}</span>
-          </button>
+            <button
+              type="button"
+              className="hud-icon-btn hud-glass"
+              onClick={() => {
+                onPlayClick?.();
+                onToggleMute();
+              }}
+            >
+              {audioSettings.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              <span>{audioSettings.muted ? 'Muted' : 'Audio On'}</span>
+            </button>
+          </RichTooltip>
         </div>
       )}
 
       {view === 'landing' ? (
         <div
           style={{
+            position: 'relative',
+            zIndex: 5,
             minHeight: '100vh',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '28px 20px',
-            gap: 22,
+            padding: '24px 20px',
+            gap: 18,
           }}
         >
           {/* Animated Dark-Fantasy Crest */}
           <div
             className="start-crest-glow"
             style={{
-              width: 112,
-              height: 112,
+              width: 102,
+              height: 102,
               borderRadius: '50%',
-              border: '2px solid rgba(247, 220, 132, 0.72)',
+              border: '2px solid rgba(247, 220, 132, 0.78)',
               background:
-                'radial-gradient(circle at 50% 35%, rgba(212, 175, 55, 0.28), rgba(14, 18, 32, 0.96) 72%)',
+                'radial-gradient(circle at 50% 35%, rgba(212, 175, 55, 0.3), rgba(12, 15, 26, 0.96) 72%)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               position: 'relative',
             }}
           >
-            <svg width="74" height="74" viewBox="0 0 80 80" aria-hidden="true">
+            <svg width="68" height="68" viewBox="0 0 80 80" aria-hidden="true">
               <defs>
                 <linearGradient id="crest-gold" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stopColor="#fff3b0" />
@@ -248,88 +289,68 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <stop offset="100%" stopColor="#855d12" />
                 </linearGradient>
               </defs>
-              {/* Crossed Swords */}
               <path
                 d="M16 62 L62 16 M64 62 L18 16"
                 stroke="url(#crest-gold)"
                 strokeWidth="4.2"
                 strokeLinecap="round"
               />
-              {/* Central Shield */}
               <path
                 d="M40 12 L62 20 V38 C62 54 52 64 40 70 C28 64 18 54 18 38 V20 Z"
                 fill="#12172a"
                 stroke="url(#crest-gold)"
                 strokeWidth="3"
               />
-              {/* Split Castle / Necropolis Motif */}
               <path d="M40 15 V66" stroke="rgba(247,220,132,0.45)" strokeWidth="1.5" />
-              <path
-                d="M27 26 L36 33 L32 48 L24 41 Z"
-                fill="#3b82f6"
-                opacity="0.85"
-              />
-              <path
-                d="M53 26 L44 33 L48 48 L56 41 Z"
-                fill="#4ade80"
-                opacity="0.82"
-              />
-              {/* Crown */}
-              <path
-                d="M28 24 L33 15 L40 21 L47 15 L52 24 Z"
-                fill="url(#crest-gold)"
-              />
+              <path d="M27 26 L36 33 L32 48 L24 41 Z" fill="#3b82f6" opacity="0.88" />
+              <path d="M53 26 L44 33 L48 48 L56 41 Z" fill="#4ade80" opacity="0.85" />
+              <path d="M28 24 L33 15 L40 21 L47 15 L52 24 Z" fill="url(#crest-gold)" />
             </svg>
           </div>
 
-          {/* Title Block */}
+          {/* Brand Title Block */}
           <div style={{ textAlign: 'center', maxWidth: 680 }}>
-            <div
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: '0.78rem',
-                letterSpacing: '0.28em',
-                textTransform: 'uppercase',
-                color: 'var(--gold-primary)',
-                marginBottom: 6,
-              }}
-            >
-              Chronicles of Erathia &amp; Deyja
+            <div className="chroniclz-plaque" style={{ fontSize: '0.72rem', marginBottom: 10 }}>
+              <Sparkles size={12} />
+              <span>HD Turn-Based Fantasy Strategy</span>
+              <Sparkles size={12} />
             </div>
             <h1
               style={{
-                fontSize: 'clamp(1.9rem, 3.6vw, 3.1rem)',
+                fontSize: 'clamp(2.4rem, 4.6vw, 3.8rem)',
                 fontWeight: 700,
-                letterSpacing: '0.07em',
+                letterSpacing: '0.14em',
                 background:
-                  'linear-gradient(180deg, #fff6cf 0%, #e5be44 55%, #9f7922 100%)',
+                  'linear-gradient(180deg, #fff9dc 0%, #f1ca5a 48%, #9b731d 100%)',
                 WebkitBackgroundClip: 'text',
                 WebkitTextFillColor: 'transparent',
-                lineHeight: 1.15,
+                filter: 'drop-shadow(0 4px 18px rgba(0, 0, 0, 0.85))',
+                lineHeight: 1.08,
               }}
             >
-              HEROES OF MIGHT &amp; MAGIC
+              CHRONICLZ
             </h1>
             <p
               className="font-serif"
               style={{
                 margin: '10px auto 0',
                 fontSize: '1.08rem',
-                color: 'var(--text-secondary)',
+                color: '#dfd8c7',
+                textShadow: '0 2px 10px rgba(0,0,0,0.85)',
                 maxWidth: 540,
               }}
             >
-              Command Castle paladins or Necropolis liches across sunlit meadows,
-              coastal seas, and subterranean caverns in classic turn-based conquest.
+              Command Castle paladins or Necropolis liches across sunlit alpine citadels,
+              coastal seas, and aurora-lit caverns in tactical hex conquest.
             </p>
           </div>
 
-          {/* Primary Action Card */}
+          {/* Primary Royal Obsidian Action Card */}
           <div
             className="hud-glass-strong"
             style={{
               width: '100%',
-              maxWidth: 640,
+              maxWidth: 650,
               borderRadius: 14,
               padding: 20,
               display: 'flex',
@@ -348,8 +369,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 padding: '14px 16px',
                 borderRadius: 10,
                 background:
-                  'linear-gradient(135deg, rgba(212, 175, 55, 0.14) 0%, rgba(37, 99, 235, 0.1) 50%, rgba(74, 222, 128, 0.08) 100%)',
-                border: '1px solid rgba(247, 220, 132, 0.42)',
+                  'linear-gradient(135deg, rgba(212, 175, 55, 0.16) 0%, rgba(37, 99, 235, 0.12) 50%, rgba(74, 222, 128, 0.09) 100%)',
+                border: '1px solid rgba(247, 220, 132, 0.48)',
               }}
             >
               <div style={{ flex: '1 1 280px' }}>
@@ -358,7 +379,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <span
                     className="font-display"
                     style={{
-                      fontSize: '0.96rem',
+                      fontSize: '0.98rem',
                       fontWeight: 700,
                       color: 'var(--gold-bright)',
                     }}
@@ -368,9 +389,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <span
                     className="pill-badge"
                     style={{
-                      background: 'rgba(212, 175, 55, 0.18)',
+                      background: 'rgba(212, 175, 55, 0.2)',
                       color: 'var(--gold-bright)',
-                      border: '1px solid rgba(212, 175, 55, 0.35)',
+                      border: '1px solid rgba(212, 175, 55, 0.4)',
                     }}
                   >
                     Balanced Starter Map
@@ -410,8 +431,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 style={{
                   padding: '8px 10px',
                   borderRadius: 8,
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.07)',
+                  background: 'rgba(255,255,255,0.035)',
+                  border: '1px solid rgba(212,175,55,0.2)',
                 }}
               >
                 <div
@@ -419,7 +440,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     fontSize: '0.7rem',
                     textTransform: 'uppercase',
                     letterSpacing: '0.07em',
-                    color: 'var(--text-secondary)',
+                    color: 'var(--gold-primary)',
                     marginBottom: 5,
                   }}
                 >
@@ -442,8 +463,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 style={{
                   padding: '8px 10px',
                   borderRadius: 8,
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.07)',
+                  background: 'rgba(255,255,255,0.035)',
+                  border: '1px solid rgba(212,175,55,0.2)',
                 }}
               >
                 <div
@@ -451,7 +472,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     fontSize: '0.7rem',
                     textTransform: 'uppercase',
                     letterSpacing: '0.07em',
-                    color: 'var(--text-secondary)',
+                    color: 'var(--gold-primary)',
                     marginBottom: 5,
                   }}
                 >
@@ -531,7 +552,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               alignItems: 'center',
               gap: 16,
               fontSize: '0.75rem',
-              color: 'var(--text-muted)',
+              color: '#b8b09c',
+              textShadow: '0 1px 6px rgba(0,0,0,0.9)',
             }}
           >
             <span>28 Classic Creatures</span>
@@ -545,6 +567,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         /* RMG Configurator View */
         <div
           style={{
+            position: 'relative',
+            zIndex: 5,
             minHeight: '100vh',
             display: 'flex',
             alignItems: 'center',
@@ -561,7 +585,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 <Compass size={20} color="#f7dc84" />
                 <div>
                   <h2 style={{ fontSize: '1.1rem' }}>
-                    New Random Map Generator (RMG)
+                    Chroniclz — Random Map Generator (RMG)
                   </h2>
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
                     Symmetric zone-graph generator with fairness validation,
@@ -692,8 +716,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       marginTop: 7,
                       padding: '9px 11px',
                       borderRadius: 8,
-                      background: 'rgba(212, 175, 55, 0.06)',
-                      border: '1px solid rgba(212, 175, 55, 0.2)',
+                      background: 'rgba(212, 175, 55, 0.08)',
+                      border: '1px solid rgba(212, 175, 55, 0.25)',
                       fontSize: '0.75rem',
                     }}
                   >
@@ -851,45 +875,48 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         value={seed}
                         onChange={(e) => setSeed(Number(e.target.value) || 1)}
                       />
-                      <button
-                        type="button"
-                        className="hud-icon-btn"
-                        title="Randomize Seed"
-                        onClick={() => {
-                          onPlayClick?.();
-                          setSeed(randomSeed());
-                        }}
-                      >
-                        <Dices size={15} />
-                        Roll
-                      </button>
+                      <RichTooltip content="Generate a fresh deterministic map seed">
+                        <button
+                          type="button"
+                          className="hud-icon-btn"
+                          onClick={() => {
+                            onPlayClick?.();
+                            setSeed(randomSeed());
+                          }}
+                        >
+                          <Dices size={15} />
+                          Roll
+                        </button>
+                      </RichTooltip>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className={`hud-icon-btn ${hasUnderground ? 'active' : ''}`}
-                      onClick={() => {
-                        onPlayClick?.();
-                        setHasUnderground((v) => !v);
-                      }}
-                      title="Include Subterranean Underground Layer"
-                    >
-                      <Layers size={14} />
-                      Underground
-                    </button>
-                    <button
-                      type="button"
-                      className={`hud-icon-btn ${grailVictoryEnabled ? 'active' : ''}`}
-                      onClick={() => {
-                        onPlayClick?.();
-                        setGrailVictoryEnabled((v) => !v);
-                      }}
-                      title="Allow Victory by Building the Grail Monument"
-                    >
-                      <Sparkles size={14} />
-                      Grail
-                    </button>
+                    <RichTooltip content="Include Subterranean cavern layer connected by gates">
+                      <button
+                        type="button"
+                        className={`hud-icon-btn ${hasUnderground ? 'active' : ''}`}
+                        onClick={() => {
+                          onPlayClick?.();
+                          setHasUnderground((v) => !v);
+                        }}
+                      >
+                        <Layers size={14} />
+                        Underground
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip content="Enable winning by excavating & constructing the Grail Monument">
+                      <button
+                        type="button"
+                        className={`hud-icon-btn ${grailVictoryEnabled ? 'active' : ''}`}
+                        onClick={() => {
+                          onPlayClick?.();
+                          setGrailVictoryEnabled((v) => !v);
+                        }}
+                      >
+                        <Sparkles size={14} />
+                        Grail
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               </div>

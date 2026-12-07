@@ -456,6 +456,7 @@ export type SecondarySkillId =
   | 'wisdom';
 
 export type SkillLevel = 'basic' | 'advanced' | 'expert';
+export type SecondarySkillLevel = SkillLevel;
 export type SkillMastery = 'none' | SkillLevel;
 
 export interface SecondarySkillDefinition {
@@ -592,6 +593,12 @@ export interface HeroTemporaryBonuses {
   movementBonusThisWeek: number;
   visitedStablesThisWeek: boolean;
   visitedFountainThisWeek: boolean;
+  /** Active adventure spell buffs for the current day. */
+  flyActiveToday?: boolean;
+  waterWalkActiveToday?: boolean;
+  visionsActiveToday?: boolean;
+  disguiseActiveToday?: boolean;
+  dimensionDoorCastsToday?: number;
 }
 
 export interface LevelUpChoice {
@@ -665,10 +672,11 @@ export type SpellTargetType =
   | 'town';
 
 export type SpellId =
-  // Air Magic (12)
+  // Air Magic (14)
   | 'haste'
   | 'magic_arrow'
   | 'view_air'
+  | 'disguise'
   | 'disrupting_ray'
   | 'fortune'
   | 'lightning_bolt'
@@ -679,13 +687,14 @@ export type SpellId =
   | 'counterstrike'
   | 'dimension_door'
   | 'fly'
-  // Earth Magic (14)
+  // Earth Magic (16)
   | 'shield'
   | 'slow'
   | 'stone_skin'
   | 'view_earth'
   | 'death_ripple'
   | 'quicksand'
+  | 'visions'
   | 'animate_dead'
   | 'anti_magic'
   | 'earthquake'
@@ -695,7 +704,7 @@ export type SpellId =
   | 'sorrow'
   | 'town_portal'
   | 'implosion'
-  // Fire Magic (12)
+  // Fire Magic (13)
   | 'bloodlust'
   | 'curse'
   | 'blind'
@@ -709,13 +718,14 @@ export type SpellId =
   | 'frenzy'
   | 'inferno'
   | 'slayer'
-  // Water Magic (12)
+  // Water Magic (15)
   | 'bless'
   | 'cure'
   | 'dispel'
   | 'summon_boat'
   | 'ice_bolt'
   | 'remove_obstacle'
+  | 'scuttle_boat'
   | 'weakness'
   | 'forgetfulness'
   | 'frost_ring'
@@ -747,6 +757,8 @@ export interface SpellDefinition {
   tier: SpellTier;
   context: SpellContext;
   targetType: SpellTargetType;
+  /** Concise overview description of the spell's effect. */
+  description: string;
   scaling: Record<SkillMastery, SpellLevelScaling>;
   isDamageSpell?: boolean;
   isMindSpell?: boolean;

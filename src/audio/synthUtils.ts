@@ -50,6 +50,8 @@ export function createStereoPanner(
   return fallback;
 }
 
+export type PluckedTimbre = 'harp' | 'lute' | 'harpsichord' | 'pizzicato';
+
 export interface SharedAudioBuffers {
   whiteNoise: AudioBuffer;
   pinkNoise: AudioBuffer;
@@ -57,6 +59,7 @@ export interface SharedAudioBuffers {
   warmReverbImpulse: AudioBuffer;
   cathedralReverbImpulse: AudioBuffer;
   tapeCurve: Float32Array<ArrayBuffer>;
+  pluckedCache: Map<string, AudioBuffer>;
 }
 
 const bufferCache = new WeakMap<AudioContext, SharedAudioBuffers>();
@@ -108,20 +111,17 @@ function generateVinylDust(ctx: AudioContext, durationSec: number): AudioBuffer 
     const data = buffer.getChannelData(ch);
     let lp = 0;
     for (let i = 0; i < length; i++) {
-      // Soft tape floor hiss
-      const hiss = (Math.random() * 2 - 1) * 0.032;
-      lp = lp * 0.82 + hiss * 0.18;
+      // Silky soft room air floor
+      const hiss = (Math.random() * 2 - 1) * 0.02;
+      lp = lp * 0.86 + hiss * 0.14;
       let sample = lp;
 
-      // Occasional gentle vinyl crackle ticks
+      // Very gentle, rare warm vinyl crackle ticks
       const r = Math.random();
-      if (r > 0.99965) {
-        const pop = (Math.random() * 0.45 + 0.2) * (Math.random() < 0.5 ? 1 : -1);
+      if (r > 0.99978) {
+        const pop = (Math.random() * 0.28 + 0.12) * (Math.random() < 0.5 ? 1 : -1);
         sample += pop;
-        if (i + 1 < length) data[i + 1] = (data[i + 1] ?? 0) + pop * 0.45;
-        if (i + 2 < length) data[i + 2] = (data[i + 2] ?? 0) - pop * 0.18;
-      } else if (r > 0.9985) {
-        sample += (Math.random() * 2 - 1) * 0.07;
+        if (i + 1 < length) data[i + 1] = (data[i + 1] ?? 0) + pop * 0.35;
       }
       data[i] = clamp(sample, -1, 1);
     }
@@ -129,40 +129,64 @@ function generateVinylDust(ctx: AudioContext, durationSec: number): AudioBuffer 
   return buffer;
 }
 
+/**
+ * Generates a lush stereo algorithmic hall/cathedral reverb impulse with
+ * realistic wooden/stone early reflections and progressively silk-damped tail.
+ */
 function generateReverbImpulse(
   ctx: AudioContext,
   durationSec: number,
   decayRate: number,
-  damping: number
+  baseDamping: number
 ): AudioBuffer {
-  const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
-  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  const sr = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(sr * durationSec));
+  const buffer = ctx.createBuffer(2, length, sr);
+
+  // Musical prime-ratio early reflection tap times (ms)
+  const earlyTapsL = [11, 23, 37, 53, 71, 89];
+  const earlyTapsR = [13, 29, 43, 59, 79, 97];
 
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
-    let prev = 0;
-    const preDelaySamples = Math.floor(ctx.sampleRate * (ch === 0 ? 0.014 : 0.019));
+    const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+    let lp1 = 0;
+    let lp2 = 0;
+    const preDelaySamples = Math.floor(sr * (ch === 0 ? 0.016 : 0.022));
 
     for (let i = 0; i < length; i++) {
       if (i < preDelaySamples) {
         data[i] = 0;
         continue;
       }
-      const t = (i - preDelaySamples) / (length - preDelaySamples);
-      const env = Math.pow(1 - t, decayRate);
-      // Add subtle early reflections in the first 70ms
-      const earlyBoost = i < ctx.sampleRate * 0.07 ? 1.25 : 1.0;
-      const white = (Math.random() * 2 - 1) * env * earlyBoost;
-      // Progressive low-pass damping over tail
-      const damp = clamp(damping + t * 0.35, 0.1, 0.96);
-      prev = prev * damp + white * (1 - damp);
-      data[i] = prev * 0.65;
+      const norm = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
+      // Smooth exponential envelope with gentle fade-in over first 28ms to avoid metallic slap
+      const attackEnv = Math.min(1, (i - preDelaySamples) / (sr * 0.028));
+      const decayEnv = Math.pow(1 - norm, decayRate);
+      const raw = (Math.random() * 2 - 1) * attackEnv * decayEnv;
+
+      // Two-pole progressive warm lowpass damping so high frequencies decay faster (natural room air!)
+      const damp = clamp(baseDamping + norm * 0.42, 0.12, 0.965);
+      lp1 = lp1 * damp + raw * (1 - damp);
+      lp2 = lp2 * (damp * 0.85) + lp1 * (1 - damp * 0.85);
+      data[i] = lp2 * 0.62;
     }
+
+    // Imprint subtle early reflections for convincing acoustic depth
+    taps.forEach((ms, idx) => {
+      const tapIdx = Math.floor((ms / 1000) * sr);
+      if (tapIdx > 0 && tapIdx < length - 2) {
+        const amp = (0.24 / (idx + 1.2)) * (idx % 2 === 0 ? 1 : -1);
+        data[tapIdx] = clamp((data[tapIdx] ?? 0) + amp, -1, 1);
+        data[tapIdx + 1] = clamp((data[tapIdx + 1] ?? 0) + amp * 0.5, -1, 1);
+      }
+    });
   }
+
   return buffer;
 }
 
-function createTapeSaturationCurve(amount = 1.6): Float32Array<ArrayBuffer> {
+function createTapeSaturationCurve(amount = 1.25): Float32Array<ArrayBuffer> {
   const samples = 1024;
   const arrayBuffer = new ArrayBuffer(samples * Float32Array.BYTES_PER_ELEMENT);
   const curve = new Float32Array(arrayBuffer);
@@ -180,13 +204,163 @@ export function getSharedBuffers(ctx: AudioContext): SharedAudioBuffers {
   const created: SharedAudioBuffers = {
     whiteNoise: generateWhiteNoise(ctx, 2.0),
     pinkNoise: generatePinkNoise(ctx, 2.5),
-    vinylDust: generateVinylDust(ctx, 4.5),
-    warmReverbImpulse: generateReverbImpulse(ctx, 2.2, 2.7, 0.48),
-    cathedralReverbImpulse: generateReverbImpulse(ctx, 3.8, 2.2, 0.36),
-    tapeCurve: createTapeSaturationCurve(1.45),
+    vinylDust: generateVinylDust(ctx, 5.0),
+    warmReverbImpulse: generateReverbImpulse(ctx, 2.6, 2.5, 0.52),
+    cathedralReverbImpulse: generateReverbImpulse(ctx, 4.2, 2.05, 0.42),
+    tapeCurve: createTapeSaturationCurve(1.22),
+    pluckedCache: new Map<string, AudioBuffer>(),
   };
   bufferCache.set(ctx, created);
   return created;
+}
+
+interface KarplusConfig {
+  durationSec: number;
+  decayFactor: number;
+  brightness: number; // 0.1 (warm woody) .. 0.9 (bright metallic/quill)
+  pluckPosition: number; // 0.1 .. 0.5 (comb-filter finger/plectrum position)
+  bodyMix: number; // soft fundamental warmth blend
+}
+
+const KARPLUS_CONFIGS: Record<PluckedTimbre, KarplusConfig> = {
+  harp: {
+    durationSec: 2.8,
+    decayFactor: 0.9965,
+    brightness: 0.46,
+    pluckPosition: 0.28,
+    bodyMix: 0.26,
+  },
+  lute: {
+    durationSec: 2.1,
+    decayFactor: 0.9935,
+    brightness: 0.36,
+    pluckPosition: 0.22,
+    bodyMix: 0.22,
+  },
+  harpsichord: {
+    durationSec: 1.85,
+    decayFactor: 0.9945,
+    brightness: 0.68,
+    pluckPosition: 0.14,
+    bodyMix: 0.1,
+  },
+  pizzicato: {
+    durationSec: 1.45,
+    decayFactor: 0.989,
+    brightness: 0.22,
+    pluckPosition: 0.34,
+    bodyMix: 0.38,
+  },
+};
+
+/**
+ * Generates and caches a physical-modeling Karplus-Strong plucked string buffer
+ * with fractional delay tuning, pluck-position comb filtering, and wooden body warmth.
+ */
+export function getKarplusStrongBuffer(
+  ctx: AudioContext,
+  midi: number,
+  timbre: PluckedTimbre
+): AudioBuffer {
+  const roundedMidi = Math.round(clamp(midi, 28, 102));
+  const buffers = getSharedBuffers(ctx);
+  const key = `${timbre}:${roundedMidi}`;
+  const existing = buffers.pluckedCache.get(key);
+  if (existing) return existing;
+
+  const cfg = KARPLUS_CONFIGS[timbre];
+  const sr = ctx.sampleRate;
+  const freq = midiToFreq(roundedMidi);
+  const length = Math.max(256, Math.floor(sr * cfg.durationSec));
+  const buffer = ctx.createBuffer(1, length, sr);
+  const out = buffer.getChannelData(0);
+
+  // Exact fractional delay length for dead-accurate intonation across all registers
+  const exactPeriod = sr / freq;
+  const delayLen = Math.max(2, Math.floor(exactPeriod));
+  const frac = exactPeriod - delayLen;
+
+  const ring = new Float32Array(delayLen + 1);
+  // Deterministic pseudo-random pluck excitation so cached strings have consistent warmth
+  let seed = (roundedMidi * 2654435761 + timbre.charCodeAt(0) * 1597334677) >>> 0;
+  const nextRand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed / 0xffffffff) * 2 - 1;
+  };
+
+  // Fill excitation delay line with warm low-passed noise + pluck-position comb filter
+  const combOffset = Math.max(1, Math.floor(delayLen * cfg.pluckPosition));
+  const rawExcite = new Float32Array(delayLen + 1);
+  let lp = 0;
+  const initSmooth = 1 - cfg.brightness;
+  for (let i = 0; i <= delayLen; i++) {
+    const n = nextRand();
+    lp = lp * initSmooth + n * (1 - initSmooth);
+    rawExcite[i] = lp;
+  }
+  for (let i = 0; i <= delayLen; i++) {
+    const delayed = i >= combOffset ? rawExcite[i - combOffset] ?? 0 : 0;
+    ring[i] = (rawExcite[i] ?? 0) - delayed * 0.55;
+  }
+
+  // Normalize excitation energy
+  let peakExcite = 0.0001;
+  for (let i = 0; i <= delayLen; i++) {
+    const a = Math.abs(ring[i] ?? 0);
+    if (a > peakExcite) peakExcite = a;
+  }
+  for (let i = 0; i <= delayLen; i++) {
+    ring[i] = (ring[i] ?? 0) / peakExcite;
+  }
+
+  // Compensate decay slightly for higher notes so high harp/lute strings ring naturally
+  const freqCompDecay = clamp(
+    cfg.decayFactor - Math.max(0, (roundedMidi - 72) * 0.00012),
+    0.975,
+    0.998
+  );
+  const brightWeight = clamp(0.5 + cfg.brightness * 0.28, 0.5, 0.78);
+
+  let writeIdx = 0;
+  let prevOut = 0;
+  let allpassState = 0;
+  const allpassCoeff = (1 - frac) / (1 + frac);
+  const twoPiFreqOverSr = (2 * Math.PI * freq) / sr;
+
+  for (let i = 0; i < length; i++) {
+    const cur = ring[writeIdx] ?? 0;
+    const nextIdx = (writeIdx + 1) % delayLen;
+    const nxt = ring[nextIdx] ?? 0;
+
+    // One-zero lowpass string damping filter
+    const filtered = (cur * brightWeight + nxt * (1 - brightWeight)) * freqCompDecay;
+    // First-order allpass fractional delay for exact pitch tuning
+    const tuned = allpassCoeff * (filtered - allpassState) + prevOut;
+    allpassState = tuned;
+    prevOut = filtered;
+
+    ring[writeIdx] = tuned;
+    writeIdx = nextIdx;
+
+    // Blend subtle warm fundamental sine body (simulates wooden soundboard resonance)
+    const bodyEnv = Math.exp(-i / (sr * (cfg.durationSec * 0.42)));
+    const body = Math.sin(twoPiFreqOverSr * i) * bodyEnv * cfg.bodyMix;
+
+    // Soft micro-attack (2ms) and smooth tail fade-out (last 60ms)
+    const atk = Math.min(1, i / (sr * 0.002));
+    const tail = Math.min(1, (length - 1 - i) / (sr * 0.06));
+    out[i] = clamp((tuned * (1 - cfg.bodyMix * 0.45) + body) * atk * tail, -1, 1);
+  }
+
+  // Keep cache bounded comfortably (max 256 buffers across a long session)
+  if (buffers.pluckedCache.size > 256) {
+    const firstKey = buffers.pluckedCache.keys().next().value;
+    if (firstKey !== undefined) {
+      buffers.pluckedCache.delete(firstKey);
+    }
+  }
+  buffers.pluckedCache.set(key, buffer);
+  return buffer;
 }
 
 export function safeDisconnect(node: AudioNode | null | undefined): void {

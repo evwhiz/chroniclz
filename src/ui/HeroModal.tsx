@@ -35,6 +35,7 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import { CreatureTooltipBody, RichTooltip } from './RichTooltip';
 
 export interface HeroModalProps {
   hero: HeroState;
@@ -150,7 +151,6 @@ export const HeroModal: React.FC<HeroModalProps> = ({
     if (!artId) return;
     setInspectedArtifactId(artId);
     if (selectedBackpackIdx === idx) {
-      // Second click equips immediately into default matching slot
       onEquipArtifact(hero.id, idx);
       setSelectedBackpackIdx(null);
     } else {
@@ -159,10 +159,10 @@ export const HeroModal: React.FC<HeroModalProps> = ({
   };
 
   const warMachineEntries = [
-    { key: 'ballista', label: 'Ballista', owned: hero.warMachines.ballista },
-    { key: 'first_aid_tent', label: 'First Aid Tent', owned: hero.warMachines.firstAidTent },
-    { key: 'ammo_cart', label: 'Ammo Cart', owned: hero.warMachines.ammoCart },
-    { key: 'catapult', label: 'Catapult', owned: hero.warMachines.catapult },
+    { key: 'ballista', label: 'Ballista', owned: hero.warMachines.ballista, desc: 'Fires bolts at enemy stacks each round.' },
+    { key: 'first_aid_tent', label: 'First Aid Tent', owned: hero.warMachines.firstAidTent, desc: 'Heals injured allied stacks during battle.' },
+    { key: 'ammo_cart', label: 'Ammo Cart', owned: hero.warMachines.ammoCart, desc: 'Provides unlimited shots for all allied shooters.' },
+    { key: 'catapult', label: 'Catapult', owned: hero.warMachines.catapult, desc: 'Breaches fortified castle walls during sieges.' },
   ];
 
   const nonEmptySlotsCount = hero.army.filter(Boolean).length;
@@ -179,6 +179,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <SafePortraitImg
               src={assets?.getHeroPortraitUrl?.(hero.templateId, hero.faction)}
+              fallbackSrc={assets?.getHeroFallbackUrl?.(hero.templateId, hero.faction)}
               alt={hero.name}
               size={52}
               accent={factionMeta.accentHex}
@@ -241,20 +242,23 @@ export const HeroModal: React.FC<HeroModalProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              type="button"
-              className="homm-btn"
-              disabled={!hero.hasSpellbook}
-              onClick={onOpenSpellbook}
-              title={
+            <RichTooltip
+              content={
                 hero.hasSpellbook
-                  ? 'Open Hero Spellbook'
-                  : 'Buy a Spellbook at a Mage Guild (500 Gold)'
+                  ? `Open ${hero.name}'s Spellbook (${hero.spellbook.length} spells known)`
+                  : 'No Spellbook equipped — visit a Town Mage Guild and buy a Spellbook for 500 Gold.'
               }
             >
-              <BookOpen size={15} />
-              Spellbook
-            </button>
+              <button
+                type="button"
+                className="homm-btn"
+                disabled={!hero.hasSpellbook}
+                onClick={onOpenSpellbook}
+              >
+                <BookOpen size={15} />
+                Spellbook
+              </button>
+            </RichTooltip>
             <button type="button" className="hud-icon-btn" onClick={onClose}>
               <X size={16} />
             </button>
@@ -286,24 +290,28 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     label: 'Attack',
                     val: effective.total.attack,
                     bonus: effective.bonus.attack,
+                    desc: 'Increases physical damage dealt by your army (+5% per point above enemy Defense).',
                     icon: <Swords size={14} color="#f87171" />,
                   },
                   {
                     label: 'Defense',
                     val: effective.total.defense,
                     bonus: effective.bonus.defense,
+                    desc: 'Reduces physical damage taken by your army (-2.5% per point above enemy Attack).',
                     icon: <Shield size={14} color="#60a5fa" />,
                   },
                   {
                     label: 'Power',
                     val: effective.total.power,
                     bonus: effective.bonus.power,
+                    desc: 'Increases spell damage, healing potency, and buff/debuff duration in combat.',
                     icon: <Flame size={14} color="#fb923c" />,
                   },
                   {
                     label: 'Knowl.',
                     val: effective.total.knowledge,
                     bonus: effective.bonus.knowledge,
+                    desc: 'Determines Maximum Mana (10 × Knowledge, boosted by Intelligence).',
                     icon: <Wand2 size={14} color="#c084fc" />,
                   },
                   {
@@ -311,6 +319,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     val: effective.morale,
                     bonus: 0,
                     signed: true,
+                    desc: 'Positive Morale grants extra combat turns; negative Morale can cause units to freeze.',
                     icon: <Award size={14} color="#f7dc84" />,
                   },
                   {
@@ -318,59 +327,63 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     val: effective.luck,
                     bonus: 0,
                     signed: true,
+                    desc: 'Positive Luck gives a chance to strike for double base damage.',
                     icon: <Clover size={14} color="#4ade80" />,
                   },
                 ] as Array<{
                   label: string;
                   val: number;
                   bonus: number;
+                  desc: string;
                   signed?: boolean;
                   icon: React.ReactNode;
                 }>
               ).map((stat) => (
-                <div
-                  key={stat.label}
-                  style={{
-                    padding: '8px 6px',
-                    borderRadius: 8,
-                    background: 'rgba(255,255,255,0.035)',
-                    border: '1px solid rgba(212, 175, 55, 0.2)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 3,
-                  }}
-                >
-                  {stat.icon}
-                  <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>
-                    {stat.label}
-                  </span>
-                  <span
-                    className="font-display"
+                <RichTooltip key={stat.label} style={{ width: '100%' }} content={stat.desc}>
+                  <div
                     style={{
-                      fontSize: '1.05rem',
-                      fontWeight: 700,
-                      color:
-                        stat.signed && stat.val < 0
-                          ? '#f87171'
-                          : stat.signed && stat.val > 0
-                            ? '#4ade80'
-                            : 'var(--text-parchment)',
+                      width: '100%',
+                      padding: '8px 6px',
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.035)',
+                      border: '1px solid rgba(212, 175, 55, 0.22)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 3,
                     }}
                   >
-                    {stat.signed && stat.val > 0 ? `+${stat.val}` : stat.val}
-                  </span>
-                  {stat.bonus !== 0 && (
+                    {stat.icon}
+                    <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>
+                      {stat.label}
+                    </span>
                     <span
+                      className="font-display"
                       style={{
-                        fontSize: '0.62rem',
-                        color: stat.bonus > 0 ? '#4ade80' : '#f87171',
+                        fontSize: '1.05rem',
+                        fontWeight: 700,
+                        color:
+                          stat.signed && stat.val < 0
+                            ? '#f87171'
+                            : stat.signed && stat.val > 0
+                              ? '#4ade80'
+                              : 'var(--text-parchment)',
                       }}
                     >
-                      ({stat.bonus > 0 ? `+${stat.bonus}` : stat.bonus} art)
+                      {stat.signed && stat.val > 0 ? `+${stat.val}` : stat.val}
                     </span>
-                  )}
-                </div>
+                    {stat.bonus !== 0 && (
+                      <span
+                        style={{
+                          fontSize: '0.62rem',
+                          color: stat.bonus > 0 ? '#4ade80' : '#f87171',
+                        }}
+                      >
+                        ({stat.bonus > 0 ? `+${stat.bonus}` : stat.bonus} art)
+                      </span>
+                    )}
+                  </div>
+                </RichTooltip>
               ))}
             </div>
 
@@ -379,8 +392,8 @@ export const HeroModal: React.FC<HeroModalProps> = ({
               style={{
                 padding: '9px 12px',
                 borderRadius: 9,
-                background: 'rgba(212, 175, 55, 0.07)',
-                border: '1px solid rgba(212, 175, 55, 0.28)',
+                background: 'rgba(212, 175, 55, 0.08)',
+                border: '1px solid rgba(212, 175, 55, 0.3)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
@@ -446,57 +459,88 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                         ? '#60a5fa'
                         : '#94a3b8';
                   return (
-                    <div
+                    <RichTooltip
                       key={sk.skillId}
-                      title={def?.descriptions[sk.level] ?? ''}
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: 7,
-                        background: 'rgba(255,255,255,0.035)',
-                        border: `1px solid ${levelColor}44`,
-                      }}
+                      style={{ width: '100%' }}
+                      content={
+                        def ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 250 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                                {def.name}
+                              </strong>
+                              <span style={{ color: levelColor, textTransform: 'uppercase', fontSize: '0.7rem', fontWeight: 700 }}>
+                                {sk.level}
+                              </span>
+                            </div>
+                            {(['basic', 'advanced', 'expert'] as const).map((lvl) => (
+                              <div
+                                key={lvl}
+                                style={{
+                                  fontSize: '0.71rem',
+                                  color: sk.level === lvl ? 'var(--text-parchment)' : 'var(--text-secondary)',
+                                  fontWeight: sk.level === lvl ? 600 : 400,
+                                }}
+                              >
+                                <span style={{ textTransform: 'capitalize' }}>{lvl}:</span>{' '}
+                                {def.descriptions[lvl]}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null
+                      }
                     >
                       <div
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 6,
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: 7,
+                          background: 'rgba(255,255,255,0.035)',
+                          border: `1px solid ${levelColor}44`,
                         }}
                       >
-                        <span
+                        <div
                           style={{
-                            fontSize: '0.78rem',
-                            fontWeight: 600,
-                            color: 'var(--text-parchment)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
                           }}
                         >
-                          {def?.name ?? humanizeId(sk.skillId)}
-                        </span>
-                        <span
+                          <span
+                            style={{
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              color: 'var(--text-parchment)',
+                            }}
+                          >
+                            {def?.name ?? humanizeId(sk.skillId)}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              color: levelColor,
+                            }}
+                          >
+                            {sk.level}
+                          </span>
+                        </div>
+                        <div
                           style={{
-                            fontSize: '0.66rem',
-                            fontWeight: 700,
-                            textTransform: 'uppercase',
-                            color: levelColor,
+                            fontSize: '0.69rem',
+                            color: 'var(--text-secondary)',
+                            marginTop: 2,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          {sk.level}
-                        </span>
+                          {def?.descriptions[sk.level] ?? ''}
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          fontSize: '0.69rem',
-                          color: 'var(--text-secondary)',
-                          marginTop: 2,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {def?.descriptions[sk.level] ?? ''}
-                      </div>
-                    </div>
+                    </RichTooltip>
                   );
                 })}
               </div>
@@ -529,51 +573,63 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                   const creature = slot ? creaturesById[slot.creatureId] : null;
                   const selected = selectedArmySlot === idx;
                   return (
-                    <button
+                    <RichTooltip
                       key={idx}
-                      type="button"
-                      className={`army-slot ${selected ? 'selected' : ''}`}
-                      onClick={(e) => handleArmySlotClick(idx, e.shiftKey)}
-                      title={
-                        creature && slot
-                          ? `${slot.count} ${creature.pluralName} (A:${creature.attack} D:${creature.defense} Dmg:${creature.minDamage}-${creature.maxDamage} HP:${creature.hp} Spd:${creature.speed})`
-                          : 'Empty Army Slot'
+                      style={{ width: '100%' }}
+                      content={
+                        slot && creature ? (
+                          <CreatureTooltipBody
+                            creature={creature}
+                            count={slot.count}
+                            assets={assets}
+                          />
+                        ) : null
                       }
                     >
-                      {slot && creature ? (
-                        <>
-                          <SafePortraitImg
-                            src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
-                            alt={creature.name}
-                            size={38}
-                            accent={
-                              creature.faction === 'castle'
-                                ? '#d4af37'
-                                : creature.faction === 'necropolis'
-                                  ? '#4ade80'
-                                  : '#f97316'
-                            }
-                          />
-                          <span
-                            style={{
-                              fontSize: '0.64rem',
-                              color: 'var(--text-secondary)',
-                              maxWidth: '100%',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {creature.name}
+                      <button
+                        type="button"
+                        className={`army-slot ${selected ? 'selected' : ''}`}
+                        style={{ width: '100%' }}
+                        onClick={(e) => handleArmySlotClick(idx, e.shiftKey)}
+                      >
+                        {slot && creature ? (
+                          <>
+                            <SafePortraitImg
+                              src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
+                              fallbackSrc={assets?.getCreatureFallbackUrl?.(
+                                slot.creatureId,
+                              )}
+                              alt={creature.name}
+                              size={38}
+                              accent={
+                                creature.faction === 'castle'
+                                  ? '#d4af37'
+                                  : creature.faction === 'necropolis'
+                                    ? '#4ade80'
+                                    : '#f97316'
+                              }
+                            />
+                            <span
+                              style={{
+                                fontSize: '0.64rem',
+                                color: 'var(--text-secondary)',
+                                maxWidth: '100%',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {creature.name}
+                            </span>
+                            <span className="army-slot-count">{slot.count}</span>
+                          </>
+                        ) : (
+                          <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                            Empty
                           </span>
-                          <span className="army-slot-count">{slot.count}</span>
-                        </>
-                      ) : (
-                        <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
-                          Empty
-                        </span>
-                      )}
-                    </button>
+                        )}
+                      </button>
+                    </RichTooltip>
                   );
                 })}
               </div>
@@ -592,26 +648,42 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 }}
               >
                 {warMachineEntries.map((wm) => (
-                  <div
+                  <RichTooltip
                     key={wm.key}
-                    style={{
-                      padding: '6px 8px',
-                      borderRadius: 7,
-                      background: wm.owned
-                        ? 'rgba(212, 175, 55, 0.12)'
-                        : 'rgba(255, 255, 255, 0.025)',
-                      border: `1px solid ${
-                        wm.owned
-                          ? 'rgba(212, 175, 55, 0.45)'
-                          : 'rgba(255, 255, 255, 0.07)'
-                      }`,
-                      textAlign: 'center',
-                      fontSize: '0.73rem',
-                      color: wm.owned ? 'var(--gold-bright)' : 'var(--text-muted)',
-                    }}
+                    style={{ width: '100%' }}
+                    content={
+                      <div>
+                        <strong style={{ color: 'var(--gold-bright)' }}>{wm.label}</strong>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                          {wm.desc}
+                        </div>
+                        <div style={{ fontSize: '0.69rem', marginTop: 2, color: wm.owned ? '#4ade80' : '#94a3b8' }}>
+                          {wm.owned ? 'Equipped' : 'Purchase at a Town Blacksmith'}
+                        </div>
+                      </div>
+                    }
                   >
-                    {wm.label}
-                  </div>
+                    <div
+                      style={{
+                        width: '100%',
+                        padding: '6px 8px',
+                        borderRadius: 7,
+                        background: wm.owned
+                          ? 'rgba(212, 175, 55, 0.14)'
+                          : 'rgba(255, 255, 255, 0.025)',
+                        border: `1px solid ${
+                          wm.owned
+                            ? 'rgba(212, 175, 55, 0.45)'
+                            : 'rgba(255, 255, 255, 0.07)'
+                        }`,
+                        textAlign: 'center',
+                        fontSize: '0.73rem',
+                        color: wm.owned ? 'var(--gold-bright)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {wm.label}
+                    </div>
+                  </RichTooltip>
                 ))}
               </div>
             </div>
@@ -633,7 +705,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 padding: '12px 10px',
                 borderRadius: 10,
                 background: 'rgba(8, 10, 18, 0.65)',
-                border: '1px solid rgba(212, 175, 55, 0.2)',
+                border: '1px solid rgba(212, 175, 55, 0.24)',
               }}
             >
               <div className="paper-doll-grid">
@@ -645,63 +717,80 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                       ARTIFACT_SLOT_TO_TYPE[slot] === selectedBackpackDef.slotType,
                   );
                   return (
-                    <button
+                    <RichTooltip
                       key={slot}
-                      type="button"
-                      className={`artifact-slot-box ${artDef ? 'filled' : ''}`}
-                      style={{
-                        gridColumn: col,
-                        gridRow: row,
-                        borderColor: canAcceptSelected
-                          ? '#4ade80'
-                          : artDef
-                            ? RARITY_COLOR[artDef.rarity] ?? '#d4af37'
-                            : undefined,
-                        boxShadow: canAcceptSelected
-                          ? '0 0 12px rgba(74, 222, 128, 0.45)'
-                          : undefined,
-                      }}
-                      onClick={() => handlePaperDollClick(slot)}
-                      onMouseEnter={() => artId && setInspectedArtifactId(artId)}
-                      title={
-                        artDef
-                          ? `${artDef.name} (${label}) — ${artDef.description}. Click to unequip.`
-                          : `${label} slot (empty)`
+                      style={{ gridColumn: col, gridRow: row }}
+                      content={
+                        artDef ? (
+                          <div style={{ width: 220 }}>
+                            <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                              {artDef.name}
+                            </strong>
+                            <div style={{ fontSize: '0.68rem', color: RARITY_COLOR[artDef.rarity], textTransform: 'uppercase' }}>
+                              {artDef.rarity} · {label}
+                            </div>
+                            <div style={{ fontSize: '0.73rem', marginTop: 4 }}>
+                              {artDef.description}
+                            </div>
+                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                              Click to unequip to backpack
+                            </div>
+                          </div>
+                        ) : (
+                          <span>Empty {label} slot</span>
+                        )
                       }
                     >
-                      {artDef ? (
-                        <>
-                          <SafePortraitImg
-                            src={assets?.getArtifactIconUrl?.(artDef.id)}
-                            alt={artDef.name}
-                            size={34}
-                            accent={RARITY_COLOR[artDef.rarity] ?? '#d4af37'}
-                          />
+                      <button
+                        type="button"
+                        className={`artifact-slot-box ${artDef ? 'filled' : ''}`}
+                        style={{
+                          borderColor: canAcceptSelected
+                            ? '#4ade80'
+                            : artDef
+                              ? RARITY_COLOR[artDef.rarity] ?? '#d4af37'
+                              : undefined,
+                          boxShadow: canAcceptSelected
+                            ? '0 0 12px rgba(74, 222, 128, 0.45)'
+                            : undefined,
+                        }}
+                        onClick={() => handlePaperDollClick(slot)}
+                        onMouseEnter={() => artId && setInspectedArtifactId(artId)}
+                      >
+                        {artDef ? (
+                          <>
+                            <SafePortraitImg
+                              src={assets?.getArtifactIconUrl?.(artDef.id)}
+                              alt={artDef.name}
+                              size={34}
+                              accent={RARITY_COLOR[artDef.rarity] ?? '#d4af37'}
+                            />
+                            <span
+                              style={{
+                                fontSize: '0.57rem',
+                                color: 'var(--text-parchment)',
+                                maxWidth: '100%',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {artDef.name}
+                            </span>
+                          </>
+                        ) : (
                           <span
                             style={{
-                              fontSize: '0.57rem',
-                              color: 'var(--text-parchment)',
-                              maxWidth: '100%',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
+                              fontSize: '0.62rem',
+                              color: canAcceptSelected ? '#4ade80' : 'var(--text-muted)',
+                              textTransform: 'uppercase',
                             }}
                           >
-                            {artDef.name}
+                            {label}
                           </span>
-                        </>
-                      ) : (
-                        <span
-                          style={{
-                            fontSize: '0.62rem',
-                            color: canAcceptSelected ? '#4ade80' : 'var(--text-muted)',
-                            textTransform: 'uppercase',
-                          }}
-                        >
-                          {label}
-                        </span>
-                      )}
-                    </button>
+                        )}
+                      </button>
+                    </RichTooltip>
                   );
                 })}
               </div>
@@ -742,53 +831,68 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     const artDef = artifactsById[artId];
                     const selected = selectedBackpackIdx === idx;
                     return (
-                      <button
+                      <RichTooltip
                         key={`${artId}-${idx}`}
-                        type="button"
-                        onClick={() => handleBackpackClick(idx)}
-                        onMouseEnter={() => setInspectedArtifactId(artId)}
-                        title={
-                          artDef
-                            ? `${artDef.name} (${artDef.slotType}) — ${artDef.description}`
-                            : artId
+                        style={{ width: '100%' }}
+                        content={
+                          artDef ? (
+                            <div style={{ width: 220 }}>
+                              <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                                {artDef.name}
+                              </strong>
+                              <div style={{ fontSize: '0.68rem', color: RARITY_COLOR[artDef.rarity], textTransform: 'uppercase' }}>
+                                {artDef.rarity} · {artDef.slotType}
+                              </div>
+                              <div style={{ fontSize: '0.73rem', marginTop: 4 }}>
+                                {artDef.description}
+                              </div>
+                            </div>
+                          ) : null
                         }
-                        style={{
-                          padding: 5,
-                          borderRadius: 7,
-                          background: selected
-                            ? 'rgba(74, 222, 128, 0.18)'
-                            : 'rgba(255,255,255,0.04)',
-                          border: `1px solid ${
-                            selected
-                              ? '#4ade80'
-                              : RARITY_COLOR[artDef?.rarity ?? 'treasure'] ??
-                                'rgba(212,175,55,0.3)'
-                          }`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          gap: 3,
-                        }}
                       >
-                        <SafePortraitImg
-                          src={assets?.getArtifactIconUrl?.(artId)}
-                          alt={artDef?.name ?? artId}
-                          size={30}
-                          accent={RARITY_COLOR[artDef?.rarity ?? 'treasure'] ?? '#d4af37'}
-                        />
-                        <span
+                        <button
+                          type="button"
+                          onClick={() => handleBackpackClick(idx)}
+                          onMouseEnter={() => setInspectedArtifactId(artId)}
                           style={{
-                            fontSize: '0.58rem',
-                            color: 'var(--text-primary)',
-                            maxWidth: '100%',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
+                            width: '100%',
+                            padding: 5,
+                            borderRadius: 7,
+                            background: selected
+                              ? 'rgba(74, 222, 128, 0.18)'
+                              : 'rgba(255,255,255,0.04)',
+                            border: `1px solid ${
+                              selected
+                                ? '#4ade80'
+                                : RARITY_COLOR[artDef?.rarity ?? 'treasure'] ??
+                                  'rgba(212,175,55,0.3)'
+                            }`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 3,
                           }}
                         >
-                          {artDef?.name ?? humanizeId(artId)}
-                        </span>
-                      </button>
+                          <SafePortraitImg
+                            src={assets?.getArtifactIconUrl?.(artId)}
+                            alt={artDef?.name ?? artId}
+                            size={30}
+                            accent={RARITY_COLOR[artDef?.rarity ?? 'treasure'] ?? '#d4af37'}
+                          />
+                          <span
+                            style={{
+                              fontSize: '0.58rem',
+                              color: 'var(--text-primary)',
+                              maxWidth: '100%',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {artDef?.name ?? humanizeId(artId)}
+                          </span>
+                        </button>
+                      </RichTooltip>
                     );
                   })}
                 </div>
@@ -802,7 +906,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 padding: '9px 11px',
                 borderRadius: 8,
                 background: 'rgba(255,255,255,0.03)',
-                border: '1px solid rgba(212, 175, 55, 0.2)',
+                border: '1px solid rgba(212, 175, 55, 0.22)',
                 minHeight: 62,
                 fontSize: '0.76rem',
               }}

@@ -16,6 +16,8 @@ import {
   createDefaultTemporaryBonuses,
   createDefaultWarMachines,
   createEmptyEquipment,
+  getRequiredWisdomForSpell,
+  heroMeetsWisdomForSpell,
 } from '../core';
 import type {
   Army,
@@ -29,6 +31,8 @@ import type {
   MapCoord,
   PartialResourceBundle,
   ResourceType,
+  SecondarySkillLevel,
+  SpellDefinition,
   SpellId,
   TownState,
   WarMachineType,
@@ -45,7 +49,6 @@ import {
   findAdjacentWaterCoord,
   getHeroMaxMana,
   getHeroMaxMovement,
-  getHeroSkillLevel,
   getPlayerById,
   hasResources,
   makeArmyFromSlots,
@@ -59,6 +62,21 @@ import {
 export interface EngineActionResult {
   ok: boolean;
   message: string;
+  sfx?: string;
+  learnedSpells?: SpellId[];
+}
+
+export interface HeroLearnSpellCheck {
+  canLearn: boolean;
+  reason?: 'no_spellbook' | 'needs_wisdom' | 'already_known';
+  requiredWisdom?: SecondarySkillLevel | null;
+}
+
+export interface RecruitAllResult {
+  ok: boolean;
+  totalRecruited: number;
+  goldSpent: number;
+  summary: string;
   sfx?: string;
 }
 
@@ -198,6 +216,40 @@ const MAGE_GUILD_SPELLS_PER_TIER: Record<number, number> = {
   5: 1,
 };
 
+const ICONIC_L1_COMBAT_SPELLS: readonly SpellId[] = [
+  'magic_arrow',
+  'bless',
+  'haste',
+  'shield',
+  'slow',
+  'curse',
+  'bloodlust',
+  'stone_skin',
+];
+
+const ICONIC_L1_ADVENTURE_SPELLS: readonly SpellId[] = [
+  'view_earth',
+  'view_air',
+  'summon_boat',
+];
+
+export function canHeroLearnSpell(
+  hero: HeroState,
+  spell: SpellDefinition,
+): HeroLearnSpellCheck {
+  const requiredWisdom = getRequiredWisdomForSpell(spell.tier);
+  if (!hero.hasSpellbook) {
+    return { canLearn: false, reason: 'no_spellbook', requiredWisdom };
+  }
+  if (hero.spellbook.includes(spell.id)) {
+    return { canLearn: false, reason: 'already_known', requiredWisdom };
+  }
+  if (!heroMeetsWisdomForSpell(hero, spell.tier)) {
+    return { canLearn: false, reason: 'needs_wisdom', requiredWisdom };
+  }
+  return { canLearn: true, requiredWisdom };
+}
+
 export function generateMageGuildLevelSpells(
   state: GameState,
   town: TownState,
@@ -220,6 +272,25 @@ export function generateMageGuildLevelSpells(
 
   const pool = filtered.length >= count ? filtered : allSpells;
   const shuffled = shuffleDeterministic(state, pool);
+
+  // Level 1 Mage Guild guarantees at least 1 iconic Combat spell AND 1 Adventure utility spell
+  if (level === 1 && count >= 2) {
+    const chosen: SpellId[] = [];
+    const combatCandidates = shuffled.filter(
+      (s) => s.context === 'combat' && ICONIC_L1_COMBAT_SPELLS.includes(s.id),
+    );
+    const advCandidates = shuffled.filter(
+      (s) => s.context === 'adventure' && ICONIC_L1_ADVENTURE_SPELLS.includes(s.id),
+    );
+    if (combatCandidates.length > 0) chosen.push(combatCandidates[0].id);
+    if (advCandidates.length > 0) chosen.push(advCandidates[0].id);
+    for (const s of shuffled) {
+      if (chosen.length >= count) break;
+      if (!chosen.includes(s.id)) chosen.push(s.id);
+    }
+    return chosen;
+  }
+
   return shuffled.slice(0, count).map((s) => s.id);
 }
 
@@ -228,29 +299,26 @@ export function teachTownSpellsToHero(
   town: TownState,
   hero: HeroState,
 ): SpellId[] {
-  if (!hero.hasSpellbook) return [];
-  const wisdom = getHeroSkillLevel(hero, 'wisdom');
-  const maxTier =
-    wisdom === 'expert' ? 5 : wisdom === 'advanced' ? 4 : wisdom === 'basic' ? 3 : 2;
-
-  const learned: SpellId[] = [];
-  for (let tierIdx = 0; tierIdx < town.mageGuildSpells.length; tierIdx++) {
-    const tier = tierIdx + 1;
-    if (tier > maxTier) continue;
-    const spells = town.mageGuildSpells[tierIdx] ?? [];
-    for (const spellId of spells) {
-      if (!hero.spellbook.includes(spellId)) {
-        hero.spellbook.push(spellId);
-        learned.push(spellId);
-      }
-    }
-  }
-
-  // Visiting a town with a Mage Guild also restores full mana
+  // Visiting a town with a Mage Guild always restores full mana
   if (getTownMageGuildLevel(town) > 0) {
     hero.maxMana = getHeroMaxMana(hero);
     if (hero.mana < hero.maxMana) {
       hero.mana = hero.maxMana;
+    }
+  }
+
+  if (!hero.hasSpellbook) return [];
+
+  const learned: SpellId[] = [];
+  for (let tierIdx = 0; tierIdx < town.mageGuildSpells.length; tierIdx++) {
+    const spells = town.mageGuildSpells[tierIdx] ?? [];
+    for (const spellId of spells) {
+      const def = SPELLS[spellId];
+      if (!def) continue;
+      if (canHeroLearnSpell(hero, def).canLearn) {
+        hero.spellbook.push(spellId);
+        learned.push(spellId);
+      }
     }
   }
 
@@ -1136,11 +1204,81 @@ export function buySpellbook(
   }
 
   hero.hasSpellbook = true;
-  teachTownSpellsToHero(state, town, hero);
+  const learnedSpells = teachTownSpellsToHero(state, town, hero);
   return {
     ok: true,
-    message: `${hero.name} purchased a Spellbook and copied guild spells.`,
+    message:
+      learnedSpells.length > 0
+        ? `${hero.name} purchased a Spellbook and learned ${learnedSpells.length} guild spell(s)!`
+        : `${hero.name} purchased a Spellbook.`,
     sfx: 'spell_buff',
+    learnedSpells,
+  };
+}
+
+export function recruitAllAvailable(
+  state: GameState,
+  townId: string,
+): RecruitAllResult {
+  const town = state.towns[townId];
+  if (!town || !town.ownerId) {
+    return { ok: false, totalRecruited: 0, goldSpent: 0, summary: 'Town not found.', sfx: 'error' };
+  }
+  const player = getPlayerById(state, town.ownerId);
+  if (!player) {
+    return { ok: false, totalRecruited: 0, goldSpent: 0, summary: 'Owner not found.', sfx: 'error' };
+  }
+
+  const goldBefore = player.resources.gold;
+  let totalRecruited = 0;
+  const recruitedParts: string[] = [];
+  const target: 'visiting' | 'garrison' = town.visitingHeroId ? 'visiting' : 'garrison';
+
+  // Recruit highest-tier affordable troops first without disrupting existing stacks
+  for (let tier = 7; tier >= 1; tier--) {
+    const cid = getActiveDwellingCreature(town, tier);
+    if (!cid) continue;
+    const avail = town.availableCreatures[cid] ?? 0;
+    if (avail <= 0) continue;
+    const def = CREATURES[cid];
+    if (!def) continue;
+
+    // Determine maximum affordable count across ALL 7 resources
+    let maxQty = avail;
+    const resKeys = ['gold', 'wood', 'ore', 'mercury', 'sulfur', 'crystal', 'gems'] as const;
+    for (const r of resKeys) {
+      const unitCost = def.cost[r] ?? 0;
+      if (unitCost > 0) {
+        maxQty = Math.min(maxQty, Math.floor(player.resources[r] / unitCost));
+      }
+    }
+    if (maxQty <= 0) continue;
+
+    const res = recruitCreature(state, townId, cid, maxQty, target);
+    if (res.ok) {
+      totalRecruited += maxQty;
+      recruitedParts.push(`${maxQty} ${maxQty === 1 ? def.name : def.pluralName}`);
+    }
+  }
+
+  const goldSpent = Math.max(0, goldBefore - player.resources.gold);
+  if (totalRecruited === 0) {
+    return {
+      ok: false,
+      totalRecruited: 0,
+      goldSpent: 0,
+      summary: 'No creatures could be recruited (check available stock, resources, or army slots).',
+      sfx: 'error',
+    };
+  }
+
+  const summary = `Recruited ${recruitedParts.join(', ')} (${goldSpent.toLocaleString()} Gold).`;
+  return {
+    ok: true,
+    totalRecruited,
+    goldSpent,
+    summary,
+    sfx: 'recruit_unit',
   };
 }
 
@@ -1265,10 +1403,16 @@ export function createTownStateFromMapObject(
   faction: FactionId,
   ownerId: string | null,
   coord: MapCoord,
+  prebuildMageGuild = false,
 ): TownState {
   const waterAdj = findAdjacentWaterCoord(state, coord);
   const tier1Creature = getDwellingCreatureForTown(faction, 1, false);
   const tier1Def = CREATURES[tier1Creature];
+
+  const startBuildings: BuildingId[] = ['village_hall', 'tavern', 'dwelling_1'];
+  if (prebuildMageGuild) {
+    startBuildings.push('mage_guild_1');
+  }
 
   const town: TownState = {
     id: townId,
@@ -1276,7 +1420,7 @@ export function createTownStateFromMapObject(
     faction,
     ownerId,
     coord: { ...coord },
-    buildings: ['village_hall', 'tavern', 'dwelling_1'],
+    buildings: startBuildings,
     builtToday: false,
     mageGuildSpells: [],
     availableCreatures: {
@@ -1290,6 +1434,10 @@ export function createTownStateFromMapObject(
     hasGrail: false,
     tavernHeroTemplateIds: [],
   };
+
+  if (prebuildMageGuild) {
+    town.mageGuildSpells = [generateMageGuildLevelSpells(state, town, 1)];
+  }
 
   refreshTavernForTown(state, town);
   return town;

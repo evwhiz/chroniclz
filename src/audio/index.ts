@@ -21,7 +21,17 @@ export {
 export {
   MusicComposer,
   MOOD_SCORES,
+  type ComposedBar,
+  type ComposedNote,
   type MoodScore,
+  type SectionId,
+  type SuiteSection,
 } from './MusicComposer';
+
+export {
+  InstrumentRack,
+  type InstrumentBusTargets,
+  type PercussionKind,
+} from './instruments';
 
 export { SfxSynth } from './SfxSynth';

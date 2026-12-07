@@ -50,7 +50,7 @@ export interface CameraViewport {
 
 export interface AdventureCanvasCallbacks {
   onTileClick?: (coord: MapCoord, button: 'left' | 'right') => void;
-  onTileHover?: (coord: MapCoord | null) => void;
+  onTileHover?: (coord: MapCoord | null, screenX: number, screenY: number) => void;
   onCameraChange?: (viewport: CameraViewport) => void;
 }
 
@@ -62,6 +62,8 @@ export interface AdventureUpdateOptions {
   turn1EndIndex?: number;
   /** Optional explicit map of step index -> day number badge (2, 3, ...). */
   dayBadges?: Record<number, number>;
+  /** Valid destination tiles to illuminate in pulsing cyan/gold when Dimension Door is armed. */
+  dimensionDoorTiles?: MapCoord[];
 }
 
 interface HeroAnimationOverride {
@@ -88,7 +90,9 @@ export class AdventureCanvasController {
   // Scene hierarchy
   private readonly worldContainer = new Container();
   private readonly terrainLayer = new Container();
+  private readonly shoreLayer = new Container();
   private readonly roadLayer = new Container();
+  private readonly dimensionDoorGraphic = new Graphics();
   private readonly obstacleLayer = new Container();
   private readonly objectLayer = new Container();
   private readonly pathLayer = new Container();
@@ -98,6 +102,7 @@ export class AdventureCanvasController {
 
   // Pooled sprites for zero-GC viewport culling
   private readonly terrainPool: Sprite[] = [];
+  private readonly shorePool: Sprite[] = [];
   private readonly roadPool: Sprite[] = [];
   private readonly obstaclePool: Sprite[] = [];
   private readonly fogPool: Sprite[] = [];
@@ -114,6 +119,7 @@ export class AdventureCanvasController {
   private plannedPath: MapCoord[] = [];
   private turn1EndIndexOverride?: number;
   private dayBadgesOverride?: Record<number, number>;
+  private dimensionDoorTiles: MapCoord[] = [];
 
   // Camera state (world center in pixels)
   private camX = 0;
@@ -210,7 +216,9 @@ export class AdventureCanvasController {
     this.heroLayer.sortableChildren = true;
 
     this.worldContainer.addChild(this.terrainLayer);
+    this.worldContainer.addChild(this.shoreLayer);
     this.worldContainer.addChild(this.roadLayer);
+    this.worldContainer.addChild(this.dimensionDoorGraphic);
     this.worldContainer.addChild(this.obstacleLayer);
     this.worldContainer.addChild(this.objectLayer);
     this.worldContainer.addChild(this.pathLayer);
@@ -293,6 +301,7 @@ export class AdventureCanvasController {
     }
     this.turn1EndIndexOverride = options.turn1EndIndex;
     this.dayBadgesOverride = options.dayBadges;
+    this.dimensionDoorTiles = options.dimensionDoorTiles ?? [];
 
     this.ensureInitialCamera();
     this.dirtyViewport = true;
@@ -593,7 +602,9 @@ export class AdventureCanvasController {
     if (changed) {
       this.hoveredTile = tile;
       this.renderHoverOutline();
-      this.callbacks.onTileHover?.(tile);
+      this.callbacks.onTileHover?.(tile, e.clientX, e.clientY);
+    } else if (tile) {
+      this.callbacks.onTileHover?.(tile, e.clientX, e.clientY);
     }
   }
 
@@ -616,7 +627,7 @@ export class AdventureCanvasController {
     if (this.hoveredTile !== null) {
       this.hoveredTile = null;
       this.renderHoverOutline();
-      this.callbacks.onTileHover?.(null);
+      this.callbacks.onTileHover?.(null, 0, 0);
     }
   }
 
@@ -679,11 +690,14 @@ export class AdventureCanvasController {
       this.dirtyPath = false;
     }
 
-    // Subtle idle bob on active hero & update dynamic point lights
+    // Subtle idle bob on active hero & pulsing Dimension Door highlights
     const activeHeroId = this.gameState.activeHeroId;
     for (const [id, entry] of this.heroSprites.entries()) {
       const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 4.2);
       entry.aura.alpha = id === activeHeroId ? pulse : 0.35;
+    }
+    if (this.dimensionDoorTiles.length > 0) {
+      this.dimensionDoorGraphic.alpha = 0.68 + 0.32 * Math.sin(this.animTime * 4.6);
     }
 
     this.updateDynamicLights();
@@ -698,6 +712,7 @@ export class AdventureCanvasController {
       this.viewH / 2 - this.camY * this.zoom,
     );
     this.syncViewportTiles();
+    this.syncDimensionDoorOverlay();
     this.syncEntities();
     this.syncPathOverlay();
     this.renderHoverOutline();
@@ -760,6 +775,7 @@ export class AdventureCanvasController {
 
     const waterFrame = Math.max(0, this.lastWaterFrame);
     let terrainCount = 0;
+    let shoreCount = 0;
     let roadCount = 0;
     let obstacleCount = 0;
     let fogCount = 0;
@@ -803,6 +819,22 @@ export class AdventureCanvasController {
         tsp.width = ADVENTURE_TILE_SIZE;
         tsp.height = ADVENTURE_TILE_SIZE;
 
+        // Autotiled rounded shoreline foam & beach transition wherever water meets land
+        if (tile.terrain === 'water') {
+          let landMask = 0;
+          if (y > 0 && grid[y - 1]?.[x]?.terrain !== 'water') landMask |= 1;
+          if (x < map.width - 1 && row[x + 1]?.terrain !== 'water') landMask |= 2;
+          if (y < map.height - 1 && grid[y + 1]?.[x]?.terrain !== 'water') landMask |= 4;
+          if (x > 0 && row[x - 1]?.terrain !== 'water') landMask |= 8;
+          if (landMask !== 0) {
+            const ssp = this.borrowSprite(this.shorePool, this.shoreLayer, shoreCount++);
+            ssp.texture = this.sprites.getShorelineTexture(landMask);
+            ssp.position.set(px, py);
+            ssp.width = ADVENTURE_TILE_SIZE;
+            ssp.height = ADVENTURE_TILE_SIZE;
+          }
+        }
+
         // Road overlay (4-bit N/E/S/W bitmask)
         if (tile.road !== 'none') {
           let mask = 0;
@@ -828,8 +860,8 @@ export class AdventureCanvasController {
           );
           osp.anchor.set(0.5, 0.84);
           osp.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE * 0.94);
-          osp.width = 76;
-          osp.height = 76;
+          osp.width = 84;
+          osp.height = 84;
         }
 
         // Explored (dimmed) fog overlay
@@ -844,6 +876,7 @@ export class AdventureCanvasController {
     }
 
     this.hideUnused(this.terrainPool, terrainCount);
+    this.hideUnused(this.shorePool, shoreCount);
     this.hideUnused(this.roadPool, roadCount);
     this.hideUnused(this.obstaclePool, obstacleCount);
     this.hideUnused(this.fogPool, fogCount);
@@ -880,8 +913,8 @@ export class AdventureCanvasController {
       }
 
       const isTown = obj.type === 'town';
-      sprite.width = isTown ? 148 : 80;
-      sprite.height = isTown ? 116 : 80;
+      sprite.width = isTown ? 156 : 84;
+      sprite.height = isTown ? 124 : 84;
       sprite.position.set(
         (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE,
         (obj.coord.y + 0.9) * ADVENTURE_TILE_SIZE,
@@ -941,8 +974,8 @@ export class AdventureCanvasController {
       const wx = override ? override.worldX : (hero.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
       const wy = override ? override.worldY : (hero.coord.y + 0.85) * ADVENTURE_TILE_SIZE;
 
-      entry.sprite.width = 78;
-      entry.sprite.height = 78;
+      entry.sprite.width = 84;
+      entry.sprite.height = 84;
       entry.sprite.position.set(wx, wy);
       entry.sprite.zIndex = Math.round(wy) + 100;
 
@@ -1088,6 +1121,27 @@ export class AdventureCanvasController {
     }
   }
 
+  private syncDimensionDoorOverlay(): void {
+    this.dimensionDoorGraphic.clear();
+    if (!this.dimensionDoorTiles || this.dimensionDoorTiles.length === 0) return;
+
+    const g = this.dimensionDoorGraphic;
+    for (const coord of this.dimensionDoorTiles) {
+      if (coord.layer !== this.activeLayer) continue;
+      if (this.getFogAt(coord.x, coord.y) === 0) continue;
+      const px = coord.x * ADVENTURE_TILE_SIZE;
+      const py = coord.y * ADVENTURE_TILE_SIZE;
+      g.roundRect(px + 3, py + 3, ADVENTURE_TILE_SIZE - 6, ADVENTURE_TILE_SIZE - 6, 7)
+        .fill({ color: 0x38bdf8, alpha: 0.2 })
+        .stroke({ width: 2, color: 0x67e8f9, alpha: 0.82 });
+      // Inner arcane corner diamond glint
+      g.circle(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE / 2, 4).fill({
+        color: 0xfef08a,
+        alpha: 0.72,
+      });
+    }
+  }
+
   private renderHoverOutline(): void {
     this.hoverGraphic.clear();
     if (!this.hoveredTile || this.hoveredTile.layer !== this.activeLayer) return;
@@ -1095,9 +1149,34 @@ export class AdventureCanvasController {
 
     const px = this.hoveredTile.x * ADVENTURE_TILE_SIZE;
     const py = this.hoveredTile.y * ADVENTURE_TILE_SIZE;
+    const s = ADVENTURE_TILE_SIZE;
+    const pad = 2.5;
+    const arm = 13;
+
+    // Subtle gilded wash
     this.hoverGraphic
-      .roundRect(px + 2, py + 2, ADVENTURE_TILE_SIZE - 4, ADVENTURE_TILE_SIZE - 4, 6)
-      .stroke({ width: 2.2, color: 0xfef08a, alpha: 0.78 });
+      .roundRect(px + pad, py + pad, s - pad * 2, s - pad * 2, 5)
+      .fill({ color: 0xd4af37, alpha: 0.08 });
+
+    // Ornate Illuminated Royal Gold corner brackets
+    const x1 = px + pad;
+    const y1 = py + pad;
+    const x2 = px + s - pad;
+    const y2 = py + s - pad;
+    this.hoverGraphic
+      .moveTo(x1, y1 + arm)
+      .lineTo(x1, y1)
+      .lineTo(x1 + arm, y1)
+      .moveTo(x2 - arm, y1)
+      .lineTo(x2, y1)
+      .lineTo(x2, y1 + arm)
+      .moveTo(x2, y2 - arm)
+      .lineTo(x2, y2)
+      .lineTo(x2 - arm, y2)
+      .moveTo(x1 + arm, y2)
+      .lineTo(x1, y2)
+      .lineTo(x1, y2 - arm)
+      .stroke({ width: 2.6, color: 0xfde047, alpha: 0.92 });
   }
 
   private updateDynamicLights(): void {
@@ -1200,6 +1279,7 @@ export class AdventureCanvasController {
     }
 
     this.terrainPool.length = 0;
+    this.shorePool.length = 0;
     this.roadPool.length = 0;
     this.obstaclePool.length = 0;
     this.fogPool.length = 0;

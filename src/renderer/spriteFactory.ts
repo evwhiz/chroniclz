@@ -1,11 +1,13 @@
 // =============================================================================
-// Heroes of Might & Magic — HD Painterly Vector Fantasy Sprite Factory
+// Heroes of Might & Magic (Chroniclz) — HD Hand-Inked Graphic-Novel Sprite Factory
 // =============================================================================
-// High-DPI (2x canvas resolution) procedural painterly vector/Canvas2D sprite
-// & texture generator returning cached PixiJS v8 Texture objects and Data-URL
-// portrait/icon helpers for the React HUD.
+// Combines bespoke illustrated assets under `/assets/...` (loaded cleanly via
+// PixiJS v8 `Assets.load` with graceful caching & fallback) AND High-DPI (2x)
+// hand-inked dark-fantasy procedural Canvas2D illustrations for terrain,
+// autotiled shorelines, roads, map objects, mounted heroes, and all 32
+// anatomically proportioned combat creatures.
 
-import { Texture } from 'pixi.js';
+import { Assets, Texture } from 'pixi.js';
 import type {
   AdventureObject,
   ArtifactId,
@@ -33,7 +35,86 @@ import {
 } from '../core/constants';
 
 // -----------------------------------------------------------------------------
-// Deterministic Hash & Canvas Helpers
+// Illustrated Asset Manifest & Async PixiJS v8 Loader
+// -----------------------------------------------------------------------------
+
+const ILLUSTRATED_HERO_IDS = new Set<string>([
+  'orrin',
+  'valeska',
+  'edric',
+  'sylvia',
+  'lord_haart',
+  'sorsha',
+  'christian',
+  'adela',
+  'straker',
+  'vokial',
+  'moandor',
+  'charna',
+  'tamika',
+  'isra',
+  'clavius',
+  'sandro',
+]);
+
+// Exactly the 8 illustrated creature portraits present under public/assets/creatures/
+// (all other 24 creatures use the upgraded hand-inked procedural portraits with zero 404s)
+const ILLUSTRATED_CREATURE_IDS = new Set<string>([
+  'skeleton',
+  'skeleton_warrior',
+  'walking_dead',
+  'zombie',
+  'wight',
+  'wraith',
+  'vampire',
+  'vampire_lord',
+]);
+
+const illustratedTextureCache = new Map<string, Texture>();
+const illustratedTexturePending = new Map<string, Promise<Texture>>();
+
+/**
+ * Loads an illustrated PNG texture via PixiJS v8 `Assets.load`, caching the
+ * result and falling back gracefully to a procedural `Texture` if unavailable.
+ */
+export async function loadIllustratedTexture(
+  url: string,
+  fallback: () => Texture,
+): Promise<Texture> {
+  const cached = illustratedTextureCache.get(url);
+  if (cached) return cached;
+
+  const inflight = illustratedTexturePending.get(url);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    try {
+      const loaded = await Assets.load<Texture>(url);
+      if (loaded && loaded.width > 1 && loaded.height > 1) {
+        illustratedTextureCache.set(url, loaded);
+        return loaded;
+      }
+    } catch {
+      // Graceful fallback when illustrated asset is unavailable (e.g. headless test)
+    }
+    const fb = fallback();
+    return fb;
+  })();
+
+  illustratedTexturePending.set(url, promise);
+  try {
+    return await promise;
+  } finally {
+    illustratedTexturePending.delete(url);
+  }
+}
+
+export function getHomeScreenBackdropUrl(): string {
+  return '/assets/bg/home_screen.png';
+}
+
+// -----------------------------------------------------------------------------
+// Deterministic PRNG & Hand-Inked Canvas2D Helpers
 // -----------------------------------------------------------------------------
 
 function hashString(str: string): number {
@@ -75,7 +156,14 @@ function createHiDpiCanvas(
 
 function shadeHex(hex: string, percent: number): string {
   const clean = hex.replace('#', '');
-  const num = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16);
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  const num = parseInt(full, 16);
   const r = Math.min(255, Math.max(0, ((num >> 16) & 0xff) + Math.round(2.55 * percent)));
   const g = Math.min(255, Math.max(0, ((num >> 8) & 0xff) + Math.round(2.55 * percent)));
   const b = Math.min(255, Math.max(0, (num & 0xff) + Math.round(2.55 * percent)));
@@ -106,12 +194,12 @@ function drawGroundShadow(
   cy: number,
   rx: number,
   ry: number,
-  alpha = 0.42,
+  alpha = 0.5,
 ): void {
   const grad = ctx.createRadialGradient(cx, cy, rx * 0.1, cx, cy, rx);
-  grad.addColorStop(0, `rgba(7, 10, 18, ${alpha})`);
-  grad.addColorStop(0.7, `rgba(7, 10, 18, ${alpha * 0.45})`);
-  grad.addColorStop(1, 'rgba(7, 10, 18, 0)');
+  grad.addColorStop(0, `rgba(6, 8, 14, ${alpha})`);
+  grad.addColorStop(0.68, `rgba(6, 8, 14, ${alpha * 0.45})`);
+  grad.addColorStop(1, 'rgba(6, 8, 14, 0)');
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(1, ry / rx);
@@ -119,6 +207,27 @@ function drawGroundShadow(
   ctx.arc(0, 0, rx, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
+  ctx.restore();
+}
+
+function drawInkHatching(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  step = 4,
+  alpha = 0.25,
+): void {
+  ctx.save();
+  ctx.strokeStyle = `rgba(9, 8, 16, ${alpha})`;
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  for (let dx = -h; dx < w + h; dx += step) {
+    ctx.moveTo(x + dx, y);
+    ctx.lineTo(x + dx - h * 0.45, y + h);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -135,56 +244,59 @@ function drawWavingPennant(
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
-  // Pole with gold finial
-  ctx.strokeStyle = '#3b2718';
-  ctx.lineWidth = 2.4;
+  // Ornate spear-tipped pole
+  ctx.strokeStyle = '#2d1c10';
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(0, -24);
+  ctx.lineTo(0, -25);
   ctx.stroke();
 
   ctx.fillStyle = '#f5d26b';
   ctx.beginPath();
-  ctx.arc(0, -25, 2.5, 0, Math.PI * 2);
+  ctx.moveTo(0, -30);
+  ctx.lineTo(3, -24);
+  ctx.lineTo(-3, -24);
+  ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#2d1c0c';
-  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = '#140e08';
+  ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Flowing swallow-tail pennant
+  // Flowing gilded swallow-tail pennant
   const wave = Math.sin(phase) * 2.2;
-  const wave2 = Math.cos(phase * 1.1) * 1.8;
-  const grad = ctx.createLinearGradient(0, -23, 18, -14);
+  const wave2 = Math.cos(phase * 1.15) * 1.8;
+  const grad = ctx.createLinearGradient(0, -24, 20, -13);
   grad.addColorStop(0, c.light);
   grad.addColorStop(0.45, c.primary);
   grad.addColorStop(1, c.dark);
 
   ctx.beginPath();
-  ctx.moveTo(1, -23);
-  ctx.quadraticCurveTo(9, -24 + wave, 18, -21 + wave2);
-  ctx.lineTo(13, -17 + wave * 0.6);
-  ctx.lineTo(18, -13 + wave2);
-  ctx.quadraticCurveTo(9, -15 + wave, 1, -14);
+  ctx.moveTo(1, -24);
+  ctx.quadraticCurveTo(10, -25 + wave, 20, -21 + wave2);
+  ctx.lineTo(14, -17 + wave * 0.6);
+  ctx.lineTo(20, -13 + wave2);
+  ctx.quadraticCurveTo(10, -15 + wave, 1, -14);
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.strokeStyle = '#181018';
-  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = '#0d0a12';
+  ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  // Gold trim stripe
-  ctx.strokeStyle = 'rgba(252, 224, 134, 0.75)';
-  ctx.lineWidth = 0.9;
+  // Gold heraldic border trim
+  ctx.strokeStyle = 'rgba(252, 224, 134, 0.85)';
+  ctx.lineWidth = 0.95;
   ctx.beginPath();
-  ctx.moveTo(2, -18.5);
-  ctx.quadraticCurveTo(8, -19.5 + wave * 0.7, 13, -17 + wave * 0.5);
+  ctx.moveTo(2, -19);
+  ctx.quadraticCurveTo(9, -20 + wave * 0.7, 14, -17 + wave * 0.5);
   ctx.stroke();
 
   ctx.restore();
 }
 
 // -----------------------------------------------------------------------------
-// Terrain & Road Painterly Renderers (64x64 logical -> 128x128 HiDPI)
+// Painterly Textured Terrain, Autotiled Shorelines & Detailed Roads (2x HiDPI)
 // -----------------------------------------------------------------------------
 
 function renderTerrainTile(
@@ -195,43 +307,43 @@ function renderTerrainTile(
 ): HTMLCanvasElement {
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
-  const rng = makeRng(hashString(`${terrain}_${variant}_${isNecroCorrupted ? 'n' : 'c'}`));
+  const rng = makeRng(hashString(`v2_${terrain}_${variant}_${isNecroCorrupted ? 'n' : 'c'}`));
 
   const baseColors: Record<TerrainType, [string, string, string]> = {
-    grass: ['#3f7a38', '#4f8f42', '#31612c'],
+    grass: ['#376934', '#49803f', '#274d26'],
     dirt: isNecroCorrupted
-      ? ['#362d38', '#473c48', '#261f29']
-      : ['#7c5b3e', '#8f6b49', '#61452d'],
-    sand: ['#d2b274', '#e0c286', '#b89457'],
-    snow: ['#dce8f5', '#edf5fc', '#b8cbe0'],
-    swamp: ['#364d3b', '#445e47', '#26382b'],
-    rough: ['#7b6d5a', '#8e7f69', '#5e5243'],
-    lava: ['#3d2324', '#4d2b2a', '#241416'],
-    subterranean: ['#2d2838', '#3c3649', '#1e1a27'],
-    water: ['#164e7a', '#1e6599', '#0f395c'],
-    rock: ['#292930', '#383842', '#191920'],
+      ? ['#22292a', '#2e3838', '#151b1d']
+      : ['#6c4f37', '#826043', '#513926'],
+    sand: ['#c6a468', '#d9b97e', '#a4834b'],
+    snow: ['#cfe0f0', '#e6f1fa', '#a6bed6'],
+    swamp: ['#283b2e', '#364f3c', '#1b2920'],
+    rough: ['#685b4b', '#7d6e5a', '#4d4337'],
+    lava: ['#311c1f', '#422325', '#1d1013'],
+    subterranean: ['#232030', '#312c42', '#171421'],
+    water: ['#123f66', '#1a5687', '#0b2b47'],
+    rock: ['#212129', '#2f2f3b', '#131319'],
   };
 
   const [c1, c2, c3] = baseColors[terrain] ?? baseColors.grass;
 
-  // Painterly multi-stop base wash
+  // Layered painterly base wash
   const bg = ctx.createLinearGradient(0, 0, S, S);
   bg.addColorStop(0, c2);
-  bg.addColorStop(0.55, c1);
+  bg.addColorStop(0.52, c1);
   bg.addColorStop(1, c3);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  // Soft painterly mottled patches
-  for (let i = 0; i < 6; i++) {
+  // Organic FBM-like mottled painterly brushstrokes (14 overlapping soft blotches)
+  for (let i = 0; i < 14; i++) {
     const px = rng() * S;
     const py = rng() * S;
-    const pr = 10 + rng() * 18;
+    const pr = 7 + rng() * 16;
     const rg = ctx.createRadialGradient(px, py, 1, px, py, pr);
-    const bright = rng() > 0.5;
+    const bright = rng() > 0.48;
     rg.addColorStop(
       0,
-      bright ? 'rgba(255, 255, 235, 0.09)' : 'rgba(12, 16, 24, 0.12)',
+      bright ? 'rgba(255, 250, 224, 0.085)' : 'rgba(8, 11, 18, 0.14)',
     );
     rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = rg;
@@ -240,124 +352,155 @@ function renderTerrainTile(
     ctx.fill();
   }
 
-  // Terrain-specific painterly brushwork
+  // Stippled painterly micro-grain
+  for (let i = 0; i < 28; i++) {
+    const gx = rng() * S;
+    const gy = rng() * S;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,240,0.06)' : 'rgba(6,8,14,0.12)';
+    ctx.fillRect(gx, gy, 1.5 + rng() * 2, 1.2 + rng() * 1.4);
+  }
+
   if (terrain === 'grass') {
-    // Grass blade tufts
-    for (let i = 0; i < 16; i++) {
-      const gx = 5 + rng() * (S - 10);
-      const gy = 6 + rng() * (S - 10);
-      ctx.strokeStyle = rng() > 0.4 ? 'rgba(126, 189, 88, 0.55)' : 'rgba(34, 72, 28, 0.5)';
-      ctx.lineWidth = 1.1;
+    // Layered inked grass blade clusters
+    for (let i = 0; i < 18; i++) {
+      const gx = 4 + rng() * (S - 8);
+      const gy = 6 + rng() * (S - 9);
+      ctx.strokeStyle = 'rgba(17, 38, 18, 0.45)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(gx, gy);
-      ctx.quadraticCurveTo(gx - 2, gy - 4, gx - 3.5, gy - 6);
-      ctx.moveTo(gx, gy);
-      ctx.quadraticCurveTo(gx + 1.5, gy - 4, gx + 3, gy - 5.5);
+      ctx.moveTo(gx, gy + 0.8);
+      ctx.quadraticCurveTo(gx - 2, gy - 4, gx - 3.5, gy - 6.5);
+      ctx.moveTo(gx, gy + 0.8);
+      ctx.quadraticCurveTo(gx + 1.5, gy - 4.5, gx + 3.2, gy - 6);
+      ctx.stroke();
+
+      ctx.strokeStyle = rng() > 0.35 ? 'rgba(132, 194, 88, 0.58)' : 'rgba(92, 152, 66, 0.52)';
+      ctx.lineWidth = 0.95;
       ctx.stroke();
     }
-    // Subtle wildflowers
-    const flowerCount = variant % 2 === 0 ? 4 : 2;
-    const flowerColors = ['#fef08a', '#f8fafc', '#fca5a5', '#93c5fd'];
-    for (let i = 0; i < flowerCount; i++) {
-      const fx = 8 + rng() * (S - 16);
-      const fy = 8 + rng() * (S - 16);
-      ctx.fillStyle = flowerColors[Math.floor(rng() * flowerColors.length)];
+    // Tiny stone pebbles & wildflowers
+    const pebbles = 3 + (variant % 3);
+    for (let i = 0; i < pebbles; i++) {
+      ctx.fillStyle = 'rgba(148, 156, 166, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(6 + rng() * 52, 6 + rng() * 52, 2.2, 1.3, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const flowers = variant % 2 === 0 ? 4 : 2;
+    const fCols = ['#fef08a', '#f8fafc', '#fca5a5', '#93c5fd'];
+    for (let i = 0; i < flowers; i++) {
+      const fx = 7 + rng() * 50;
+      const fy = 7 + rng() * 50;
+      ctx.fillStyle = fCols[Math.floor(rng() * fCols.length)];
       ctx.beginPath();
       ctx.arc(fx, fy, 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (terrain === 'dirt') {
-    // Cracked earth + pebbles (+ spectral Necropolis veins when corrupted)
-    for (let i = 0; i < 12; i++) {
-      const px = 4 + rng() * (S - 8);
-      const py = 4 + rng() * (S - 8);
+    // Cracked earth + stones + Necropolis dark-fantasy spectral fissures
+    for (let i = 0; i < 14; i++) {
+      const px = 4 + rng() * 56;
+      const py = 4 + rng() * 56;
       ctx.fillStyle = isNecroCorrupted
-        ? 'rgba(20, 15, 25, 0.45)'
-        : 'rgba(68, 46, 28, 0.38)';
+        ? 'rgba(12, 16, 20, 0.55)'
+        : 'rgba(56, 38, 22, 0.44)';
       ctx.beginPath();
-      ctx.ellipse(px, py, 1.8 + rng() * 2.5, 1.1 + rng() * 1.4, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, 2 + rng() * 3, 1.2 + rng() * 1.6, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
+    // Hand-inked ground cracks
+    ctx.strokeStyle = isNecroCorrupted ? 'rgba(8, 12, 15, 0.72)' : 'rgba(42, 28, 16, 0.45)';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 4; i++) {
+      let cx = 6 + rng() * 52;
+      let cy = 6 + rng() * 52;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < 3; s++) {
+        cx += (rng() - 0.5) * 18;
+        cy += (rng() - 0.5) * 18;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
     if (isNecroCorrupted) {
-      // Faint spectral cursed cracks
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.24)';
+      // Subtle spectral teal-emerald fissures matching the concept art
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
       ctx.lineWidth = 1.1;
-      for (let i = 0; i < 3; i++) {
-        let cx = 8 + rng() * 48;
-        let cy = 8 + rng() * 48;
+      for (let i = 0; i < 2; i++) {
+        let cx = 10 + rng() * 44;
+        let cy = 10 + rng() * 44;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        for (let s = 0; s < 4; s++) {
-          cx += (rng() - 0.5) * 18;
-          cy += (rng() - 0.5) * 18;
+        for (let s = 0; s < 3; s++) {
+          cx += (rng() - 0.5) * 16;
+          cy += (rng() - 0.5) * 16;
           ctx.lineTo(cx, cy);
         }
         ctx.stroke();
       }
     }
   } else if (terrain === 'sand') {
-    // Wind-swept dune ripples
-    ctx.strokeStyle = 'rgba(255, 244, 210, 0.34)';
+    ctx.strokeStyle = 'rgba(255, 245, 214, 0.36)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < 5; i++) {
       const ry = 8 + i * 12 + rng() * 4;
       ctx.beginPath();
       ctx.moveTo(2, ry);
-      ctx.bezierCurveTo(20, ry - 4, 42, ry + 4, S - 2, ry - 1);
+      ctx.bezierCurveTo(20, ry - 4.5, 42, ry + 4.5, S - 2, ry - 1);
       ctx.stroke();
     }
   } else if (terrain === 'snow') {
-    // Crystalline frost sparkles & soft snowdrifts
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.7;
     for (let i = 0; i < 4; i++) {
       const sy = 10 + i * 14 + rng() * 5;
       ctx.beginPath();
-      ctx.moveTo(4, sy);
-      ctx.quadraticCurveTo(32, sy - 5, S - 4, sy + 2);
+      ctx.moveTo(3, sy);
+      ctx.quadraticCurveTo(32, sy - 5, S - 3, sy + 2);
       ctx.stroke();
     }
-    for (let i = 0; i < 8; i++) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
       ctx.beginPath();
       ctx.arc(4 + rng() * 56, 4 + rng() * 56, 1.1, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (terrain === 'swamp') {
-    // Murky pools & mossy tufts
     for (let i = 0; i < 3; i++) {
       const px = 14 + rng() * 36;
       const py = 14 + rng() * 36;
-      const rx = 7 + rng() * 7;
-      const ry = 4 + rng() * 4;
-      ctx.fillStyle = 'rgba(21, 52, 42, 0.65)';
+      const rx = 8 + rng() * 7;
+      const ry = 4.5 + rng() * 4;
+      ctx.fillStyle = 'rgba(14, 42, 34, 0.72)';
       ctx.beginPath();
       ctx.ellipse(px, py, rx, ry, rng() * 0.6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(132, 204, 22, 0.25)';
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.32)';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
   } else if (terrain === 'rough') {
-    // Cracked scrubland stones
-    for (let i = 0; i < 10; i++) {
-      const rx = 6 + rng() * 52;
-      const ry = 6 + rng() * 52;
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(175, 160, 138, 0.45)' : 'rgba(62, 52, 41, 0.45)';
+    for (let i = 0; i < 12; i++) {
+      const rx = 5 + rng() * 54;
+      const ry = 5 + rng() * 54;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(175, 160, 138, 0.48)' : 'rgba(54, 44, 34, 0.52)';
       ctx.beginPath();
-      ctx.moveTo(rx, ry - 3);
-      ctx.lineTo(rx + 4, ry);
-      ctx.lineTo(rx + 1, ry + 3);
-      ctx.lineTo(rx - 3, ry + 1);
+      ctx.moveTo(rx, ry - 3.5);
+      ctx.lineTo(rx + 4.5, ry);
+      ctx.lineTo(rx + 1.5, ry + 3.5);
+      ctx.lineTo(rx - 3.5, ry + 1.5);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = 'rgba(20, 16, 12, 0.35)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
     }
   } else if (terrain === 'lava') {
-    // Cracked obsidian with glowing magma veins
-    ctx.strokeStyle = '#ff6b1a';
-    ctx.lineWidth = 2.4;
-    ctx.shadowColor = '#ff4500';
-    ctx.shadowBlur = 5;
+    ctx.strokeStyle = '#ff5e14';
+    ctx.lineWidth = 2.8;
+    ctx.shadowColor = '#ff3c00';
+    ctx.shadowBlur = 6;
     for (let i = 0; i < 3; i++) {
       let lx = 6 + rng() * 52;
       let ly = 6 + rng() * 52;
@@ -371,81 +514,147 @@ function renderTerrainTile(
       ctx.stroke();
     }
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1;
     ctx.stroke();
   } else if (terrain === 'subterranean') {
-    // Cavern flagstone veins & subtle luminescent moss specks
-    ctx.strokeStyle = 'rgba(15, 12, 24, 0.48)';
-    ctx.lineWidth = 1.2;
-    for (let i = 0; i < 5; i++) {
+    // Carved basalt flagstones & cyan crystal flecks
+    ctx.strokeStyle = 'rgba(9, 8, 16, 0.58)';
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 6; i++) {
       const sx = rng() * S;
       const sy = rng() * S;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (rng() - 0.5) * 24, sy + (rng() - 0.5) * 24);
+      ctx.lineTo(sx + (rng() - 0.5) * 26, sy + (rng() - 0.5) * 26);
       ctx.stroke();
     }
-    if (variant % 2 === 0) {
-      for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = 'rgba(129, 140, 248, 0.28)';
-        ctx.beginPath();
-        ctx.arc(8 + rng() * 48, 8 + rng() * 48, 1.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(56, 189, 248, 0.34)' : 'rgba(168, 85, 247, 0.3)';
+      ctx.beginPath();
+      ctx.arc(8 + rng() * 48, 8 + rng() * 48, 1.4, 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (terrain === 'water') {
-    // Shimmering animated water caustics & gentle wave crests
     const phase = (waterFrame / 6) * Math.PI * 2;
+    // Deep shimmering ocean swells
     for (let row = 0; row < 4; row++) {
-      const y = 9 + row * 15 + Math.sin(phase + row * 1.4) * 2.2;
-      const shift = Math.cos(phase + row) * 4;
-      ctx.strokeStyle = 'rgba(147, 218, 255, 0.34)';
-      ctx.lineWidth = 1.5;
+      const y = 9 + row * 15 + Math.sin(phase + row * 1.35) * 2.2;
+      const shift = Math.cos(phase + row) * 4.5;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.34)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(4 + shift, y);
-      ctx.quadraticCurveTo(18 + shift, y - 3.5, 32 + shift, y);
-      ctx.quadraticCurveTo(46 + shift, y + 3.5, 60 + shift, y);
+      ctx.moveTo(3 + shift, y);
+      ctx.quadraticCurveTo(18 + shift, y - 3.6, 32 + shift, y);
+      ctx.quadraticCurveTo(46 + shift, y + 3.6, 61 + shift, y);
       ctx.stroke();
     }
-    // Specular sparkles
-    for (let i = 0; i < 5; i++) {
-      const sx = (10 + i * 12 + waterFrame * 5) % 58 + 3;
-      const sy = (12 + i * 13) % 54 + 4;
-      const alpha = 0.25 + 0.4 * Math.abs(Math.sin(phase + i));
+    for (let i = 0; i < 6; i++) {
+      const sx = ((10 + i * 11 + waterFrame * 6) % 58) + 3;
+      const sy = ((11 + i * 13) % 54) + 4;
+      const alpha = 0.25 + 0.45 * Math.abs(Math.sin(phase + i));
       ctx.fillStyle = `rgba(224, 246, 255, ${alpha.toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 1.35, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (terrain === 'rock') {
-    // Impassable abyssal rock face
-    ctx.strokeStyle = 'rgba(10, 10, 16, 0.65)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(8, 8, 14, 0.72)';
+    ctx.lineWidth = 1.6;
     for (let i = 0; i < 6; i++) {
       const rx = 6 + rng() * 52;
       const ry = 6 + rng() * 52;
-      ctx.fillStyle = 'rgba(68, 68, 82, 0.45)';
+      ctx.fillStyle = 'rgba(58, 58, 74, 0.48)';
       ctx.beginPath();
-      ctx.moveTo(rx - 8, ry + 5);
-      ctx.lineTo(rx - 2, ry - 6);
-      ctx.lineTo(rx + 9, ry + 4);
+      ctx.moveTo(rx - 9, ry + 5);
+      ctx.lineTo(rx - 2, ry - 7);
+      ctx.lineTo(rx + 10, ry + 4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
   }
 
-  // Ultra-subtle tile bevel so grid reads crisply without harsh lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, S - 1, S - 1);
+  // Subtle dark-fantasy grid line (matches left panel of concept art!)
+  ctx.strokeStyle = isNecroCorrupted
+    ? 'rgba(120, 175, 165, 0.08)'
+    : 'rgba(255, 255, 255, 0.055)';
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(0.45, 0.45, S - 0.9, S - 0.9);
 
   return canvas;
 }
 
 /**
- * Seamless 4-bit N(1)/E(2)/S(4)/W(8) road tile overlay.
+ * Autotiled rounded shoreline foam & beach/cliff edge overlay rendered onto
+ * water tiles bordering land (4-bit mask: 1=N, 2=E, 4=S, 8=W).
+ */
+function renderShorelineTile(landMask: number): HTMLCanvasElement {
+  const S = 64;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
+  if ((landMask & 0x0f) === 0) return canvas;
+
+  const drawEdge = (side: 'n' | 'e' | 's' | 'w') => {
+    ctx.save();
+    if (side === 'e') {
+      ctx.translate(S, 0);
+      ctx.rotate(Math.PI / 2);
+    } else if (side === 's') {
+      ctx.translate(S, S);
+      ctx.rotate(Math.PI);
+    } else if (side === 'w') {
+      ctx.translate(0, S);
+      ctx.rotate(-Math.PI / 2);
+    }
+
+    // Shallow turquoise surf shelf
+    const shelf = ctx.createLinearGradient(0, 0, 0, 18);
+    shelf.addColorStop(0, 'rgba(148, 126, 86, 0.85)');
+    shelf.addColorStop(0.38, 'rgba(196, 176, 128, 0.55)');
+    shelf.addColorStop(0.62, 'rgba(186, 230, 253, 0.65)');
+    shelf.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = shelf;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(S, 0);
+    ctx.lineTo(S, 13);
+    ctx.quadraticCurveTo(S * 0.75, 18, S * 0.5, 13);
+    ctx.quadraticCurveTo(S * 0.25, 9, 0, 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp dark ink shore contour
+    ctx.strokeStyle = 'rgba(20, 22, 30, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.quadraticCurveTo(S * 0.25, 3, S * 0.5, 6);
+    ctx.quadraticCurveTo(S * 0.75, 9, S, 5.5);
+    ctx.stroke();
+
+    // Frothy white animated foam crest
+    ctx.strokeStyle = 'rgba(232, 248, 255, 0.78)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(2, 10.5);
+    ctx.quadraticCurveTo(S * 0.25, 7.5, S * 0.5, 10.5);
+    ctx.quadraticCurveTo(S * 0.75, 13.5, S - 2, 10);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  if (landMask & 1) drawEdge('n');
+  if (landMask & 2) drawEdge('e');
+  if (landMask & 4) drawEdge('s');
+  if (landMask & 8) drawEdge('w');
+
+  return canvas;
+}
+
+/**
+ * Seamless 4-bit N(1)/E(2)/S(4)/W(8) road tile overlay with feathered dirt
+ * borders and hand-inked masonry cobblestone blocks.
  */
 function renderRoadTile(road: RoadType, mask: number): HTMLCanvasElement {
   const S = 64;
@@ -453,10 +662,13 @@ function renderRoadTile(road: RoadType, mask: number): HTMLCanvasElement {
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   if (road === 'none') return canvas;
 
-  const palette: Record<Exclude<RoadType, 'none'>, { base: string; edge: string; hi: string; width: number }> = {
-    dirt: { base: '#a57c52', edge: '#5a3d24', hi: '#c9a378', width: 15 },
-    gravel: { base: '#9e978e', edge: '#56514b', hi: '#cac4bc', width: 16 },
-    cobblestone: { base: '#9da5b0', edge: '#464d59', hi: '#d6dde8', width: 18 },
+  const palette: Record<
+    Exclude<RoadType, 'none'>,
+    { base: string; edge: string; hi: string; width: number }
+  > = {
+    dirt: { base: '#8c6947', edge: '#3d2a19', hi: '#b58f67', width: 16 },
+    gravel: { base: '#8a857c', edge: '#3d3935', hi: '#b9b4aa', width: 17 },
+    cobblestone: { base: '#8c94a1', edge: '#2a303b', hi: '#c9d1de', width: 19 },
   };
   const p = palette[road];
   const hasN = (mask & 1) !== 0;
@@ -469,7 +681,7 @@ function renderRoadTile(road: RoadType, mask: number): HTMLCanvasElement {
     ctx.lineWidth = strokeWidth;
     ctx.beginPath();
     if (!hasN && !hasE && !hasS && !hasW) {
-      ctx.arc(C, C, strokeWidth * 0.35, 0, Math.PI * 2);
+      ctx.arc(C, C, strokeWidth * 0.4, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       return;
@@ -497,172 +709,229 @@ function renderRoadTile(road: RoadType, mask: number): HTMLCanvasElement {
     ctx.fill();
   };
 
-  // Outer inked border
-  drawPaths(p.width + 4, p.edge);
-  // Road body
+  // Feathered earthy verge shadow
+  drawPaths(p.width + 8, 'rgba(18, 14, 12, 0.25)');
+  // Hand-inked outer curb
+  drawPaths(p.width + 3.5, p.edge);
+  // Road surface
   drawPaths(p.width, p.base);
-  // Center worn highlight
-  drawPaths(p.width * 0.48, p.hi);
+  // Worn sunlit center track
+  drawPaths(p.width * 0.46, p.hi);
 
-  // Cobblestone masonry blocks or dirt wheel ruts
+  const rng = makeRng(hashString(`road_v2_${road}_${mask}`));
   if (road === 'cobblestone') {
-    const rng = makeRng(hashString(`cobble_${mask}`));
-    ctx.strokeStyle = 'rgba(42, 48, 60, 0.42)';
-    ctx.lineWidth = 0.85;
-    for (let i = 0; i < 18; i++) {
-      const bx = C + (rng() - 0.5) * (hasE || hasW ? 52 : 12);
-      const by = C + (rng() - 0.5) * (hasN || hasS ? 52 : 12);
-      const onVert = Math.abs(bx - C) < 8 && ((by < C && hasN) || (by > C && hasS));
-      const onHoriz = Math.abs(by - C) < 8 && ((bx < C && hasW) || (bx > C && hasE));
-      if (onVert || onHoriz || (Math.abs(bx - C) < 7 && Math.abs(by - C) < 7)) {
-        ctx.strokeRect(bx - 2.5, by - 2, 5, 4);
+    ctx.strokeStyle = 'rgba(26, 30, 40, 0.56)';
+    ctx.lineWidth = 0.95;
+    for (let i = 0; i < 24; i++) {
+      const bx = C + (rng() - 0.5) * (hasE || hasW ? 54 : 14);
+      const by = C + (rng() - 0.5) * (hasN || hasS ? 54 : 14);
+      const onVert = Math.abs(bx - C) < 8.5 && ((by < C && hasN) || (by > C && hasS));
+      const onHoriz = Math.abs(by - C) < 8.5 && ((bx < C && hasW) || (bx > C && hasE));
+      if (onVert || onHoriz || (Math.abs(bx - C) < 7.5 && Math.abs(by - C) < 7.5)) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.22)' : 'rgba(30, 41, 59, 0.16)';
+        drawRoundedRectPath(ctx, bx - 3, by - 2.2, 6, 4.4, 1.2);
+        ctx.fill();
+        ctx.stroke();
       }
+    }
+  } else {
+    // Scattered border pebbles along dirt/gravel tracks
+    for (let i = 0; i < 12; i++) {
+      const px = 8 + rng() * 48;
+      const py = 8 + rng() * 48;
+      ctx.fillStyle = 'rgba(54, 42, 30, 0.45)';
+      ctx.beginPath();
+      ctx.arc(px, py, 1.2 + rng() * 1.1, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
   return canvas;
 }
 
+// -----------------------------------------------------------------------------
+// Hand-Inked Obstacles (Alpine Conifers, Gnarled Dead Trees, Craggy Mountains)
+// -----------------------------------------------------------------------------
+
 function renderObstacle(
   kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
   variant: number,
   terrain: TerrainType = 'grass',
 ): HTMLCanvasElement {
-  const S = 76;
+  const S = 84;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
-  const rng = makeRng(hashString(`obs_${kind}_${variant}_${terrain}`));
+  const rng = makeRng(hashString(`obs_v2_${kind}_${variant}_${terrain}`));
 
   if (kind === 'mountain') {
-    drawGroundShadow(ctx, 38, 62, 31, 10, 0.48);
+    drawGroundShadow(ctx, 42, 69, 35, 11, 0.52);
     const isLava = terrain === 'lava';
     const isSnow = terrain === 'snow';
     const isSub = terrain === 'subterranean';
     const peaks = [
-      { cx: 24, top: 24, w: 22 },
-      { cx: 52, top: 28, w: 20 },
-      { cx: 38, top: 10, w: 28 },
+      { cx: 24, top: 26, w: 23 },
+      { cx: 60, top: 30, w: 21 },
+      { cx: 42, top: 10, w: 30 },
     ];
     for (const pk of peaks) {
-      const grad = ctx.createLinearGradient(pk.cx - pk.w, pk.top, pk.cx + pk.w, 64);
+      const grad = ctx.createLinearGradient(pk.cx - pk.w, pk.top, pk.cx + pk.w, 70);
       if (isLava) {
-        grad.addColorStop(0, '#573634');
-        grad.addColorStop(0.6, '#362022');
-        grad.addColorStop(1, '#1c1012');
+        grad.addColorStop(0, '#613834');
+        grad.addColorStop(0.55, '#331c20');
+        grad.addColorStop(1, '#160b0e');
       } else if (isSub) {
-        grad.addColorStop(0, '#5f5675');
-        grad.addColorStop(0.55, '#3b344d');
-        grad.addColorStop(1, '#1d1829');
+        grad.addColorStop(0, '#5d5378');
+        grad.addColorStop(0.55, '#332b47');
+        grad.addColorStop(1, '#151121');
       } else {
-        grad.addColorStop(0, '#9ba4b2');
-        grad.addColorStop(0.55, '#646c7a');
-        grad.addColorStop(1, '#343942');
+        grad.addColorStop(0, '#96a1b2');
+        grad.addColorStop(0.52, '#5a6372');
+        grad.addColorStop(1, '#262b35');
       }
       ctx.beginPath();
-      ctx.moveTo(pk.cx - pk.w, 63);
-      ctx.lineTo(pk.cx - pk.w * 0.28, pk.top + 12);
+      ctx.moveTo(pk.cx - pk.w, 70);
+      ctx.lineTo(pk.cx - pk.w * 0.42, pk.top + 18);
+      ctx.lineTo(pk.cx - pk.w * 0.16, pk.top + 9);
       ctx.lineTo(pk.cx, pk.top);
-      ctx.lineTo(pk.cx + pk.w * 0.35, pk.top + 14);
-      ctx.lineTo(pk.cx + pk.w, 63);
+      ctx.lineTo(pk.cx + pk.w * 0.25, pk.top + 14);
+      ctx.lineTo(pk.cx + pk.w * 0.55, pk.top + 26);
+      ctx.lineTo(pk.cx + pk.w, 70);
       ctx.closePath();
       ctx.fillStyle = grad;
       ctx.fill();
-      ctx.strokeStyle = '#141720';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#0c0e14';
+      ctx.lineWidth = 1.9;
       ctx.stroke();
 
-      // Sunlit ridge highlight on left facet
-      ctx.fillStyle = isLava ? 'rgba(255, 118, 56, 0.25)' : 'rgba(235, 245, 255, 0.22)';
+      // Sunlit left facet + inked ridge line + right cross-hatching
+      ctx.fillStyle = isLava ? 'rgba(255, 118, 56, 0.26)' : 'rgba(240, 248, 255, 0.24)';
       ctx.beginPath();
       ctx.moveTo(pk.cx, pk.top);
-      ctx.lineTo(pk.cx - pk.w * 0.28, pk.top + 12);
-      ctx.lineTo(pk.cx - pk.w * 0.1, 58);
-      ctx.lineTo(pk.cx + 2, 26);
+      ctx.lineTo(pk.cx - pk.w * 0.42, pk.top + 18);
+      ctx.lineTo(pk.cx - pk.w * 0.16, 66);
+      ctx.lineTo(pk.cx + 3, 28);
       ctx.closePath();
       ctx.fill();
 
-      // Snow cap or glowing caldera tip
+      // Inked crag ridge fracture
+      ctx.strokeStyle = '#11131c';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(pk.cx, pk.top + 4);
+      ctx.lineTo(pk.cx - 3, pk.top + 24);
+      ctx.lineTo(pk.cx + 5, pk.top + 42);
+      ctx.lineTo(pk.cx + 1, 68);
+      ctx.stroke();
+
       if (!isLava && !isSub) {
-        ctx.fillStyle = isSnow ? '#ffffff' : 'rgba(240, 248, 255, 0.88)';
+        ctx.fillStyle = isSnow ? '#ffffff' : 'rgba(242, 249, 255, 0.9)';
         ctx.beginPath();
         ctx.moveTo(pk.cx, pk.top);
-        ctx.lineTo(pk.cx - pk.w * 0.32, pk.top + 13);
-        ctx.lineTo(pk.cx - 3, pk.top + 10);
-        ctx.lineTo(pk.cx + 3, pk.top + 15);
-        ctx.lineTo(pk.cx + pk.w * 0.28, pk.top + 12);
+        ctx.lineTo(pk.cx - pk.w * 0.34, pk.top + 15);
+        ctx.lineTo(pk.cx - 4, pk.top + 11);
+        ctx.lineTo(pk.cx + 3, pk.top + 17);
+        ctx.lineTo(pk.cx + pk.w * 0.28, pk.top + 13);
         ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
       } else if (isLava && pk.top === 10) {
         ctx.fillStyle = '#ff6b1a';
         ctx.beginPath();
-        ctx.ellipse(pk.cx, pk.top + 2, 5, 2.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(pk.cx, pk.top + 2, 6, 3, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   } else if (kind === 'forest') {
     const isDead = terrain === 'dirt' || terrain === 'lava' || terrain === 'swamp';
     const isSnow = terrain === 'snow';
-    drawGroundShadow(ctx, 38, 61, 28, 9, 0.4);
+    drawGroundShadow(ctx, 42, 68, 31, 10, 0.46);
     const trees = [
-      { x: 22, y: 54, s: 0.85 },
-      { x: 52, y: 56, s: 0.82 },
-      { x: 37, y: 60, s: 1.05 },
+      { x: 23, y: 60, s: 0.88 },
+      { x: 59, y: 62, s: 0.85 },
+      { x: 41, y: 67, s: 1.08 },
     ];
     for (const tr of trees) {
       ctx.save();
       ctx.translate(tr.x, tr.y);
       ctx.scale(tr.s, tr.s);
-      // Trunk
-      ctx.fillStyle = '#4a2f1d';
-      ctx.fillRect(-3.5, -14, 7, 15);
-      ctx.strokeStyle = '#1b110a';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(-3.5, -14, 7, 15);
 
       if (isDead) {
-        // Gnarled gothic dead tree branches
-        ctx.strokeStyle = '#30232b';
-        ctx.lineWidth = 3;
+        // Gnarled hand-inked gothic dead tree (directly matching concept art!)
+        ctx.fillStyle = '#1c1721';
+        ctx.strokeStyle = '#09070c';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(0, -12);
-        ctx.lineTo(-10, -28);
-        ctx.moveTo(-5, -20);
-        ctx.lineTo(-14, -22);
-        ctx.moveTo(0, -14);
-        ctx.lineTo(9, -31);
-        ctx.moveTo(4, -22);
-        ctx.lineTo(13, -24);
-        ctx.stroke();
-        // Faint spectral mist leaf clusters
-        ctx.fillStyle = terrain === 'swamp' ? 'rgba(74, 112, 68, 0.7)' : 'rgba(92, 68, 108, 0.45)';
-        ctx.beginPath();
-        ctx.arc(-10, -28, 6, 0, Math.PI * 2);
-        ctx.arc(9, -30, 6.5, 0, Math.PI * 2);
+        ctx.moveTo(-5, 0);
+        ctx.quadraticCurveTo(-3, -12, -2, -24);
+        ctx.lineTo(2.5, -24);
+        ctx.quadraticCurveTo(3.5, -12, 5.5, 0);
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+
+        // Twisting forked dark branches
+        ctx.strokeStyle = '#110e16';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -18);
+        ctx.quadraticCurveTo(-8, -26, -15, -34);
+        ctx.moveTo(-7, -25);
+        ctx.lineTo(-17, -23);
+        ctx.moveTo(0, -20);
+        ctx.quadraticCurveTo(8, -28, 14, -38);
+        ctx.moveTo(6, -28);
+        ctx.lineTo(16, -27);
+        ctx.moveTo(0, -22);
+        ctx.lineTo(-2, -41);
+        ctx.stroke();
+
+        // Fine twig tips
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(-15, -34);
+        ctx.lineTo(-20, -39);
+        ctx.moveTo(14, -38);
+        ctx.lineTo(19, -42);
+        ctx.moveTo(-2, -41);
+        ctx.lineTo(4, -46);
+        ctx.stroke();
       } else {
-        // Layered lush painterly evergreen canopy
+        // Tapered bark trunk
+        ctx.fillStyle = '#472c1a';
+        ctx.strokeStyle = '#120a05';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(-3.8, -15, 7.6, 16);
+        ctx.strokeRect(-3.8, -15, 7.6, 16);
+
+        // Multi-tiered hand-inked alpine conifer
         const tiers = [
-          { y: -12, w: 18, h: 17 },
-          { y: -23, w: 14, h: 15 },
-          { y: -33, w: 10, h: 13 },
+          { y: -11, w: 19, h: 17 },
+          { y: -22, w: 15.5, h: 16 },
+          { y: -32, w: 11.5, h: 14 },
+          { y: -41, w: 7.5, h: 11 },
         ];
         for (const t of tiers) {
           const grad = ctx.createLinearGradient(-t.w, t.y - t.h, t.w, t.y);
-          grad.addColorStop(0, isSnow ? '#66998a' : '#57a846');
-          grad.addColorStop(0.55, isSnow ? '#2f5e53' : '#2d6e32');
-          grad.addColorStop(1, '#17381f');
+          grad.addColorStop(0, isSnow ? '#6c9c90' : '#5aa648');
+          grad.addColorStop(0.55, isSnow ? '#2d574d' : '#28632d');
+          grad.addColorStop(1, '#112b17');
           ctx.beginPath();
           ctx.moveTo(0, t.y - t.h);
+          ctx.lineTo(t.w * 0.55, t.y - t.h * 0.35);
           ctx.lineTo(t.w, t.y);
-          ctx.quadraticCurveTo(0, t.y + 4, -t.w, t.y);
+          ctx.quadraticCurveTo(t.w * 0.35, t.y + 3, 0, t.y + 1);
+          ctx.quadraticCurveTo(-t.w * 0.35, t.y + 3, -t.w, t.y);
+          ctx.lineTo(-t.w * 0.55, t.y - t.h * 0.35);
           ctx.closePath();
           ctx.fillStyle = grad;
           ctx.fill();
-          ctx.strokeStyle = '#0f2414';
-          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = '#0c1c10';
+          ctx.lineWidth = 1.45;
           ctx.stroke();
 
           if (isSnow) {
-            ctx.fillStyle = 'rgba(240, 249, 255, 0.85)';
+            ctx.fillStyle = 'rgba(240, 249, 255, 0.88)';
             ctx.beginPath();
             ctx.moveTo(0, t.y - t.h);
             ctx.lineTo(t.w * 0.55, t.y - t.h * 0.42);
@@ -675,82 +944,82 @@ function renderObstacle(
       ctx.restore();
     }
   } else if (kind === 'cavern_wall') {
-    // Subterranean basalt pillar with glowing crystal veins
-    drawGroundShadow(ctx, 38, 62, 29, 10, 0.55);
-    const grad = ctx.createLinearGradient(14, 12, 62, 64);
-    grad.addColorStop(0, '#5a5075');
-    grad.addColorStop(0.5, '#332c47');
-    grad.addColorStop(1, '#171324');
+    drawGroundShadow(ctx, 42, 69, 32, 10, 0.58);
+    const grad = ctx.createLinearGradient(14, 12, 70, 70);
+    grad.addColorStop(0, '#5a5078');
+    grad.addColorStop(0.5, '#2f2745');
+    grad.addColorStop(1, '#130f20');
     ctx.beginPath();
-    ctx.moveTo(12, 62);
+    ctx.moveTo(12, 69);
     ctx.lineTo(18, 22);
-    ctx.lineTo(31, 10);
-    ctx.lineTo(48, 14);
-    ctx.lineTo(62, 28);
-    ctx.lineTo(65, 62);
+    ctx.lineTo(34, 10);
+    ctx.lineTo(54, 14);
+    ctx.lineTo(68, 30);
+    ctx.lineTo(72, 69);
     ctx.closePath();
     ctx.fillStyle = grad;
     ctx.fill();
-    ctx.strokeStyle = '#0d0a16';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = '#0a0812';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Glowing amethyst crystal cluster
+    // Glowing cyan/amethyst cavern crystals
     const crystals = [
-      { x: 34, y: 36, h: 16, a: -0.2 },
-      { x: 42, y: 40, h: 12, a: 0.25 },
+      { x: 35, y: 42, h: 18, a: -0.22, col: '#38bdf8' },
+      { x: 46, y: 45, h: 14, a: 0.25, col: '#a855f7' },
     ];
     for (const c of crystals) {
       ctx.save();
       ctx.translate(c.x, c.y);
       ctx.rotate(c.a);
-      ctx.fillStyle = '#a855f7';
+      ctx.fillStyle = c.col;
       ctx.beginPath();
-      ctx.moveTo(-3.5, 0);
+      ctx.moveTo(-4, 0);
       ctx.lineTo(0, -c.h);
-      ctx.lineTo(3.5, 0);
+      ctx.lineTo(4, 0);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = 'rgba(233, 213, 255, 0.7)';
+      ctx.strokeStyle = '#0b0914';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
       ctx.beginPath();
       ctx.moveTo(-2, -1);
       ctx.lineTo(0, -c.h);
-      ctx.lineTo(0.5, -1);
+      ctx.lineTo(0.6, -1);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
   } else if (kind === 'reef') {
-    // Jagged ocean sea stacks with white foam collar
-    ctx.strokeStyle = 'rgba(224, 246, 255, 0.65)';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = 'rgba(224, 246, 255, 0.72)';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.ellipse(38, 52, 24, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(42, 56, 26, 11, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.fillStyle = '#334155';
     ctx.beginPath();
-    ctx.moveTo(18, 52);
-    ctx.lineTo(28, 24);
-    ctx.lineTo(39, 36);
-    ctx.lineTo(48, 20);
-    ctx.lineTo(58, 52);
+    ctx.moveTo(20, 56);
+    ctx.lineTo(31, 24);
+    ctx.lineTo(43, 38);
+    ctx.lineTo(54, 18);
+    ctx.lineTo(64, 56);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#0b101c';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
   } else {
-    // Crater
-    ctx.fillStyle = 'rgba(22, 16, 18, 0.72)';
+    ctx.fillStyle = 'rgba(18, 13, 16, 0.78)';
     ctx.beginPath();
-    ctx.ellipse(38, 44, 24, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(42, 48, 26, 15, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#6b5344';
     ctx.lineWidth = 3;
     ctx.stroke();
-    const glow = ctx.createRadialGradient(38, 44, 2, 38, 44, 18);
-    glow.addColorStop(0, rng() > 0.5 ? 'rgba(255, 90, 20, 0.45)' : 'rgba(15, 10, 14, 0.8)');
+    const glow = ctx.createRadialGradient(42, 48, 2, 42, 48, 20);
+    glow.addColorStop(0, rng() > 0.5 ? 'rgba(255, 90, 20, 0.52)' : 'rgba(12, 9, 14, 0.85)');
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.fill();
@@ -760,7 +1029,7 @@ function renderObstacle(
 }
 
 // -----------------------------------------------------------------------------
-// All 28 Castle & Necropolis Creatures + Neutral Dragons (HD Painterly Vector)
+// Anatomically Proportioned Hand-Inked Graphic-Novel Combat Creatures (All 32)
 // -----------------------------------------------------------------------------
 
 interface CreatureVisualSpec {
@@ -793,36 +1062,36 @@ const CREATURE_VISUALS: Record<string, CreatureVisualSpec> = {
   // Castle (14)
   pikeman: { size: 1, faction: 'castle', upgraded: false, archetype: 'pikeman', primary: '#2563eb', secondary: '#cbd5e1', accent: '#d4af37' },
   halberdier: { size: 1, faction: 'castle', upgraded: true, archetype: 'pikeman', primary: '#1d4ed8', secondary: '#e2e8f0', accent: '#facc15', glow: '#fde047' },
-  archer: { size: 1, faction: 'castle', upgraded: false, archetype: 'archer', primary: '#3b82f6', secondary: '#92400e', accent: '#e5e7eb' },
-  marksman: { size: 1, faction: 'castle', upgraded: true, archetype: 'archer', primary: '#1e40af', secondary: '#78350f', accent: '#fbbf24', glow: '#93c5fd' },
-  griffin: { size: 2, faction: 'castle', upgraded: false, archetype: 'griffin', primary: '#b4783e', secondary: '#e8d5b5', accent: '#f59e0b' },
-  royal_griffin: { size: 2, faction: 'castle', upgraded: true, archetype: 'griffin', primary: '#e2e8f0', secondary: '#f8fafc', accent: '#eab308', glow: '#fde68a' },
+  archer: { size: 1, faction: 'castle', upgraded: false, archetype: 'archer', primary: '#2d5a9e', secondary: '#854d0e', accent: '#e5e7eb' },
+  marksman: { size: 1, faction: 'castle', upgraded: true, archetype: 'archer', primary: '#1e3a8a', secondary: '#713f12', accent: '#fbbf24', glow: '#93c5fd' },
+  griffin: { size: 2, faction: 'castle', upgraded: false, archetype: 'griffin', primary: '#a86b34', secondary: '#ebd9bd', accent: '#f59e0b' },
+  royal_griffin: { size: 2, faction: 'castle', upgraded: true, archetype: 'griffin', primary: '#dbe4ef', secondary: '#f8fafc', accent: '#eab308', glow: '#fde68a' },
   swordsman: { size: 1, faction: 'castle', upgraded: false, archetype: 'swordsman', primary: '#94a3b8', secondary: '#1d4ed8', accent: '#e2e8f0' },
-  crusader: { size: 1, faction: 'castle', upgraded: true, archetype: 'swordsman', primary: '#f8fafc', secondary: '#2563eb', accent: '#f59e0b', glow: '#fef08a' },
-  monk: { size: 1, faction: 'castle', upgraded: false, archetype: 'monk', primary: '#92400e', secondary: '#f5deb3', accent: '#fbbf24' },
-  zealot: { size: 1, faction: 'castle', upgraded: true, archetype: 'monk', primary: '#f8fafc', secondary: '#1d4ed8', accent: '#facc15', glow: '#60a5fa' },
-  cavalier: { size: 2, faction: 'castle', upgraded: false, archetype: 'cavalier', primary: '#2563eb', secondary: '#d6d3d1', accent: '#d97706' },
+  crusader: { size: 1, faction: 'castle', upgraded: true, archetype: 'swordsman', primary: '#f1f5f9', secondary: '#1e40af', accent: '#f59e0b', glow: '#fef08a' },
+  monk: { size: 1, faction: 'castle', upgraded: false, archetype: 'monk', primary: '#78350f', secondary: '#f3d9b1', accent: '#f59e0b' },
+  zealot: { size: 1, faction: 'castle', upgraded: true, archetype: 'monk', primary: '#f1f5f9', secondary: '#1d4ed8', accent: '#facc15', glow: '#60a5fa' },
+  cavalier: { size: 2, faction: 'castle', upgraded: false, archetype: 'cavalier', primary: '#1d4ed8', secondary: '#cbd5e1', accent: '#d97706' },
   champion: { size: 2, faction: 'castle', upgraded: true, archetype: 'cavalier', primary: '#facc15', secondary: '#f8fafc', accent: '#dc2626', glow: '#fef08a' },
-  angel: { size: 1, faction: 'castle', upgraded: false, archetype: 'angel', primary: '#f8fafc', secondary: '#fbbf24', accent: '#38bdf8', glow: '#bae6fd' },
-  archangel: { size: 1, faction: 'castle', upgraded: true, archetype: 'angel', primary: '#fffbeb', secondary: '#f59e0b', accent: '#ef4444', glow: '#fde047' },
+  angel: { size: 1, faction: 'castle', upgraded: false, archetype: 'angel', primary: '#f8fafc', secondary: '#f59e0b', accent: '#38bdf8', glow: '#bae6fd' },
+  archangel: { size: 1, faction: 'castle', upgraded: true, archetype: 'angel', primary: '#fffbeb', secondary: '#f59e0b', accent: '#dc2626', glow: '#fde047' },
 
   // Necropolis (14)
-  skeleton: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'skeleton', primary: '#e7e5e4', secondary: '#57534e', accent: '#a8a29e' },
-  skeleton_warrior: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'skeleton', primary: '#f5f5f4', secondary: '#3f3f46', accent: '#4ade80', glow: '#4ade80' },
-  walking_dead: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'zombie', primary: '#65805b', secondary: '#4b3b2f', accent: '#a3b899' },
-  zombie: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'zombie', primary: '#4d7c4f', secondary: '#3b2434', accent: '#84cc16', glow: '#84cc16' },
-  wight: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'wight', primary: '#64748b', secondary: '#1e293b', accent: '#67e8f9', glow: '#38bdf8' },
-  wraith: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'wight', primary: '#4c1d95', secondary: '#0f172a', accent: '#34d399', glow: '#a855f7' },
-  vampire: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'vampire', primary: '#18181b', secondary: '#991b1b', accent: '#e2e8f0' },
-  vampire_lord: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'vampire', primary: '#09090b', secondary: '#dc2626', accent: '#c084fc', glow: '#ef4444' },
-  lich: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'lich', primary: '#4c1d95', secondary: '#d6d3d1', accent: '#4ade80', glow: '#4ade80' },
-  power_lich: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'lich', primary: '#581c87', secondary: '#f5f5f4', accent: '#22d3ee', glow: '#22d3ee' },
-  black_knight: { size: 2, faction: 'necropolis', upgraded: false, archetype: 'death_knight', primary: '#27272a', secondary: '#52525b', accent: '#ef4444' },
-  dread_knight: { size: 2, faction: 'necropolis', upgraded: true, archetype: 'death_knight', primary: '#18181b', secondary: '#991b1b', accent: '#f97316', glow: '#ef4444' },
-  bone_dragon: { size: 2, faction: 'necropolis', upgraded: false, archetype: 'bone_dragon', primary: '#e7e5e4', secondary: '#a8a29e', accent: '#4ade80', glow: '#4ade80' },
-  ghost_dragon: { size: 2, faction: 'necropolis', upgraded: true, archetype: 'bone_dragon', primary: '#a5f3fc', secondary: '#38bdf8', accent: '#c084fc', glow: '#22d3ee' },
+  skeleton: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'skeleton', primary: '#e2dfd8', secondary: '#52525b', accent: '#a1a1aa' },
+  skeleton_warrior: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'skeleton', primary: '#f4f2ec', secondary: '#3f3f46', accent: '#4ade80', glow: '#4ade80' },
+  walking_dead: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'zombie', primary: '#5a7852', secondary: '#3d2f27', accent: '#9bb592' },
+  zombie: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'zombie', primary: '#48734a', secondary: '#352030', accent: '#84cc16', glow: '#84cc16' },
+  wight: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'wight', primary: '#475569', secondary: '#1e293b', accent: '#67e8f9', glow: '#38bdf8' },
+  wraith: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'wight', primary: '#3b0764', secondary: '#0f172a', accent: '#34d399', glow: '#a855f7' },
+  vampire: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'vampire', primary: '#18181b', secondary: '#881337', accent: '#e2e8f0' },
+  vampire_lord: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'vampire', primary: '#09090b', secondary: '#b91c1c', accent: '#c084fc', glow: '#ef4444' },
+  lich: { size: 1, faction: 'necropolis', upgraded: false, archetype: 'lich', primary: '#3b1c5c', secondary: '#d6d3d1', accent: '#4ade80', glow: '#4ade80' },
+  power_lich: { size: 1, faction: 'necropolis', upgraded: true, archetype: 'lich', primary: '#4c1d95', secondary: '#f5f5f4', accent: '#22d3ee', glow: '#22d3ee' },
+  black_knight: { size: 2, faction: 'necropolis', upgraded: false, archetype: 'death_knight', primary: '#27272a', secondary: '#3f3f46', accent: '#ef4444' },
+  dread_knight: { size: 2, faction: 'necropolis', upgraded: true, archetype: 'death_knight', primary: '#141418', secondary: '#7f1d1d', accent: '#f97316', glow: '#ef4444' },
+  bone_dragon: { size: 2, faction: 'necropolis', upgraded: false, archetype: 'bone_dragon', primary: '#dcd8ce', secondary: '#9a948a', accent: '#4ade80', glow: '#4ade80' },
+  ghost_dragon: { size: 2, faction: 'necropolis', upgraded: true, archetype: 'bone_dragon', primary: '#a5f3fc', secondary: '#38bdf8', accent: '#67e8f9', glow: '#22d3ee' },
 
-  // Neutral Dragons (canonical 4 + classic HoMM3 dragon aliases)
+  // Neutral Dragons
   green_dragon: { size: 2, faction: 'neutral', upgraded: false, archetype: 'dragon', primary: '#15803d', secondary: '#4ade80', accent: '#fde047', glow: '#4ade80' },
   red_dragon: { size: 2, faction: 'neutral', upgraded: false, archetype: 'dragon', primary: '#b91c1c', secondary: '#f97316', accent: '#fde047', glow: '#ef4444' },
   gold_dragon: { size: 2, faction: 'neutral', upgraded: true, archetype: 'dragon', primary: '#d97706', secondary: '#fde047', accent: '#fffbeb', glow: '#facc15' },
@@ -847,6 +1116,124 @@ function getCreatureVisualSpec(creatureId: string): CreatureVisualSpec {
   );
 }
 
+/**
+ * Helper to draw a sculpted armored humanoid lower + upper body in dynamic 3/4
+ * combat stance (replaces all primitive rectangles with anatomical form!).
+ */
+function drawArmoredWarriorFrame(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    armorLight: string;
+    armorDark: string;
+    tabard: string;
+    trim: string;
+    cloak?: string;
+    heavy?: boolean;
+  },
+): void {
+  const ink = '#0b0912';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.1;
+
+  // Flowing back cloak
+  if (opts.cloak) {
+    const cg = ctx.createLinearGradient(-22, -74, -30, -8);
+    cg.addColorStop(0, opts.cloak);
+    cg.addColorStop(1, '#0d0b14');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.moveTo(-10, -74);
+    ctx.quadraticCurveTo(-30, -52, -34, -10);
+    ctx.lineTo(-14, -14);
+    ctx.lineTo(-6, -34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Sculpted greaves & boots in wide heroic combat stance
+  const legGrad = ctx.createLinearGradient(-18, -36, 18, 0);
+  legGrad.addColorStop(0, opts.armorLight);
+  legGrad.addColorStop(1, opts.armorDark);
+  ctx.fillStyle = legGrad;
+
+  // Back leg
+  ctx.beginPath();
+  ctx.moveTo(-12, -36);
+  ctx.lineTo(-18, -14);
+  ctx.lineTo(-22, -2);
+  ctx.lineTo(-10, -1);
+  ctx.lineTo(-6, -15);
+  ctx.lineTo(-3, -34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Front leg with knee-cop
+  ctx.beginPath();
+  ctx.moveTo(2, -34);
+  ctx.lineTo(9, -15);
+  ctx.lineTo(14, -2);
+  ctx.lineTo(25, -1);
+  ctx.lineTo(19, -14);
+  ctx.lineTo(12, -36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Armored tassets & heraldic tabard skirt
+  const tabGrad = ctx.createLinearGradient(-14, -46, 14, -12);
+  tabGrad.addColorStop(0, opts.tabard);
+  tabGrad.addColorStop(1, shadeHex(opts.tabard, -28));
+  ctx.fillStyle = tabGrad;
+  ctx.beginPath();
+  ctx.moveTo(-14, -42);
+  ctx.lineTo(14, -42);
+  ctx.lineTo(17, -18);
+  ctx.lineTo(0, -13);
+  ctx.lineTo(-17, -18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Broad muscular armored cuirass (tapered V-torso)
+  const wTop = opts.heavy ? 21 : 17;
+  const chestGrad = ctx.createLinearGradient(-wTop, -76, wTop, -38);
+  chestGrad.addColorStop(0, '#f8fafc');
+  chestGrad.addColorStop(0.35, opts.armorLight);
+  chestGrad.addColorStop(1, opts.armorDark);
+  ctx.fillStyle = chestGrad;
+  ctx.beginPath();
+  ctx.moveTo(-wTop, -74);
+  ctx.quadraticCurveTo(0, -80, wTop, -74);
+  ctx.lineTo(14, -42);
+  ctx.lineTo(-14, -42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Heraldic sash / belt with gold buckle
+  ctx.fillStyle = opts.trim;
+  ctx.fillRect(-14, -44, 28, 4.5);
+  ctx.strokeRect(-14, -44, 28, 4.5);
+
+  // Layered shoulder pauldrons
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = chestGrad;
+    ctx.beginPath();
+    ctx.ellipse(dir * (wTop - 1), -71, opts.heavy ? 11 : 8.5, opts.heavy ? 9 : 7, dir * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = opts.trim;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(dir * (wTop - 1), -71, opts.heavy ? 7 : 5.5, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.1;
+  }
+}
+
 function drawCreatureIllustration(
   ctx: CanvasRenderingContext2D,
   spec: CreatureVisualSpec,
@@ -858,501 +1245,572 @@ function drawCreatureIllustration(
   ctx.translate(cx, baseY);
   ctx.scale(scale, scale);
 
-  // Ground shadow
-  drawGroundShadow(ctx, 0, 0, spec.size === 2 ? 44 : 26, spec.size === 2 ? 12 : 8, 0.45);
+  // Crisp grounded contact shadow
+  drawGroundShadow(ctx, 0, 1, spec.size === 2 ? 54 : 32, spec.size === 2 ? 14 : 9, 0.56);
 
-  // Subtle emissive rim aura for upgraded / magical units
+  // Dramatic backlit rim glow (emerald/cyan for undead, gold/azure for Castle)
   if (spec.glow) {
-    const aura = ctx.createRadialGradient(0, -40, 4, 0, -40, spec.size === 2 ? 56 : 42);
-    aura.addColorStop(0, `${spec.glow}44`);
-    aura.addColorStop(0.65, `${spec.glow}14`);
+    const aura = ctx.createRadialGradient(0, -54, 6, 0, -54, spec.size === 2 ? 72 : 52);
+    aura.addColorStop(0, `${spec.glow}4d`);
+    aura.addColorStop(0.55, `${spec.glow}18`);
     aura.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, -40, spec.size === 2 ? 56 : 42, 0, Math.PI * 2);
+    ctx.arc(0, -54, spec.size === 2 ? 72 : 52, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  const ink = '#13111c';
+  const ink = '#0b0912';
   ctx.strokeStyle = ink;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.1;
 
   switch (spec.archetype) {
     case 'pikeman': {
-      // Boots & legs
-      ctx.fillStyle = '#3b2c23';
-      ctx.fillRect(-10, -22, 7, 21);
-      ctx.fillRect(3, -22, 7, 21);
-      // Tabard & armored cuirass
-      const bodyGrad = ctx.createLinearGradient(-15, -56, 15, -18);
-      bodyGrad.addColorStop(0, shadeHex(spec.primary, 18));
-      bodyGrad.addColorStop(1, shadeHex(spec.primary, -22));
-      ctx.fillStyle = bodyGrad;
+      drawArmoredWarriorFrame(ctx, {
+        armorLight: spec.secondary,
+        armorDark: '#475569',
+        tabard: spec.primary,
+        trim: spec.accent,
+        cloak: spec.upgraded ? '#1e3a8a' : undefined,
+      });
+
+      // Visored kettle/sallet steel helmet
+      const helmGrad = ctx.createLinearGradient(-12, -100, 12, -76);
+      helmGrad.addColorStop(0, '#f8fafc');
+      helmGrad.addColorStop(0.5, spec.secondary);
+      helmGrad.addColorStop(1, '#475569');
+      ctx.fillStyle = helmGrad;
       ctx.beginPath();
-      ctx.moveTo(-14, -54);
-      ctx.lineTo(14, -54);
-      ctx.lineTo(17, -18);
-      ctx.lineTo(-17, -18);
+      ctx.arc(0, -88, 12.5, Math.PI, 0);
+      ctx.lineTo(15, -78);
+      ctx.lineTo(-15, -78);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Steel breastplate highlight
-      ctx.fillStyle = spec.secondary;
-      ctx.beginPath();
-      ctx.moveTo(-12, -52);
-      ctx.lineTo(12, -52);
-      ctx.lineTo(9, -32);
-      ctx.lineTo(-9, -32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Helmet with crest
-      ctx.fillStyle = spec.secondary;
-      ctx.beginPath();
-      ctx.arc(0, -64, 11, Math.PI, 0);
-      ctx.lineTo(11, -55);
-      ctx.lineTo(-11, -55);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      // Face shadow & glowing determination
+      ctx.fillStyle = '#e5bc9a';
+      ctx.fillRect(-7, -84, 14, 7);
+      ctx.strokeRect(-7, -84, 14, 7);
+
       if (spec.upgraded) {
-        // Golden halberdier plume
+        // Sweeping golden Halberdier crest plume
         ctx.fillStyle = spec.accent;
         ctx.beginPath();
-        ctx.moveTo(-2, -75);
-        ctx.quadraticCurveTo(-16, -86, -12, -67);
-        ctx.quadraticCurveTo(-4, -71, 2, -73);
+        ctx.moveTo(-2, -101);
+        ctx.quadraticCurveTo(-24, -114, -20, -88);
+        ctx.quadraticCurveTo(-8, -94, 4, -99);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       }
-      // Pike / Halberd polearm
-      ctx.strokeStyle = '#5c3a21';
-      ctx.lineWidth = 3.5;
+
+      // Long angled Pike / Halberd polearm
+      ctx.strokeStyle = '#4a2c16';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(12, -4);
-      ctx.lineTo(24, -84);
+      ctx.moveTo(8, -10);
+      ctx.lineTo(36, -112);
       ctx.stroke();
-      // Steel blade
-      ctx.fillStyle = '#e2e8f0';
       ctx.strokeStyle = ink;
       ctx.lineWidth = 1.6;
+
+      // Gleaming steel spearhead
+      const bladeGrad = ctx.createLinearGradient(28, -128, 44, -96);
+      bladeGrad.addColorStop(0, '#ffffff');
+      bladeGrad.addColorStop(0.5, '#cbd5e1');
+      bladeGrad.addColorStop(1, '#64748b');
+      ctx.fillStyle = bladeGrad;
       ctx.beginPath();
-      ctx.moveTo(24, -95);
-      ctx.lineTo(29, -78);
-      ctx.lineTo(20, -78);
+      ctx.moveTo(41, -128);
+      ctx.lineTo(44, -103);
+      ctx.lineTo(31, -107);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
       if (spec.upgraded) {
-        // Halberd axe crescent
+        // Ornate crescent halberd axe blade + rear spike
+        ctx.fillStyle = bladeGrad;
+        ctx.beginPath();
+        ctx.moveTo(35, -109);
+        ctx.quadraticCurveTo(56, -100, 48, -82);
+        ctx.quadraticCurveTo(37, -92, 31, -95);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
         ctx.fillStyle = spec.accent;
         ctx.beginPath();
-        ctx.moveTo(25, -83);
-        ctx.quadraticCurveTo(38, -76, 33, -64);
-        ctx.quadraticCurveTo(27, -71, 22, -72);
+        ctx.moveTo(31, -106);
+        ctx.lineTo(20, -102);
+        ctx.lineTo(30, -98);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       }
-      // Heater shield
-      ctx.fillStyle = spec.primary;
+
+      // Detailed heraldic kite shield
+      const shGrad = ctx.createLinearGradient(-32, -70, -4, -26);
+      shGrad.addColorStop(0, shadeHex(spec.primary, 18));
+      shGrad.addColorStop(1, shadeHex(spec.primary, -26));
+      ctx.fillStyle = shGrad;
       ctx.beginPath();
-      ctx.moveTo(-22, -48);
-      ctx.lineTo(-4, -48);
-      ctx.lineTo(-4, -30);
-      ctx.lineTo(-13, -20);
-      ctx.lineTo(-22, -30);
+      ctx.moveTo(-31, -68);
+      ctx.lineTo(-5, -68);
+      ctx.lineTo(-5, -42);
+      ctx.lineTo(-18, -24);
+      ctx.lineTo(-31, -42);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.strokeStyle = spec.accent;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
       ctx.fillStyle = spec.accent;
-      ctx.fillRect(-14.5, -45, 3, 18);
-      ctx.fillRect(-20, -39, 14, 3);
+      ctx.fillRect(-19.5, -62, 3, 28);
+      ctx.fillRect(-27, -53, 18, 3);
       break;
     }
 
     case 'archer': {
-      // Flowing cloak
-      ctx.fillStyle = shadeHex(spec.primary, -20);
+      drawArmoredWarriorFrame(ctx, {
+        armorLight: '#6b4c33',
+        armorDark: '#332216',
+        tabard: spec.primary,
+        trim: spec.accent,
+        cloak: shadeHex(spec.primary, -18),
+      });
+
+      // Back quiver packed with fletched arrows
+      ctx.fillStyle = '#5c3418';
+      ctx.save();
+      ctx.translate(-16, -68);
+      ctx.rotate(-0.35);
+      ctx.fillRect(-5, -16, 10, 28);
+      ctx.strokeRect(-5, -16, 10, 28);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(-12, -55);
-      ctx.lineTo(-26, -12);
-      ctx.lineTo(-4, -14);
-      ctx.closePath();
+      ctx.moveTo(-3, -16);
+      ctx.lineTo(-4, -24);
+      ctx.moveTo(1, -16);
+      ctx.lineTo(1, -25);
+      ctx.moveTo(4, -16);
+      ctx.lineTo(5, -23);
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
+      // Hooded head & feathered ranger cap
+      ctx.fillStyle = '#ebbfa0';
+      ctx.beginPath();
+      ctx.arc(2, -85, 10.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Tunic & boots
-      ctx.fillStyle = '#473322';
-      ctx.fillRect(-9, -22, 6, 21);
-      ctx.fillRect(3, -22, 6, 21);
       ctx.fillStyle = spec.primary;
       ctx.beginPath();
-      ctx.moveTo(-12, -54);
-      ctx.lineTo(12, -54);
-      ctx.lineTo(14, -20);
-      ctx.lineTo(-14, -20);
+      ctx.moveTo(-13, -86);
+      ctx.quadraticCurveTo(2, -108, 16, -86);
+      ctx.lineTo(12, -82);
+      ctx.quadraticCurveTo(2, -90, -10, -82);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Hood / feathered cap
-      ctx.fillStyle = '#f3d2b3';
-      ctx.beginPath();
-      ctx.arc(0, -63, 9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = spec.upgraded ? '#1e3a8a' : '#2563eb';
-      ctx.beginPath();
-      ctx.moveTo(-12, -65);
-      ctx.quadraticCurveTo(0, -82, 12, -65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Feather plume
+      // Plume
       ctx.fillStyle = spec.accent;
       ctx.beginPath();
-      ctx.ellipse(-10, -76, 4, 10, -0.5, 0, Math.PI * 2);
+      ctx.ellipse(-11, -98, 4.5, 12, -0.55, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Crossbow (Marksman) or Longbow (Archer)
+
+      // Drawn Crossbow (Marksman) or Recurve Longbow (Archer)
       if (spec.upgraded) {
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#5c2d0e';
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.moveTo(4, -42);
-        ctx.lineTo(30, -48);
+        ctx.moveTo(6, -62);
+        ctx.lineTo(42, -68);
         ctx.stroke();
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(22, -64);
-        ctx.quadraticCurveTo(34, -48, 22, -30);
-        ctx.stroke();
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(22, -64);
-        ctx.lineTo(12, -45);
-        ctx.lineTo(22, -30);
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = '#92400e';
+        ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 3.2;
         ctx.beginPath();
-        ctx.arc(14, -44, 24, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.moveTo(28, -88);
+        ctx.quadraticCurveTo(44, -67, 28, -44);
         ctx.stroke();
-        ctx.strokeStyle = '#e5e7eb';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(18, -67);
-        ctx.lineTo(6, -44);
-        ctx.lineTo(18, -21);
+        ctx.moveTo(28, -88);
+        ctx.lineTo(14, -64);
+        ctx.lineTo(28, -44);
         ctx.stroke();
-        // Nocked arrow
+        // Glowing bolt tip
+        ctx.fillStyle = '#93c5fd';
+        ctx.beginPath();
+        ctx.moveTo(40, -68);
+        ctx.lineTo(51, -70);
+        ctx.lineTo(40, -64);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#854d0e';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(22, -98);
+        ctx.bezierCurveTo(42, -86, 42, -46, 22, -32);
+        ctx.stroke();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(22, -98);
+        ctx.lineTo(6, -65);
+        ctx.lineTo(22, -32);
+        ctx.stroke();
         ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(6, -44);
-        ctx.lineTo(34, -44);
+        ctx.moveTo(6, -65);
+        ctx.lineTo(48, -65);
         ctx.stroke();
       }
       break;
     }
 
     case 'griffin': {
-      // Sweeping feathered wings (back)
-      const wingGrad = ctx.createLinearGradient(-44, -88, 12, -35);
-      wingGrad.addColorStop(0, spec.secondary);
+      // Sweeping layered feathered back wing
+      const wingGrad = ctx.createLinearGradient(-64, -124, 16, -42);
+      wingGrad.addColorStop(0, '#ffffff');
+      wingGrad.addColorStop(0.45, spec.secondary);
       wingGrad.addColorStop(1, spec.primary);
       ctx.fillStyle = wingGrad;
       ctx.beginPath();
-      ctx.moveTo(-4, -46);
-      ctx.quadraticCurveTo(-48, -96, -54, -56);
-      ctx.quadraticCurveTo(-40, -48, -46, -38);
-      ctx.quadraticCurveTo(-24, -36, -6, -32);
+      ctx.moveTo(-6, -62);
+      ctx.quadraticCurveTo(-68, -128, -74, -74);
+      ctx.lineTo(-58, -66);
+      ctx.lineTo(-68, -54);
+      ctx.lineTo(-46, -48);
+      ctx.lineTo(-54, -38);
+      ctx.quadraticCurveTo(-28, -40, -8, -42);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Lion body & hindquarters
-      const bodyGrad = ctx.createLinearGradient(-34, -42, 26, -12);
-      bodyGrad.addColorStop(0, shadeHex(spec.primary, 15));
-      bodyGrad.addColorStop(1, shadeHex(spec.primary, -20));
-      ctx.fillStyle = bodyGrad;
+
+      // Muscular lion body & hindquarters
+      const bGrad = ctx.createLinearGradient(-46, -58, 32, -16);
+      bGrad.addColorStop(0, shadeHex(spec.primary, 16));
+      bGrad.addColorStop(1, shadeHex(spec.primary, -26));
+      ctx.fillStyle = bGrad;
       ctx.beginPath();
-      ctx.ellipse(-8, -28, 30, 16, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(-12, -38, 38, 20, -0.14, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Tail
+
+      // Tufted lion tail
       ctx.strokeStyle = spec.primary;
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
-      ctx.moveTo(-36, -28);
-      ctx.quadraticCurveTo(-50, -34, -48, -18);
+      ctx.moveTo(-48, -38);
+      ctx.bezierCurveTo(-68, -48, -66, -16, -54, -14);
       ctx.stroke();
-      // Claws & paws
-      ctx.fillStyle = spec.accent;
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2;
+
+      // Rearing eagle talons & hind paws
+      ctx.fillStyle = '#eab308';
       ctx.beginPath();
-      ctx.moveTo(10, -20);
-      ctx.lineTo(24, -4);
-      ctx.lineTo(16, -2);
-      ctx.lineTo(6, -16);
+      ctx.moveTo(14, -28);
+      ctx.lineTo(36, -6);
+      ctx.lineTo(25, -2);
+      ctx.lineTo(10, -22);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = spec.primary;
       ctx.beginPath();
-      ctx.moveTo(-26, -20);
-      ctx.lineTo(-32, -2);
-      ctx.lineTo(-22, -2);
-      ctx.lineTo(-18, -18);
+      ctx.moveTo(-36, -24);
+      ctx.lineTo(-44, -2);
+      ctx.lineTo(-30, -2);
+      ctx.lineTo(-24, -22);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Eagle neck & head
+
+      // Feathered eagle chest & fierce head
       ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.moveTo(6, -34);
-      ctx.quadraticCurveTo(18, -62, 32, -62);
-      ctx.quadraticCurveTo(36, -46, 22, -32);
+      ctx.moveTo(8, -46);
+      ctx.quadraticCurveTo(22, -84, 42, -84);
+      ctx.quadraticCurveTo(48, -62, 28, -40);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Hooked golden beak
+
+      // Hooked golden raptor beak
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
-      ctx.moveTo(31, -60);
-      ctx.quadraticCurveTo(47, -58, 42, -48);
-      ctx.lineTo(31, -52);
+      ctx.moveTo(41, -81);
+      ctx.quadraticCurveTo(62, -79, 55, -65);
+      ctx.lineTo(41, -71);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Royal barding & crest
+
+      // Front raised feathered wing
+      ctx.fillStyle = wingGrad;
+      ctx.beginPath();
+      ctx.moveTo(-8, -54);
+      ctx.quadraticCurveTo(-46, -112, -20, -118);
+      ctx.quadraticCurveTo(6, -98, 12, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
       if (spec.upgraded) {
+        // Royal golden helm crest & barding
         ctx.fillStyle = '#facc15';
         ctx.beginPath();
-        ctx.moveTo(16, -64);
-        ctx.lineTo(22, -76);
-        ctx.lineTo(28, -64);
+        ctx.moveTo(20, -84);
+        ctx.lineTo(29, -100);
+        ctx.lineTo(38, -84);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       }
-      // Front wing
-      ctx.fillStyle = spec.secondary;
-      ctx.beginPath();
-      ctx.moveTo(-6, -40);
-      ctx.quadraticCurveTo(-34, -84, -18, -88);
-      ctx.quadraticCurveTo(2, -74, 8, -42);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Eye
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.arc(27, -57, 2.5, 0, Math.PI * 2);
+      ctx.arc(36, -77, 2.8, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'swordsman': {
-      // Heavy knight plate armor
-      ctx.fillStyle = shadeHex(spec.primary, -18);
-      ctx.fillRect(-12, -22, 9, 21);
-      ctx.fillRect(3, -22, 9, 21);
-      // Surcoat & breastplate
-      const plate = ctx.createLinearGradient(-16, -58, 16, -16);
-      plate.addColorStop(0, '#f8fafc');
-      plate.addColorStop(0.5, spec.primary);
-      plate.addColorStop(1, '#475569');
-      ctx.fillStyle = plate;
-      ctx.beginPath();
-      ctx.moveTo(-16, -56);
-      ctx.lineTo(16, -56);
-      ctx.lineTo(14, -18);
-      ctx.lineTo(-14, -18);
-      ctx.closePath();
+      drawArmoredWarriorFrame(ctx, {
+        armorLight: spec.primary,
+        armorDark: '#334155',
+        tabard: spec.secondary,
+        trim: spec.accent,
+        cloak: spec.upgraded ? '#1d4ed8' : '#334155',
+        heavy: true,
+      });
+
+      // Visored paladin greathelm
+      const hg = ctx.createLinearGradient(-12, -104, 14, -76);
+      hg.addColorStop(0, '#ffffff');
+      hg.addColorStop(0.5, spec.primary);
+      hg.addColorStop(1, '#475569');
+      ctx.fillStyle = hg;
+      drawRoundedRectPath(ctx, -12, -102, 24, 26, 7);
       ctx.fill();
       ctx.stroke();
-      // Cross tabard
-      ctx.fillStyle = spec.secondary;
-      ctx.fillRect(-3, -52, 6, 30);
-      ctx.fillRect(-10, -42, 20, 5);
-      // Greathelm
-      ctx.fillStyle = '#e2e8f0';
-      ctx.beginPath();
-      ctx.roundRect(-10, -75, 20, 20, 5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(-7, -67, 14, 3);
+      // T-visor slit
+      ctx.fillStyle = '#090910';
+      ctx.fillRect(-9, -91, 18, 3.5);
+      ctx.fillRect(-1.8, -91, 3.6, 11);
+
       if (spec.upgraded) {
-        // Crusader gold crown & cape
+        // Golden Crusader crown
         ctx.fillStyle = '#facc15';
         ctx.beginPath();
-        ctx.moveTo(-10, -75);
-        ctx.lineTo(-7, -84);
-        ctx.lineTo(0, -78);
-        ctx.lineTo(7, -84);
-        ctx.lineTo(10, -75);
+        ctx.moveTo(-12, -102);
+        ctx.lineTo(-9, -114);
+        ctx.lineTo(0, -106);
+        ctx.lineTo(9, -114);
+        ctx.lineTo(12, -102);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       }
-      // Broadsword raised
-      ctx.fillStyle = '#f8fafc';
+
+      // Gleaming raised broadsword with fuller line
+      const sw = ctx.createLinearGradient(20, -56, 54, -116);
+      sw.addColorStop(0, '#cbd5e1');
+      sw.addColorStop(0.5, '#ffffff');
+      sw.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = sw;
       ctx.beginPath();
-      ctx.moveTo(18, -42);
-      ctx.lineTo(36, -84);
-      ctx.lineTo(40, -82);
-      ctx.lineTo(24, -38);
+      ctx.moveTo(22, -56);
+      ctx.lineTo(48, -118);
+      ctx.lineTo(54, -115);
+      ctx.lineTo(30, -52);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = spec.accent;
-      ctx.fillRect(13, -44, 15, 4);
-      // Kite shield
+      ctx.fillRect(14, -59, 20, 5);
+      ctx.strokeRect(14, -59, 20, 5);
+
+      // Ornate heraldic heater shield
       ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.moveTo(-25, -52);
-      ctx.lineTo(-4, -52);
-      ctx.lineTo(-4, -26);
-      ctx.lineTo(-14.5, -12);
-      ctx.lineTo(-25, -26);
+      ctx.moveTo(-34, -70);
+      ctx.lineTo(-5, -70);
+      ctx.lineTo(-5, -36);
+      ctx.lineTo(-19.5, -16);
+      ctx.lineTo(-34, -36);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.strokeStyle = spec.accent;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-21.5, -62, 4, 34);
+      ctx.fillRect(-30, -50, 21, 4);
       break;
     }
 
     case 'monk': {
-      // Flowing monastic robe
-      const robe = ctx.createLinearGradient(-18, -58, 18, 0);
-      robe.addColorStop(0, shadeHex(spec.primary, 15));
-      robe.addColorStop(1, shadeHex(spec.primary, -24));
+      // Layered flowing monastic robes with deep inked drapery folds
+      const robe = ctx.createLinearGradient(-26, -80, 26, 0);
+      robe.addColorStop(0, shadeHex(spec.primary, 16));
+      robe.addColorStop(0.55, spec.primary);
+      robe.addColorStop(1, shadeHex(spec.primary, -30));
       ctx.fillStyle = robe;
       ctx.beginPath();
-      ctx.moveTo(-13, -58);
-      ctx.lineTo(13, -58);
-      ctx.lineTo(21, -2);
-      ctx.lineTo(-21, -2);
+      ctx.moveTo(-16, -78);
+      ctx.lineTo(16, -78);
+      ctx.lineTo(28, -2);
+      ctx.lineTo(-28, -2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Gold stole / sash
+
+      // Gold embroidered stole
       ctx.fillStyle = spec.accent;
-      ctx.fillRect(-4, -56, 8, 52);
-      ctx.strokeRect(-4, -56, 8, 52);
-      // Cowl hood
+      ctx.fillRect(-5, -76, 10, 72);
+      ctx.strokeRect(-5, -76, 10, 72);
+
+      // Wide monastic cowl & shadowed face
       ctx.fillStyle = spec.primary;
       ctx.beginPath();
-      ctx.arc(0, -64, 13, Math.PI * 0.9, Math.PI * 0.1);
-      ctx.lineTo(14, -54);
-      ctx.lineTo(-14, -54);
+      ctx.arc(0, -86, 16, Math.PI * 0.9, Math.PI * 0.1);
+      ctx.lineTo(18, -72);
+      ctx.lineTo(-18, -72);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Face in shadow
-      ctx.fillStyle = '#e7c4a5';
+      ctx.fillStyle = '#18121c';
       ctx.beginPath();
-      ctx.arc(0, -62, 7.5, 0, Math.PI * 2);
+      ctx.ellipse(0, -83, 10, 11, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Radiant holy staff / orb
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = spec.upgraded ? '#93c5fd' : '#fde047';
       ctx.beginPath();
-      ctx.moveTo(18, -2);
-      ctx.lineTo(22, -74);
+      ctx.arc(-3.5, -84, 2.2, 0, Math.PI * 2);
+      ctx.arc(3.5, -84, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Radiant celestial battle staff
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(22, -2);
+      ctx.lineTo(30, -100);
       ctx.stroke();
-      const orb = ctx.createRadialGradient(22, -78, 2, 22, -78, 12);
+      const orb = ctx.createRadialGradient(30, -104, 2, 30, -104, 18);
       orb.addColorStop(0, '#ffffff');
-      orb.addColorStop(0.5, spec.upgraded ? '#60a5fa' : '#fde047');
+      orb.addColorStop(0.45, spec.upgraded ? '#38bdf8' : '#facc15');
       orb.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = orb;
       ctx.beginPath();
-      ctx.arc(22, -78, 12, 0, Math.PI * 2);
+      ctx.arc(30, -104, 18, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'cavalier': {
-      // Warhorse body + barding
-      const horseGrad = ctx.createLinearGradient(-34, -46, 30, -10);
-      horseGrad.addColorStop(0, spec.upgraded ? '#ffffff' : '#92623a');
-      horseGrad.addColorStop(1, spec.upgraded ? '#cbd5e1' : '#57361d');
+      // Muscular armored warhorse in dynamic gallop
+      const horseGrad = ctx.createLinearGradient(-44, -64, 42, -16);
+      horseGrad.addColorStop(0, spec.upgraded ? '#ffffff' : '#9c663a');
+      horseGrad.addColorStop(1, spec.upgraded ? '#94a3b8' : '#4a2b13');
       ctx.fillStyle = horseGrad;
       ctx.beginPath();
-      ctx.ellipse(-6, -28, 30, 15, 0, 0, Math.PI * 2);
+      ctx.ellipse(-8, -38, 40, 20, -0.05, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Caparison barding cloth
-      ctx.fillStyle = spec.primary;
+
+      // Ornate caparison barding cloth
+      const bard = ctx.createLinearGradient(-46, -42, 32, -12);
+      bard.addColorStop(0, shadeHex(spec.primary, 15));
+      bard.addColorStop(1, shadeHex(spec.primary, -26));
+      ctx.fillStyle = bard;
       ctx.beginPath();
-      ctx.moveTo(-34, -30);
-      ctx.lineTo(22, -30);
-      ctx.lineTo(24, -10);
-      ctx.lineTo(-36, -12);
+      ctx.moveTo(-46, -42);
+      ctx.lineTo(30, -42);
+      ctx.lineTo(34, -14);
+      ctx.lineTo(-48, -16);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Horse legs
-      ctx.strokeStyle = spec.upgraded ? '#94a3b8' : '#3b2412';
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(-24, -14);
-      ctx.lineTo(-28, -1);
-      ctx.moveTo(-14, -14);
-      ctx.lineTo(-10, -1);
-      ctx.moveTo(14, -14);
-      ctx.lineTo(22, -1);
-      ctx.moveTo(8, -14);
-      ctx.lineTo(4, -1);
-      ctx.stroke();
-      // Horse neck & head
-      ctx.fillStyle = horseGrad;
-      ctx.strokeStyle = ink;
+      ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(14, -34);
-      ctx.lineTo(28, -60);
-      ctx.lineTo(42, -52);
-      ctx.lineTo(38, -42);
-      ctx.lineTo(24, -24);
+      ctx.moveTo(-46, -19);
+      ctx.lineTo(32, -17);
+      ctx.stroke();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
+      // Powerful legs
+      ctx.strokeStyle = spec.upgraded ? '#64748b' : '#331d0d';
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.moveTo(-32, -18);
+      ctx.lineTo(-40, -1);
+      ctx.moveTo(-18, -18);
+      ctx.lineTo(-14, -1);
+      ctx.moveTo(18, -18);
+      ctx.lineTo(30, -2);
+      ctx.moveTo(10, -18);
+      ctx.lineTo(6, -1);
+      ctx.stroke();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
+      // Armored steed neck & chanfron head
+      ctx.fillStyle = horseGrad;
+      ctx.beginPath();
+      ctx.moveTo(18, -46);
+      ctx.lineTo(38, -82);
+      ctx.lineTo(56, -70);
+      ctx.lineTo(50, -56);
+      ctx.lineTo(32, -32);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Armored rider
+
+      // Full-plate jousting knight rider
       ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.moveTo(-12, -68);
-      ctx.lineTo(10, -68);
-      ctx.lineTo(12, -36);
-      ctx.lineTo(-14, -36);
+      ctx.moveTo(-18, -92);
+      ctx.lineTo(14, -92);
+      ctx.lineTo(18, -46);
+      ctx.lineTo(-20, -46);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Plumed helm
-      ctx.fillStyle = '#f8fafc';
       ctx.beginPath();
-      ctx.arc(0, -76, 9, 0, Math.PI * 2);
+      ctx.arc(0, -104, 11.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      // Flowing crest plume
       ctx.fillStyle = spec.accent;
       ctx.beginPath();
-      ctx.moveTo(-3, -84);
-      ctx.quadraticCurveTo(-22, -92, -16, -72);
+      ctx.moveTo(-4, -114);
+      ctx.quadraticCurveTo(-34, -124, -26, -96);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Couched jousting lance
-      ctx.fillStyle = spec.upgraded ? '#facc15' : '#cbd5e1';
+
+      // Long fluted couched jousting lance
+      const lance = ctx.createLinearGradient(-24, -68, 76, -84);
+      lance.addColorStop(0, spec.accent);
+      lance.addColorStop(0.5, '#f8fafc');
+      lance.addColorStop(1, '#facc15');
+      ctx.fillStyle = lance;
       ctx.beginPath();
-      ctx.moveTo(-16, -50);
-      ctx.lineTo(54, -62);
-      ctx.lineTo(-16, -42);
+      ctx.moveTo(-24, -70);
+      ctx.lineTo(78, -84);
+      ctx.lineTo(-24, -58);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1360,507 +1818,569 @@ function drawCreatureIllustration(
     }
 
     case 'angel': {
-      // Sweeping radiant wings
-      const wingGrad = ctx.createLinearGradient(-44, -96, 44, -30);
+      // Monumental layered feathered celestial wings
+      const wingGrad = ctx.createLinearGradient(-64, -134, 64, -40);
       wingGrad.addColorStop(0, '#ffffff');
-      wingGrad.addColorStop(0.65, spec.upgraded ? '#fef08a' : '#e0f2fe');
+      wingGrad.addColorStop(0.55, spec.upgraded ? '#fef08a' : '#e0f2fe');
       wingGrad.addColorStop(1, '#94a3b8');
       ctx.fillStyle = wingGrad;
-      // Left wing
-      ctx.beginPath();
-      ctx.moveTo(-4, -56);
-      ctx.quadraticCurveTo(-48, -104, -46, -54);
-      ctx.quadraticCurveTo(-36, -34, -8, -32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Right wing
-      ctx.beginPath();
-      ctx.moveTo(4, -56);
-      ctx.quadraticCurveTo(48, -104, 46, -54);
-      ctx.quadraticCurveTo(36, -34, 8, -32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Flowing celestial armor & tunic
-      ctx.fillStyle = spec.primary;
-      ctx.beginPath();
-      ctx.moveTo(-12, -58);
-      ctx.lineTo(12, -58);
-      ctx.lineTo(18, -6);
-      ctx.lineTo(-18, -6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Golden breastplate & crimson/azure sash
-      ctx.fillStyle = spec.secondary;
-      ctx.beginPath();
-      ctx.moveTo(-13, -56);
-      ctx.lineTo(13, -56);
-      ctx.lineTo(8, -34);
-      ctx.lineTo(-8, -34);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = spec.accent;
-      ctx.fillRect(-4, -34, 8, 26);
-      // Head & radiant halo
+      for (const dir of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(dir * 6, -74);
+        ctx.quadraticCurveTo(dir * 66, -140, dir * 64, -72);
+        ctx.lineTo(dir * 48, -62);
+        ctx.lineTo(dir * 54, -48);
+        ctx.quadraticCurveTo(dir * 34, -42, dir * 10, -44);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      drawArmoredWarriorFrame(ctx, {
+        armorLight: spec.secondary,
+        armorDark: '#92400e',
+        tabard: spec.primary,
+        trim: spec.accent,
+      });
+
+      // Radiant head & floating golden halo
       ctx.fillStyle = '#fde2c4';
       ctx.beginPath();
-      ctx.arc(0, -68, 8.5, 0, Math.PI * 2);
+      ctx.arc(0, -90, 10.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.ellipse(0, -82, 12, 3.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -108, 16, 4.5, 0, 0, Math.PI * 2);
       ctx.stroke();
-      // Flaming celestial greatsword
+
+      // Blazing celestial greatsword
       ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 6.5;
       ctx.beginPath();
-      ctx.moveTo(16, -42);
-      ctx.lineTo(36, -86);
+      ctx.moveTo(20, -56);
+      ctx.lineTo(52, -120);
       ctx.stroke();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
       break;
     }
 
     case 'skeleton': {
-      // Skeletal legs & pelvis
-      ctx.strokeStyle = spec.primary;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(-7, -26);
-      ctx.lineTo(-9, -3);
-      ctx.moveTo(7, -26);
-      ctx.lineTo(9, -3);
-      ctx.moveTo(0, -28);
-      ctx.lineTo(0, -56);
-      ctx.stroke();
-      // Ribcage
-      ctx.strokeStyle = spec.primary;
-      ctx.lineWidth = 2.6;
-      for (let r = 0; r < 4; r++) {
-        ctx.beginPath();
-        ctx.moveTo(-10, -50 + r * 5.5);
-        ctx.quadraticCurveTo(0, -47 + r * 5.5, 10, -50 + r * 5.5);
-        ctx.stroke();
-      }
-      // Skull
-      ctx.fillStyle = spec.primary;
+      // Sculpted skeletal warrior with tattered battle rags, ribcage & pauldrons
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2;
+
+      // Skeletal legs + boots
+      ctx.fillStyle = spec.primary;
+      ctx.fillRect(-13, -34, 6, 32);
+      ctx.strokeRect(-13, -34, 6, 32);
+      ctx.fillRect(7, -34, 6, 32);
+      ctx.strokeRect(7, -34, 6, 32);
+
+      // Tattered waist kilt
+      ctx.fillStyle = '#27272a';
       ctx.beginPath();
-      ctx.arc(0, -65, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Glowing eye sockets
-      ctx.fillStyle = spec.upgraded ? '#4ade80' : '#18181b';
-      ctx.beginPath();
-      ctx.arc(-3.5, -66, 2.4, 0, Math.PI * 2);
-      ctx.arc(3.5, -66, 2.4, 0, Math.PI * 2);
-      ctx.fill();
-      // Rusty scimitar / spear
-      ctx.fillStyle = '#94a3b8';
-      ctx.beginPath();
-      ctx.moveTo(14, -44);
-      ctx.quadraticCurveTo(32, -56, 30, -80);
-      ctx.lineTo(24, -76);
-      ctx.quadraticCurveTo(25, -56, 12, -46);
+      ctx.moveTo(-14, -42);
+      ctx.lineTo(14, -42);
+      ctx.lineTo(17, -20);
+      ctx.lineTo(4, -26);
+      ctx.lineTo(-4, -18);
+      ctx.lineTo(-16, -24);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      if (spec.upgraded) {
-        // Spiked round iron shield
-        ctx.fillStyle = '#3f3f46';
+
+      // Detailed inked ribcage & spine
+      ctx.fillStyle = spec.primary;
+      ctx.fillRect(-3, -76, 6, 36);
+      ctx.strokeRect(-3, -76, 6, 36);
+      for (let r = 0; r < 4; r++) {
+        const ry = -70 + r * 7;
         ctx.beginPath();
-        ctx.arc(-15, -38, 12, 0, Math.PI * 2);
+        ctx.moveTo(-14, ry);
+        ctx.quadraticCurveTo(0, ry + 4, 14, ry);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = spec.primary;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+
+      // Skull with dark jaw & glowing necromantic eyes
+      ctx.fillStyle = spec.primary;
+      ctx.beginPath();
+      ctx.arc(0, -88, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#090910';
+      ctx.beginPath();
+      ctx.ellipse(-4.5, -89, 3.2, 3.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(4.5, -89, 3.2, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = spec.upgraded ? '#4ade80' : '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(-4.5, -89, 1.8, 0, Math.PI * 2);
+      ctx.arc(4.5, -89, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Notched curved scimitar
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(18, -56);
+      ctx.quadraticCurveTo(46, -74, 42, -108);
+      ctx.lineTo(34, -102);
+      ctx.quadraticCurveTo(35, -74, 15, -60);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (spec.upgraded) {
+        // Spiked iron Necropolis buckler
+        ctx.fillStyle = '#27272a';
+        ctx.beginPath();
+        ctx.arc(-20, -52, 16, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#4ade80';
         ctx.beginPath();
-        ctx.arc(-15, -38, 3.5, 0, Math.PI * 2);
+        ctx.arc(-20, -52, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
       break;
     }
 
     case 'zombie': {
-      // Hunched shambling frame
+      // Broad hunched undead brute
       ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.moveTo(-16, -50);
-      ctx.lineTo(14, -54);
-      ctx.lineTo(18, -4);
-      ctx.lineTo(-16, -4);
+      ctx.moveTo(-22, -72);
+      ctx.lineTo(20, -76);
+      ctx.lineTo(24, -4);
+      ctx.lineTo(-22, -4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Rotted green arms outstretched
+      drawInkHatching(ctx, -20, -68, 40, 58, 6, 0.25);
+
+      // Outstretched decayed clawed arms
       ctx.fillStyle = spec.primary;
-      ctx.beginPath();
-      ctx.roundRect(6, -48, 24, 9, 4);
+      drawRoundedRectPath(ctx, 8, -68, 34, 12, 5);
       ctx.fill();
       ctx.stroke();
-      // Head
+
+      // Hunched head
       ctx.beginPath();
-      ctx.arc(4, -60, 11, 0, Math.PI * 2);
+      ctx.arc(5, -84, 14, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Glowing plague eyes
       ctx.fillStyle = spec.upgraded ? '#a3e635' : '#fef08a';
       ctx.beginPath();
-      ctx.arc(8, -62, 2.3, 0, Math.PI * 2);
-      ctx.arc(1, -61, 2.1, 0, Math.PI * 2);
+      ctx.arc(10, -86, 2.8, 0, Math.PI * 2);
+      ctx.arc(1, -85, 2.5, 0, Math.PI * 2);
       ctx.fill();
-      // Rusty cleaver for Zombie
+
       if (spec.upgraded) {
+        // Heavy iron cleaver
         ctx.fillStyle = '#71717a';
-        ctx.fillRect(24, -66, 8, 22);
-        ctx.strokeRect(24, -66, 8, 22);
+        ctx.fillRect(32, -92, 12, 32);
+        ctx.strokeRect(32, -92, 12, 32);
       }
       break;
     }
 
     case 'wight': {
-      // Hovering spectral tatters
-      const cloak = ctx.createLinearGradient(0, -78, 0, -4);
+      // Floating tattered spectral shroud over glowing soul wisps
+      const cloak = ctx.createLinearGradient(0, -110, 0, -4);
       cloak.addColorStop(0, spec.primary);
-      cloak.addColorStop(0.7, spec.secondary);
-      cloak.addColorStop(1, 'rgba(15, 23, 42, 0.08)');
+      cloak.addColorStop(0.68, spec.secondary);
+      cloak.addColorStop(1, 'rgba(15, 23, 42, 0.05)');
       ctx.fillStyle = cloak;
       ctx.beginPath();
-      ctx.moveTo(0, -80);
-      ctx.quadraticCurveTo(22, -62, 22, -16);
-      ctx.lineTo(12, -24);
-      ctx.lineTo(4, -10);
-      ctx.lineTo(-5, -22);
-      ctx.lineTo(-14, -8);
-      ctx.lineTo(-22, -18);
-      ctx.quadraticCurveTo(-22, -62, 0, -80);
+      ctx.moveTo(0, -112);
+      ctx.quadraticCurveTo(30, -86, 30, -22);
+      ctx.lineTo(16, -34);
+      ctx.lineTo(6, -12);
+      ctx.lineTo(-6, -30);
+      ctx.lineTo(-18, -10);
+      ctx.lineTo(-30, -24);
+      ctx.quadraticCurveTo(-30, -86, 0, -112);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Hood abyss & twin glowing spectral eyes
-      ctx.fillStyle = '#070910';
+
+      // Deep hood void & piercing spectral eyes
+      ctx.fillStyle = '#06070d';
       ctx.beginPath();
-      ctx.ellipse(0, -64, 9, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -88, 12, 15, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = spec.accent;
       ctx.beginPath();
-      ctx.arc(-3.5, -64, 2.4, 0, Math.PI * 2);
-      ctx.arc(3.5, -64, 2.4, 0, Math.PI * 2);
+      ctx.arc(-4.5, -88, 3, 0, Math.PI * 2);
+      ctx.arc(4.5, -88, 3, 0, Math.PI * 2);
       ctx.fill();
-      // Spectral claws
+
+      // Spectral glowing claws / reaper scythe
       ctx.strokeStyle = spec.accent;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(14, -46);
-      ctx.lineTo(28, -50);
-      ctx.moveTo(14, -42);
-      ctx.lineTo(27, -42);
+      ctx.moveTo(20, -64);
+      ctx.lineTo(42, -72);
+      ctx.moveTo(20, -58);
+      ctx.lineTo(40, -58);
       ctx.stroke();
       break;
     }
 
     case 'vampire': {
-      // High-collared billowing crimson-lined cape
-      ctx.fillStyle = spec.secondary;
+      // Concept-art inspired aristocratic Vampire Lord with billowing crimson cape & bats!
+      const capeGrad = ctx.createLinearGradient(-38, -96, 38, -8);
+      capeGrad.addColorStop(0, spec.secondary);
+      capeGrad.addColorStop(0.65, '#450a0a');
+      capeGrad.addColorStop(1, '#0d060a');
+      ctx.fillStyle = capeGrad;
       ctx.beginPath();
-      ctx.moveTo(-22, -68);
-      ctx.lineTo(0, -54);
-      ctx.lineTo(22, -68);
-      ctx.lineTo(28, -8);
-      ctx.lineTo(-28, -8);
+      ctx.moveTo(-30, -96);
+      ctx.lineTo(0, -76);
+      ctx.lineTo(30, -96);
+      ctx.lineTo(40, -6);
+      ctx.lineTo(-40, -6);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Dark aristocratic armor / doublet
+
+      // Aristocratic dark Gothic coat & gauntlets
       ctx.fillStyle = spec.primary;
       ctx.beginPath();
-      ctx.moveTo(-13, -58);
-      ctx.lineTo(13, -58);
-      ctx.lineTo(14, -6);
-      ctx.lineTo(-14, -6);
+      ctx.moveTo(-16, -78);
+      ctx.lineTo(16, -78);
+      ctx.lineTo(19, -4);
+      ctx.lineTo(-19, -4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Pale head & widow's peak
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -76);
+      ctx.lineTo(0, -14);
+      ctx.stroke();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
+      // Pale aristocratic face & swept widow's peak
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
-      ctx.arc(0, -68, 9.5, 0, Math.PI * 2);
+      ctx.arc(0, -92, 12.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#090910';
       ctx.beginPath();
-      ctx.arc(0, -71, 9.5, Math.PI, 0);
-      ctx.lineTo(0, -68);
+      ctx.arc(0, -96, 12.5, Math.PI, 0);
+      ctx.lineTo(0, -90);
       ctx.closePath();
       ctx.fill();
-      // Crimson glowing eyes
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(-3.5, -67, 1.8, 0, Math.PI * 2);
-      ctx.arc(3.5, -67, 1.8, 0, Math.PI * 2);
+      ctx.arc(-4.5, -91, 2.2, 0, Math.PI * 2);
+      ctx.arc(4.5, -91, 2.2, 0, Math.PI * 2);
       ctx.fill();
-      // Runed crimson sword for Vampire Lord
+
+      // Swarming silhouette bats for Vampire Lord (straight out of concept art!)
       if (spec.upgraded) {
-        ctx.fillStyle = '#f8fafc';
-        ctx.beginPath();
-        ctx.moveTo(16, -42);
-        ctx.lineTo(36, -78);
-        ctx.lineTo(32, -40);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        ctx.fillStyle = '#090910';
+        const bats = [
+          [34, -84],
+          [46, -68],
+          [30, -56],
+        ];
+        for (const [bx, by] of bats) {
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.quadraticCurveTo(bx - 8, by - 7, bx - 13, by + 1);
+          ctx.quadraticCurveTo(bx - 5, by + 2, bx, by + 4);
+          ctx.quadraticCurveTo(bx + 5, by + 2, bx + 13, by + 1);
+          ctx.quadraticCurveTo(bx + 8, by - 7, bx, by);
+          ctx.fill();
+        }
       }
       break;
     }
 
     case 'lich': {
-      // Necromantic royal robes
-      const robe = ctx.createLinearGradient(0, -64, 0, -2);
+      // Concept-art inspired hooded Power Lich channeling toxic emerald flame!
+      const robe = ctx.createLinearGradient(0, -90, 0, -2);
       robe.addColorStop(0, spec.primary);
-      robe.addColorStop(1, '#181026');
+      robe.addColorStop(1, '#120b1f');
       ctx.fillStyle = robe;
       ctx.beginPath();
-      ctx.moveTo(-16, -58);
-      ctx.lineTo(16, -58);
-      ctx.lineTo(24, -4);
-      ctx.lineTo(-24, -4);
+      ctx.moveTo(-20, -80);
+      ctx.lineTo(20, -80);
+      ctx.lineTo(32, -2);
+      ctx.lineTo(-32, -2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Golden/bone chest trim
+
+      // Gold & bone necromantic mantle
       ctx.strokeStyle = '#d4af37';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(0, -56);
+      ctx.moveTo(0, -78);
       ctx.lineTo(0, -8);
       ctx.stroke();
-      // Crowned skull
-      ctx.fillStyle = spec.secondary;
       ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
+      // Crowned skeletal skull under jagged hood
+      ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.arc(0, -66, 9.5, 0, Math.PI * 2);
+      ctx.arc(0, -90, 12.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = spec.accent;
+      ctx.beginPath();
+      ctx.arc(-4, -91, 2.4, 0, Math.PI * 2);
+      ctx.arc(4, -91, 2.4, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#eab308';
       ctx.beginPath();
-      ctx.moveTo(-10, -73);
-      ctx.lineTo(-7, -85);
-      ctx.lineTo(0, -78);
-      ctx.lineTo(7, -85);
-      ctx.lineTo(10, -73);
+      ctx.moveTo(-13, -99);
+      ctx.lineTo(-9, -116);
+      ctx.lineTo(0, -106);
+      ctx.lineTo(9, -116);
+      ctx.lineTo(13, -99);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Glowing death-cloud staff
-      ctx.strokeStyle = '#52525b';
-      ctx.lineWidth = 3.2;
+
+      // Gnarled staff + blazing green/cyan Death Cloud orb
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(20, -4);
-      ctx.lineTo(24, -74);
+      ctx.moveTo(26, -4);
+      ctx.lineTo(34, -100);
       ctx.stroke();
-      const cloud = ctx.createRadialGradient(24, -78, 2, 24, -78, 15);
+      const cloud = ctx.createRadialGradient(34, -104, 3, 34, -104, 22);
       cloud.addColorStop(0, '#ffffff');
-      cloud.addColorStop(0.4, spec.accent);
+      cloud.addColorStop(0.38, spec.accent);
       cloud.addColorStop(1, 'rgba(34, 197, 94, 0)');
       ctx.fillStyle = cloud;
       ctx.beginPath();
-      ctx.arc(24, -78, 15, 0, Math.PI * 2);
+      ctx.arc(34, -104, 22, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'death_knight': {
-      // Shadow warhorse
-      ctx.fillStyle = '#18181b';
+      // Armored shadow nightmare warhorse
+      ctx.fillStyle = '#18181f';
       ctx.beginPath();
-      ctx.ellipse(-6, -28, 30, 15, 0, 0, Math.PI * 2);
+      ctx.ellipse(-8, -38, 40, 20, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = spec.secondary;
       ctx.beginPath();
-      ctx.moveTo(-34, -30);
-      ctx.lineTo(22, -30);
-      ctx.lineTo(24, -10);
-      ctx.lineTo(-34, -12);
+      ctx.moveTo(-46, -42);
+      ctx.lineTo(30, -42);
+      ctx.lineTo(32, -14);
+      ctx.lineTo(-46, -16);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Steed head with glowing eye
-      ctx.fillStyle = '#18181b';
+
+      // Nightmare steed head & blazing red eye
+      ctx.fillStyle = '#14141a';
       ctx.beginPath();
-      ctx.moveTo(14, -34);
-      ctx.lineTo(28, -60);
-      ctx.lineTo(42, -52);
-      ctx.lineTo(36, -42);
-      ctx.lineTo(24, -24);
+      ctx.moveTo(18, -46);
+      ctx.lineTo(38, -82);
+      ctx.lineTo(56, -70);
+      ctx.lineTo(48, -56);
+      ctx.lineTo(32, -32);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = spec.accent;
       ctx.beginPath();
-      ctx.arc(32, -52, 2.4, 0, Math.PI * 2);
+      ctx.arc(43, -70, 3, 0, Math.PI * 2);
       ctx.fill();
-      // Steed legs
+
+      // Legs
       ctx.strokeStyle = '#27272a';
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
-      ctx.moveTo(-22, -14);
-      ctx.lineTo(-26, -1);
-      ctx.moveTo(14, -14);
-      ctx.lineTo(22, -1);
+      ctx.moveTo(-30, -18);
+      ctx.lineTo(-36, -1);
+      ctx.moveTo(18, -18);
+      ctx.lineTo(30, -1);
       ctx.stroke();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.1;
+
       // Horned Dread Knight rider
       ctx.fillStyle = '#27272a';
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-14, -68);
-      ctx.lineTo(12, -68);
-      ctx.lineTo(14, -34);
-      ctx.lineTo(-16, -34);
+      ctx.moveTo(-18, -92);
+      ctx.lineTo(16, -92);
+      ctx.lineTo(18, -46);
+      ctx.lineTo(-20, -46);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Horned helm
       ctx.beginPath();
-      ctx.arc(0, -76, 9, 0, Math.PI * 2);
+      ctx.arc(0, -104, 11.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.strokeStyle = '#e5e7eb';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(-7, -80);
-      ctx.quadraticCurveTo(-18, -94, -12, -98);
-      ctx.moveTo(7, -80);
-      ctx.quadraticCurveTo(18, -94, 12, -98);
+      ctx.moveTo(-9, -109);
+      ctx.quadraticCurveTo(-24, -128, -16, -134);
+      ctx.moveTo(9, -109);
+      ctx.quadraticCurveTo(24, -128, 16, -134);
       ctx.stroke();
-      // Cursed runeblade
+
+      // Blazing cursed runeblade
       ctx.strokeStyle = spec.accent;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(14, -52);
-      ctx.lineTo(48, -82);
+      ctx.moveTo(18, -70);
+      ctx.lineTo(66, -112);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       break;
     }
 
     case 'bone_dragon':
     case 'dragon': {
+      // Monumental concept-art inspired Winged Dragon / Ghost Dragon!
       const isSkeletal = spec.archetype === 'bone_dragon';
       const isGhost = spec.upgraded && isSkeletal;
-      if (isGhost) ctx.globalAlpha = 0.88;
+      if (isGhost) ctx.globalAlpha = 0.9;
 
-      // Sweeping dragon wings
-      const wGrad = ctx.createLinearGradient(-46, -98, 22, -32);
+      // Towering tattered/armored dragon wings
+      const wGrad = ctx.createLinearGradient(-68, -138, 28, -40);
       wGrad.addColorStop(0, spec.secondary);
       wGrad.addColorStop(1, spec.primary);
-      ctx.fillStyle = isSkeletal ? 'rgba(148, 163, 184, 0.32)' : wGrad;
+      ctx.fillStyle = isSkeletal
+        ? isGhost
+          ? 'rgba(56, 189, 248, 0.36)'
+          : 'rgba(148, 163, 184, 0.28)'
+        : wGrad;
       ctx.beginPath();
-      ctx.moveTo(-6, -42);
-      ctx.lineTo(-46, -96);
-      ctx.lineTo(-56, -54);
-      ctx.quadraticCurveTo(-36, -58, -32, -36);
-      ctx.quadraticCurveTo(-18, -42, -6, -30);
+      ctx.moveTo(-8, -58);
+      ctx.lineTo(-66, -134);
+      ctx.lineTo(-82, -74);
+      ctx.quadraticCurveTo(-54, -80, -46, -48);
+      ctx.quadraticCurveTo(-26, -56, -8, -40);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Wing bone struts
-      ctx.strokeStyle = isSkeletal ? spec.primary : shadeHex(spec.primary, -30);
-      ctx.lineWidth = 2.6;
+      // Articulated wing bone fingers
+      ctx.strokeStyle = isSkeletal ? spec.primary : shadeHex(spec.primary, -34);
+      ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.moveTo(-6, -42);
-      ctx.lineTo(-46, -96);
-      ctx.moveTo(-22, -64);
-      ctx.lineTo(-54, -54);
-      ctx.moveTo(-22, -64);
-      ctx.lineTo(-32, -36);
+      ctx.moveTo(-8, -58);
+      ctx.lineTo(-66, -134);
+      ctx.moveTo(-32, -88);
+      ctx.lineTo(-80, -74);
+      ctx.moveTo(-32, -88);
+      ctx.lineTo(-46, -48);
       ctx.stroke();
 
-      // Serpentine tail
+      // Sinuous whipping tail
       ctx.strokeStyle = spec.primary;
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 10;
       ctx.beginPath();
-      ctx.moveTo(-24, -22);
-      ctx.quadraticCurveTo(-56, -12, -52, -36);
+      ctx.moveTo(-34, -30);
+      ctx.quadraticCurveTo(-78, -16, -72, -50);
       ctx.stroke();
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 2;
 
-      // Armored torso
-      const bGrad = ctx.createLinearGradient(-28, -46, 26, -10);
+      // Muscular / skeletal dragon torso
+      const bGrad = ctx.createLinearGradient(-38, -62, 36, -14);
       bGrad.addColorStop(0, spec.secondary);
       bGrad.addColorStop(0.5, spec.primary);
-      bGrad.addColorStop(1, shadeHex(spec.primary, -28));
+      bGrad.addColorStop(1, shadeHex(spec.primary, -32));
       ctx.fillStyle = bGrad;
       ctx.beginPath();
-      ctx.ellipse(-6, -26, 28, 15, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(-8, -36, 38, 20, -0.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       if (isSkeletal) {
-        // Exposed ribs
-        ctx.strokeStyle = '#18181b';
-        ctx.lineWidth = 2;
-        for (let i = -18; i <= 8; i += 6) {
+        ctx.strokeStyle = '#0d0c14';
+        ctx.lineWidth = 2.6;
+        for (let i = -24; i <= 12; i += 8) {
           ctx.beginPath();
-          ctx.moveTo(i, -34);
-          ctx.lineTo(i - 2, -16);
+          ctx.moveTo(i, -46);
+          ctx.lineTo(i - 3, -22);
           ctx.stroke();
         }
       }
 
-      // Claws
+      // Hooked dragon talons
       ctx.fillStyle = spec.primary;
       ctx.beginPath();
-      ctx.moveTo(-20, -14);
-      ctx.lineTo(-26, -2);
-      ctx.lineTo(-14, -2);
+      ctx.moveTo(-28, -20);
+      ctx.lineTo(-36, -2);
+      ctx.lineTo(-18, -2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(10, -14);
-      ctx.lineTo(18, -2);
-      ctx.lineTo(6, -2);
+      ctx.moveTo(14, -20);
+      ctx.lineTo(26, -2);
+      ctx.lineTo(8, -2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Long serpentine neck & fierce horned dragon head
+      // Arched serpentine neck & fierce horned dragon jaws
       ctx.fillStyle = bGrad;
       ctx.beginPath();
-      ctx.moveTo(10, -34);
-      ctx.quadraticCurveTo(22, -66, 36, -68);
-      ctx.lineTo(54, -58);
-      ctx.lineTo(44, -50);
-      ctx.lineTo(32, -52);
-      ctx.quadraticCurveTo(22, -32, 16, -22);
+      ctx.moveTo(14, -46);
+      ctx.quadraticCurveTo(30, -92, 50, -94);
+      ctx.lineTo(76, -80);
+      ctx.lineTo(62, -68);
+      ctx.lineTo(44, -72);
+      ctx.quadraticCurveTo(30, -44, 22, -30);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Horns
+      // Swept dragon horns
       ctx.strokeStyle = spec.accent;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.8;
       ctx.beginPath();
-      ctx.moveTo(32, -68);
-      ctx.lineTo(20, -86);
-      ctx.moveTo(36, -66);
-      ctx.lineTo(28, -82);
+      ctx.moveTo(44, -94);
+      ctx.lineTo(26, -120);
+      ctx.moveTo(50, -90);
+      ctx.lineTo(38, -114);
       ctx.stroke();
 
-      // Glowing eye & breath spark
+      // Blazing glowing eye & breath glow inside maw!
+      const mawGlow = ctx.createRadialGradient(64, -76, 2, 64, -76, 16);
+      mawGlow.addColorStop(0, '#ffffff');
+      mawGlow.addColorStop(0.5, spec.accent);
+      mawGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mawGlow;
+      ctx.beginPath();
+      ctx.arc(64, -76, 16, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = spec.accent;
       ctx.beginPath();
-      ctx.arc(39, -62, 2.8, 0, Math.PI * 2);
+      ctx.arc(54, -85, 3.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
       break;
@@ -1875,21 +2395,21 @@ function renderCreatureSpriteCanvas(
   facing: 'right' | 'left',
 ): HTMLCanvasElement {
   const spec = getCreatureVisualSpec(creatureId);
-  const w = spec.size === 2 ? 156 : 112;
-  const h = 118;
+  const w = spec.size === 2 ? 210 : 148;
+  const h = 148;
   const { canvas, ctx } = createHiDpiCanvas(w, h, 2);
   ctx.save();
   if (facing === 'left') {
     ctx.translate(w, 0);
     ctx.scale(-1, 1);
   }
-  drawCreatureIllustration(ctx, spec, w / 2, h - 12, 1);
+  drawCreatureIllustration(ctx, spec, w / 2, h - 12, 0.96);
   ctx.restore();
   return canvas;
 }
 
 // -----------------------------------------------------------------------------
-// Hero Adventure Map Sprites (Mounted Warhorse & Boat Variants)
+// Mounted Adventure Map Hero Sprites (Warhorse & Galleon Variants)
 // -----------------------------------------------------------------------------
 
 function renderHeroMapCanvas(
@@ -1899,7 +2419,7 @@ function renderHeroMapCanvas(
   facing: 'right' | 'left',
   animFrame = 0,
 ): HTMLCanvasElement {
-  const S = 78;
+  const S = 84;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   const pc = PLAYER_COLOR_HEX[color] ?? PLAYER_COLOR_HEX.blue;
   const isNecro = faction === 'necropolis';
@@ -1912,148 +2432,140 @@ function renderHeroMapCanvas(
   }
 
   if (inBoat) {
-    // Water foam wake ring
-    ctx.strokeStyle = 'rgba(224, 246, 255, 0.72)';
-    ctx.lineWidth = 2.2;
+    // Shimmering water wake ring
+    ctx.strokeStyle = 'rgba(224, 246, 255, 0.78)';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(39, 60, 29, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(42, 65, 32, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Wooden or spectral ship hull
-    const hullGrad = ctx.createLinearGradient(12, 44, 66, 64);
-    hullGrad.addColorStop(0, isNecro ? '#4c3b5c' : '#9c6236');
-    hullGrad.addColorStop(1, isNecro ? '#1e1629' : '#4a2b14');
+    // Hand-inked fantasy galleon hull
+    const hullGrad = ctx.createLinearGradient(12, 46, 72, 68);
+    hullGrad.addColorStop(0, isNecro ? '#49385a' : '#a86738');
+    hullGrad.addColorStop(1, isNecro ? '#181124' : '#4a2912');
     ctx.fillStyle = hullGrad;
-    ctx.strokeStyle = '#140f17';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#0c0912';
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
-    ctx.moveTo(12, 48);
-    ctx.lineTo(66, 48);
-    ctx.quadraticCurveTo(58, 63, 39, 63);
-    ctx.quadraticCurveTo(20, 63, 12, 48);
+    ctx.moveTo(12, 50);
+    ctx.lineTo(72, 50);
+    ctx.quadraticCurveTo(64, 68, 42, 68);
+    ctx.quadraticCurveTo(20, 68, 12, 50);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Mast & billowing player-colored sail
-    ctx.strokeStyle = '#4a2e19';
-    ctx.lineWidth = 3;
+    // Mast & billowing heraldic sail
+    ctx.strokeStyle = '#3d2412';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
-    ctx.moveTo(39, 48);
-    ctx.lineTo(39, 12);
+    ctx.moveTo(42, 50);
+    ctx.lineTo(42, 12);
     ctx.stroke();
 
-    const sailGrad = ctx.createLinearGradient(22, 16, 58, 44);
+    const sailGrad = ctx.createLinearGradient(22, 18, 62, 48);
     sailGrad.addColorStop(0, '#f8fafc');
     sailGrad.addColorStop(0.55, pc.light);
     sailGrad.addColorStop(1, pc.primary);
     ctx.fillStyle = sailGrad;
     ctx.beginPath();
-    ctx.moveTo(22, 18);
-    ctx.quadraticCurveTo(44, 15, 58, 22);
-    ctx.quadraticCurveTo(64, 34, 54, 44);
-    ctx.quadraticCurveTo(38, 40, 22, 44);
-    ctx.quadraticCurveTo(30, 31, 22, 18);
+    ctx.moveTo(22, 19);
+    ctx.quadraticCurveTo(46, 15, 62, 23);
+    ctx.quadraticCurveTo(68, 36, 58, 47);
+    ctx.quadraticCurveTo(40, 42, 22, 47);
+    ctx.quadraticCurveTo(31, 33, 22, 19);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Pennant at masthead
-    drawWavingPennant(ctx, 39, 18, color, 0.72, phase);
+    drawWavingPennant(ctx, 42, 19, color, 0.78, phase);
   } else {
-    // Mounted Hero on Armored / Skeletal Steed
-    drawGroundShadow(ctx, 39, 66, 26, 8, 0.48);
-
-    const bob = Math.sin(phase) * 1.4;
+    drawGroundShadow(ctx, 42, 71, 29, 9, 0.54);
+    const bob = Math.sin(phase) * 1.5;
     ctx.translate(0, bob);
 
-    // Steed body
-    const steedGrad = ctx.createLinearGradient(18, 36, 58, 60);
-    steedGrad.addColorStop(0, isNecro ? '#3f3f46' : '#e2e8f0');
-    steedGrad.addColorStop(1, isNecro ? '#18181b' : '#94a3b8');
+    // Armored Warhorse / Shadow Nightmare Steed
+    const steedGrad = ctx.createLinearGradient(18, 36, 62, 64);
+    steedGrad.addColorStop(0, isNecro ? '#3f3f4a' : '#eef2f6');
+    steedGrad.addColorStop(1, isNecro ? '#121218' : '#7c8ca1');
     ctx.fillStyle = steedGrad;
-    ctx.strokeStyle = '#14111c';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#0c0912';
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
-    ctx.ellipse(37, 48, 19, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(40, 51, 21, 11, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Caparison barding in player color
+    // Player-colored heraldic barding cloth
     ctx.fillStyle = pc.primary;
     ctx.beginPath();
-    ctx.moveTo(19, 46);
-    ctx.lineTo(54, 46);
-    ctx.lineTo(52, 58);
-    ctx.lineTo(20, 58);
+    ctx.moveTo(20, 48);
+    ctx.lineTo(59, 48);
+    ctx.lineTo(56, 62);
+    ctx.lineTo(21, 62);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
-    // Gold/silver trim on barding
     ctx.strokeStyle = isNecro ? '#4ade80' : '#facc15';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(21, 55);
-    ctx.lineTo(51, 55);
+    ctx.moveTo(22, 58.5);
+    ctx.lineTo(55, 58.5);
     ctx.stroke();
 
     // Steed legs
-    ctx.strokeStyle = isNecro ? '#d6d3d1' : '#334155';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = isNecro ? '#cbd5e1' : '#293548';
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.moveTo(25, 57);
-    ctx.lineTo(22, 66);
-    ctx.moveTo(33, 57);
-    ctx.lineTo(35, 66);
-    ctx.moveTo(46, 57);
-    ctx.lineTo(52, 66);
+    ctx.moveTo(27, 61);
+    ctx.lineTo(23, 71);
+    ctx.moveTo(35, 61);
+    ctx.lineTo(38, 71);
+    ctx.moveTo(50, 61);
+    ctx.lineTo(57, 71);
     ctx.stroke();
 
-    // Steed head & neck
+    // Steed neck & armored head
     ctx.fillStyle = steedGrad;
-    ctx.strokeStyle = '#14111c';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = '#0c0912';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(48, 44);
-    ctx.lineTo(58, 28);
-    ctx.lineTo(68, 34);
-    ctx.lineTo(63, 41);
-    ctx.lineTo(54, 48);
+    ctx.moveTo(51, 47);
+    ctx.lineTo(62, 29);
+    ctx.lineTo(73, 36);
+    ctx.lineTo(68, 44);
+    ctx.lineTo(58, 51);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Hero cloak flowing behind
+    // Billowing hero cloak
     ctx.fillStyle = pc.dark;
     ctx.beginPath();
-    ctx.moveTo(33, 28);
-    ctx.quadraticCurveTo(14, 34, 10, 48);
-    ctx.lineTo(26, 48);
+    ctx.moveTo(35, 29);
+    ctx.quadraticCurveTo(13, 35, 9, 52);
+    ctx.lineTo(28, 52);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Hero torso armor
-    ctx.fillStyle = isNecro ? '#3b0764' : '#e2e8f0';
-    ctx.beginPath();
-    ctx.roundRect(29, 27, 15, 20, 4);
+    // Sculpted armored hero torso & helm
+    ctx.fillStyle = isNecro ? '#2e1065' : '#e2e8f0';
+    drawRoundedRectPath(ctx, 31, 28, 17, 22, 5);
     ctx.fill();
     ctx.stroke();
-
-    // Hero helmet / cowl
-    ctx.fillStyle = isNecro ? '#18181b' : '#f8fafc';
+    ctx.fillStyle = isNecro ? '#14141c' : '#f8fafc';
     ctx.beginPath();
-    ctx.arc(37, 22, 7.2, 0, Math.PI * 2);
+    ctx.arc(40, 22, 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = isNecro ? '#4ade80' : '#facc15';
     ctx.beginPath();
-    ctx.arc(40, 22, 1.8, 0, Math.PI * 2);
+    ctx.arc(43, 22, 2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Raised faction player banner
-    drawWavingPennant(ctx, 24, 38, color, 0.95, phase);
+    // Raised waving faction banner
+    drawWavingPennant(ctx, 25, 40, color, 1.0, phase);
   }
 
   ctx.restore();
@@ -2061,7 +2573,7 @@ function renderHeroMapCanvas(
 }
 
 // -----------------------------------------------------------------------------
-// Adventure Map Objects (Towns, Mines, Dwellings, Treasures, Portals, etc.)
+// Hand-Inked Dark-Fantasy Adventure Map Objects
 // -----------------------------------------------------------------------------
 
 function renderMapObjectCanvas(
@@ -2071,186 +2583,188 @@ function renderMapObjectCanvas(
   ownerColor?: PlayerColor,
 ): HTMLCanvasElement {
   const isTown = type === 'town';
-  const W = isTown ? 148 : 84;
-  const H = isTown ? 116 : 84;
+  const W = isTown ? 156 : 88;
+  const H = isTown ? 124 : 88;
   const { canvas, ctx } = createHiDpiCanvas(W, H, 2);
-  const ink = '#14111c';
+  const ink = '#0c0912';
   ctx.strokeStyle = ink;
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 1.9;
 
   if (type === 'town') {
     const isNecro = faction === 'necropolis';
-    drawGroundShadow(ctx, W / 2, H - 14, 62, 18, 0.5);
+    drawGroundShadow(ctx, W / 2, H - 14, 68, 20, 0.56);
 
-    // Outer defensive curtain wall
-    const wallGrad = ctx.createLinearGradient(20, 46, 128, 96);
-    wallGrad.addColorStop(0, isNecro ? '#524b63' : '#e5e0d5');
-    wallGrad.addColorStop(1, isNecro ? '#241f30' : '#9c9282');
+    // Outer stone wall with inked battlements & buttresses
+    const wallGrad = ctx.createLinearGradient(20, 48, 136, 102);
+    wallGrad.addColorStop(0, isNecro ? '#4e4861' : '#ebe5d8');
+    wallGrad.addColorStop(1, isNecro ? '#1c1829' : '#968b7a');
     ctx.fillStyle = wallGrad;
-    ctx.fillRect(22, 58, 104, 38);
-    ctx.strokeRect(22, 58, 104, 38);
+    ctx.fillRect(22, 62, 112, 40);
+    ctx.strokeRect(22, 62, 112, 40);
+    drawInkHatching(ctx, 24, 66, 108, 34, 8, 0.16);
 
-    // Battlements
-    for (let bx = 22; bx <= 116; bx += 14) {
-      ctx.fillRect(bx, 52, 8, 7);
-      ctx.strokeRect(bx, 52, 8, 7);
+    for (let bx = 22; bx <= 124; bx += 14) {
+      ctx.fillRect(bx, 55, 8, 8);
+      ctx.strokeRect(bx, 55, 8, 8);
     }
 
-    // Flanking towers & spires
-    const towerXs = [24, 52, 96, 124];
+    // Four flanking spires
+    const towerXs = [24, 54, 102, 132];
     for (let i = 0; i < towerXs.length; i++) {
       const tx = towerXs[i];
       const tall = i === 1 || i === 2;
-      const th = tall ? 52 : 40;
-      const ty = 94 - th;
+      const th = tall ? 56 : 42;
+      const ty = 100 - th;
       ctx.fillStyle = wallGrad;
-      ctx.fillRect(tx - 10, ty, 20, th);
-      ctx.strokeRect(tx - 10, ty, 20, th);
+      ctx.fillRect(tx - 11, ty, 22, th);
+      ctx.strokeRect(tx - 11, ty, 22, th);
 
-      // Spire roof
-      ctx.fillStyle = isNecro ? '#3b0764' : '#2563eb';
+      ctx.fillStyle = isNecro ? '#3b0764' : '#1d4ed8';
       ctx.beginPath();
-      ctx.moveTo(tx - 12, ty);
-      ctx.lineTo(tx, ty - (tall ? 26 : 18));
-      ctx.lineTo(tx + 12, ty);
+      ctx.moveTo(tx - 13, ty);
+      ctx.lineTo(tx, ty - (tall ? 28 : 20));
+      ctx.lineTo(tx + 13, ty);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Glowing windows
       ctx.fillStyle = isNecro ? '#4ade80' : '#fef08a';
-      ctx.fillRect(tx - 2.5, ty + 10, 5, 8);
+      ctx.fillRect(tx - 2.5, ty + 10, 5, 9);
     }
 
-    // Central Grand Citadel / Cathedral Keep
-    ctx.fillStyle = isNecro ? '#322b42' : '#f3efe6';
-    ctx.fillRect(58, 30, 32, 66);
-    ctx.strokeRect(58, 30, 32, 66);
+    // Central Grand Citadel / Gothic Ossuary Cathedral
+    ctx.fillStyle = isNecro ? '#2b243b' : '#f5f0e6';
+    ctx.fillRect(60, 30, 36, 72);
+    ctx.strokeRect(60, 30, 36, 72);
     ctx.fillStyle = isNecro ? '#581c87' : '#d97706';
     ctx.beginPath();
-    ctx.moveTo(54, 30);
-    ctx.lineTo(74, 6);
-    ctx.lineTo(94, 30);
+    ctx.moveTo(55, 30);
+    ctx.lineTo(78, 4);
+    ctx.lineTo(101, 30);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Central arched gatehouse
-    ctx.fillStyle = '#181420';
+    // Glowing gothic rose window & arched gate
+    ctx.fillStyle = isNecro ? '#22d3ee' : '#fef08a';
     ctx.beginPath();
-    ctx.arc(74, 80, 11, Math.PI, 0);
-    ctx.lineTo(85, 96);
-    ctx.lineTo(63, 96);
+    ctx.arc(78, 48, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#110d1a';
+    ctx.beginPath();
+    ctx.arc(78, 86, 12, Math.PI, 0);
+    ctx.lineTo(90, 102);
+    ctx.lineTo(66, 102);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Necropolis spectral mist or Castle golden aura
-    const glow = ctx.createRadialGradient(74, 48, 4, 74, 48, 52);
-    glow.addColorStop(0, isNecro ? 'rgba(74, 222, 128, 0.22)' : 'rgba(253, 224, 71, 0.2)');
+    // Atmospheric radiance aura
+    const glow = ctx.createRadialGradient(78, 52, 4, 78, 52, 58);
+    glow.addColorStop(0, isNecro ? 'rgba(52, 211, 153, 0.28)' : 'rgba(253, 224, 71, 0.24)');
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(74, 48, 52, 0, Math.PI * 2);
+    ctx.arc(78, 52, 58, 0, Math.PI * 2);
     ctx.fill();
 
     if (ownerColor) {
-      drawWavingPennant(ctx, 74, 28, ownerColor, 1.05, 0);
+      drawWavingPennant(ctx, 78, 28, ownerColor, 1.1, 0);
     }
     return canvas;
   }
 
-  // Standard 84x84 adventure object
-  drawGroundShadow(ctx, 42, 68, 28, 9, 0.42);
+  // Standard 88x88 hand-inked adventure map object
+  drawGroundShadow(ctx, 44, 72, 30, 10, 0.48);
 
   switch (type) {
     case 'mine': {
       const res: ResourceType = data.resourceType ?? 'gold';
       const meta = RESOURCE_META[res];
       if (res === 'wood') {
-        // Sawmill building + log stack
-        ctx.fillStyle = '#854d0e';
-        ctx.fillRect(16, 36, 48, 28);
-        ctx.strokeRect(16, 36, 48, 28);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(16, 38, 50, 30);
+        ctx.strokeRect(16, 38, 50, 30);
         ctx.fillStyle = '#b45309';
         ctx.beginPath();
-        ctx.moveTo(12, 38);
-        ctx.lineTo(40, 18);
-        ctx.lineTo(68, 38);
+        ctx.moveTo(12, 40);
+        ctx.lineTo(41, 18);
+        ctx.lineTo(70, 40);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Stacked logs
         for (let i = 0; i < 3; i++) {
           ctx.fillStyle = '#d97706';
           ctx.beginPath();
-          ctx.arc(52 + i * 7, 62, 4.5, 0, Math.PI * 2);
+          ctx.arc(54 + i * 7, 66, 4.8, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
       } else if (res === 'mercury') {
-        // Alchemist's Lab dome & bubbling vat
-        ctx.fillStyle = '#64748b';
-        ctx.fillRect(20, 36, 44, 28);
-        ctx.strokeRect(20, 36, 44, 28);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(20, 38, 48, 30);
+        ctx.strokeRect(20, 38, 48, 30);
         ctx.fillStyle = '#94a3b8';
         ctx.beginPath();
-        ctx.arc(42, 36, 22, Math.PI, 0);
+        ctx.arc(44, 38, 24, Math.PI, 0);
         ctx.fill();
         ctx.stroke();
-        // Silver quicksilver pool
         ctx.fillStyle = '#e2e8f0';
         ctx.beginPath();
-        ctx.ellipse(42, 56, 12, 5, 0, 0, Math.PI * 2);
+        ctx.ellipse(44, 59, 13, 5.5, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else {
-        // Rocky mine shaft entrance with glowing veins of Gold/Ore/Sulfur/Crystal/Gems
-        ctx.fillStyle = '#57534e';
+        // Craggy rock hillside + timber-shored mine entrance + ore cart
+        const rock = ctx.createLinearGradient(14, 16, 74, 70);
+        rock.addColorStop(0, '#6b6560');
+        rock.addColorStop(1, '#292524');
+        ctx.fillStyle = rock;
         ctx.beginPath();
-        ctx.moveTo(12, 66);
+        ctx.moveTo(12, 70);
         ctx.lineTo(22, 24);
-        ctx.lineTo(44, 16);
-        ctx.lineTo(64, 26);
-        ctx.lineTo(72, 66);
+        ctx.lineTo(46, 16);
+        ctx.lineTo(68, 26);
+        ctx.lineTo(76, 70);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Timber mine arch
-        ctx.fillStyle = '#18141a';
+
+        ctx.fillStyle = '#0c0a12';
         ctx.beginPath();
-        ctx.arc(42, 50, 13, Math.PI, 0);
-        ctx.lineTo(55, 66);
-        ctx.lineTo(29, 66);
+        ctx.arc(44, 54, 14, Math.PI, 0);
+        ctx.lineTo(58, 70);
+        ctx.lineTo(30, 70);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 4;
         ctx.stroke();
-        // Sparkling ore/gem chunks
+
+        // Glowing ore / gem crystals
         ctx.fillStyle = meta.color;
         ctx.strokeStyle = ink;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.3;
         const pts = [
-          [24, 42],
-          [58, 38],
-          [32, 30],
-          [54, 54],
+          [24, 44],
+          [62, 40],
+          [34, 31],
+          [58, 57],
         ];
         for (const [px, py] of pts) {
           ctx.beginPath();
-          ctx.moveTo(px, py - 5);
-          ctx.lineTo(px + 5, py);
-          ctx.lineTo(px, py + 5);
-          ctx.lineTo(px - 5, py);
+          ctx.moveTo(px, py - 6);
+          ctx.lineTo(px + 5.5, py);
+          ctx.lineTo(px, py + 6);
+          ctx.lineTo(px - 5.5, py);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
         }
       }
-      if (ownerColor) {
-        drawWavingPennant(ctx, 62, 42, ownerColor, 0.85, 0);
-      }
+      if (ownerColor) drawWavingPennant(ctx, 66, 44, ownerColor, 0.9, 0);
       break;
     }
 
@@ -2267,116 +2781,128 @@ function renderMapObjectCanvas(
           data.creatureId.includes('knight') ||
           data.creatureId.includes('bone_dragon') ||
           data.creatureId.includes('ghost_dragon'));
-      ctx.fillStyle = isNecroDwelling ? '#3b334a' : '#d6cfc2';
-      ctx.fillRect(18, 34, 48, 32);
-      ctx.strokeRect(18, 34, 48, 32);
-      ctx.fillStyle = isNecroDwelling ? '#581c87' : '#1d4ed8';
+
+      // Concept-art Gothic Mausoleum (Necropolis) vs Alpine Guardhouse (Castle)
+      ctx.fillStyle = isNecroDwelling ? '#333742' : '#ded6c8';
+      ctx.fillRect(18, 36, 52, 34);
+      ctx.strokeRect(18, 36, 52, 34);
+      ctx.fillStyle = isNecroDwelling ? '#1e293b' : '#1d4ed8';
       ctx.beginPath();
-      ctx.moveTo(14, 34);
-      ctx.lineTo(42, 14);
-      ctx.lineTo(70, 34);
+      ctx.moveTo(13, 36);
+      ctx.lineTo(44, 14);
+      ctx.lineTo(75, 36);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = isNecroDwelling ? '#4ade80' : '#f59e0b';
+      ctx.fillStyle = isNecroDwelling ? '#34d399' : '#facc15';
       ctx.beginPath();
-      ctx.arc(42, 50, 8, Math.PI, 0);
-      ctx.lineTo(50, 66);
-      ctx.lineTo(34, 66);
+      ctx.arc(44, 52, 9, Math.PI, 0);
+      ctx.lineTo(53, 70);
+      ctx.lineTo(35, 70);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      if (ownerColor) {
-        drawWavingPennant(ctx, 64, 42, ownerColor, 0.85, 0);
-      }
+      if (ownerColor) drawWavingPennant(ctx, 68, 44, ownerColor, 0.88, 0);
       break;
     }
 
     case 'treasure_chest':
     case 'sea_chest': {
-      const chestGrad = ctx.createLinearGradient(22, 34, 62, 64);
+      // Concept-art iron-bound treasure chest overflowing with gold coins!
+      const chestGrad = ctx.createLinearGradient(20, 34, 66, 68);
       chestGrad.addColorStop(0, '#b45309');
-      chestGrad.addColorStop(1, '#5c2808');
+      chestGrad.addColorStop(1, '#451a03');
       ctx.fillStyle = chestGrad;
-      drawRoundedRectPath(ctx, 20, 36, 44, 28, 6);
+      drawRoundedRectPath(ctx, 18, 36, 46, 30, 6);
       ctx.fill();
       ctx.stroke();
-      // Gold bands & lock clasp
+
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(28, 36, 5, 28);
-      ctx.fillRect(51, 36, 5, 28);
-      ctx.fillRect(20, 46, 44, 4);
-      ctx.fillRect(38, 43, 8, 10);
-      ctx.strokeRect(38, 43, 8, 10);
-      // Warm treasure glint
-      const glint = ctx.createRadialGradient(42, 36, 2, 42, 36, 18);
-      glint.addColorStop(0, 'rgba(254, 240, 138, 0.8)');
+      ctx.fillRect(26, 36, 5.5, 30);
+      ctx.fillRect(52, 36, 5.5, 30);
+      ctx.fillRect(18, 47, 46, 4.5);
+      ctx.fillRect(37, 44, 9, 11);
+      ctx.strokeRect(37, 44, 9, 11);
+
+      // Spilled gleaming gold coin heap beside chest
+      for (const [cx, cy] of [
+        [62, 65],
+        [68, 67],
+        [57, 68],
+        [64, 61],
+      ]) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 5.5, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      const glint = ctx.createRadialGradient(42, 36, 2, 42, 36, 22);
+      glint.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
       glint.addColorStop(1, 'rgba(254, 240, 138, 0)');
       ctx.fillStyle = glint;
       ctx.beginPath();
-      ctx.arc(42, 36, 18, 0, Math.PI * 2);
+      ctx.arc(42, 36, 22, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'resource_pile': {
       const res: ResourceType = data.resourceType ?? 'gold';
-      drawResourceIconShape(ctx, res, 42, 46, 1.35);
+      drawResourceIconShape(ctx, res, 44, 48, 1.45);
       break;
     }
 
     case 'artifact': {
-      // Glowing floating magical relic on stone pedestal
-      const glow = ctx.createRadialGradient(42, 38, 3, 42, 38, 28);
-      glow.addColorStop(0, 'rgba(168, 85, 247, 0.72)');
-      glow.addColorStop(0.6, 'rgba(56, 189, 248, 0.35)');
+      const glow = ctx.createRadialGradient(44, 40, 3, 44, 40, 32);
+      glow.addColorStop(0, 'rgba(168, 85, 247, 0.8)');
+      glow.addColorStop(0.55, 'rgba(56, 189, 248, 0.38)');
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(42, 38, 28, 0, Math.PI * 2);
+      ctx.arc(44, 40, 32, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.moveTo(42, 18);
-      ctx.lineTo(54, 38);
-      ctx.lineTo(42, 58);
-      ctx.lineTo(30, 38);
+      ctx.moveTo(44, 18);
+      ctx.lineTo(58, 40);
+      ctx.lineTo(44, 62);
+      ctx.lineTo(30, 40);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#fef9c3';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(42, 38, 5, 0, Math.PI * 2);
+      ctx.arc(44, 40, 5.5, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'obelisk': {
-      // Tall ancient carved monolith with glowing runes
-      const grad = ctx.createLinearGradient(32, 12, 52, 68);
+      const grad = ctx.createLinearGradient(32, 12, 56, 72);
       grad.addColorStop(0, '#94a3b8');
-      grad.addColorStop(1, '#334155');
+      grad.addColorStop(1, '#263042');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(31, 66);
-      ctx.lineTo(35, 20);
-      ctx.lineTo(42, 10);
-      ctx.lineTo(49, 20);
-      ctx.lineTo(53, 66);
+      ctx.moveTo(31, 70);
+      ctx.lineTo(36, 20);
+      ctx.lineTo(44, 9);
+      ctx.lineTo(52, 20);
+      ctx.lineTo(57, 70);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Glowing turquoise runes
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(42, 24);
-      ctx.lineTo(42, 54);
-      ctx.moveTo(37, 32);
-      ctx.lineTo(47, 32);
-      ctx.moveTo(37, 44);
-      ctx.lineTo(47, 44);
+      ctx.moveTo(44, 24);
+      ctx.lineTo(44, 58);
+      ctx.moveTo(38, 33);
+      ctx.lineTo(50, 33);
+      ctx.moveTo(38, 46);
+      ctx.lineTo(50, 46);
       ctx.stroke();
       break;
     }
@@ -2390,176 +2916,110 @@ function renderMapObjectCanvas(
           : type === 'monolith_one_way_in'
             ? '#38bdf8'
             : '#f59e0b';
-      // Stone portal arch
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 8;
       ctx.beginPath();
-      ctx.arc(42, 42, 22, 0, Math.PI * 2);
+      ctx.arc(44, 44, 23, 0, Math.PI * 2);
       ctx.stroke();
-      // Swirling vortex energy
-      const vGrad = ctx.createRadialGradient(42, 42, 2, 42, 42, 20);
+      const vGrad = ctx.createRadialGradient(44, 44, 2, 44, 44, 21);
       vGrad.addColorStop(0, '#ffffff');
-      vGrad.addColorStop(0.5, portalColor);
-      vGrad.addColorStop(1, '#0f172a');
+      vGrad.addColorStop(0.45, portalColor);
+      vGrad.addColorStop(1, '#0b1020');
       ctx.fillStyle = vGrad;
       ctx.beginPath();
-      ctx.arc(42, 42, 18, 0, Math.PI * 2);
+      ctx.arc(44, 44, 19, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case 'subterranean_gate': {
-      // Cavernous stone stairway portal descending underground
       ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.moveTo(12, 66);
+      ctx.moveTo(12, 70);
       ctx.lineTo(22, 22);
-      ctx.lineTo(62, 22);
-      ctx.lineTo(72, 66);
+      ctx.lineTo(66, 22);
+      ctx.lineTo(76, 70);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#09090b';
+      ctx.fillStyle = '#080810';
       ctx.beginPath();
-      ctx.arc(42, 48, 17, Math.PI, 0);
-      ctx.lineTo(59, 66);
-      ctx.lineTo(25, 66);
+      ctx.arc(44, 50, 18, Math.PI, 0);
+      ctx.lineTo(62, 70);
+      ctx.lineTo(26, 70);
       ctx.closePath();
       ctx.fill();
-      // Descending illuminated steps
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = `rgba(148, 163, 184, ${0.65 - i * 0.14})`;
-        ctx.fillRect(30 + i * 2, 52 + i * 4, 24 - i * 4, 3);
+        ctx.fillStyle = `rgba(148, 163, 184, ${0.68 - i * 0.14})`;
+        ctx.fillRect(31 + i * 2, 54 + i * 4, 26 - i * 4, 3);
       }
-      break;
-    }
-
-    case 'shipyard': {
-      // Wooden dock pier + half-built ship crane
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(14, 48, 56, 12);
-      ctx.strokeRect(14, 48, 56, 12);
-      ctx.fillStyle = '#92400e';
-      ctx.fillRect(20, 26, 26, 22);
-      ctx.strokeRect(20, 26, 26, 22);
-      ctx.fillStyle = '#1d4ed8';
-      ctx.beginPath();
-      ctx.moveTo(16, 26);
-      ctx.lineTo(33, 14);
-      ctx.lineTo(50, 26);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      if (ownerColor) drawWavingPennant(ctx, 56, 48, ownerColor, 0.85, 0);
-      break;
-    }
-
-    case 'whirlpool': {
-      for (let r = 24; r >= 6; r -= 6) {
-        ctx.strokeStyle = r % 12 === 0 ? '#bae6fd' : '#38bdf8';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(42, 44, r, 0, Math.PI * 1.55);
-        ctx.stroke();
-      }
-      break;
-    }
-
-    case 'windmill': {
-      ctx.fillStyle = '#d6cfc2';
-      ctx.beginPath();
-      ctx.moveTo(30, 66);
-      ctx.lineTo(35, 24);
-      ctx.lineTo(49, 24);
-      ctx.lineTo(54, 66);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Rotating sail blades
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(20, 16);
-      ctx.lineTo(64, 46);
-      ctx.moveTo(64, 16);
-      ctx.lineTo(20, 46);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
-      ctx.fillRect(18, 16, 10, 12);
-      ctx.fillRect(56, 36, 10, 12);
-      break;
-    }
-
-    case 'water_wheel': {
-      ctx.fillStyle = '#92400e';
-      ctx.fillRect(16, 34, 34, 30);
-      ctx.strokeRect(16, 34, 34, 30);
-      ctx.strokeStyle = '#b45309';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(54, 50, 14, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(40, 50);
-      ctx.lineTo(68, 50);
-      ctx.moveTo(54, 36);
-      ctx.lineTo(54, 64);
-      ctx.stroke();
       break;
     }
 
     case 'shrine_1':
     case 'shrine_2':
-    case 'shrine_3': {
-      const shrineColor =
-        type === 'shrine_1' ? '#38bdf8' : type === 'shrine_2' ? '#a855f7' : '#facc15';
-      // Marble temple pillars
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(20, 58, 44, 8);
-      ctx.fillRect(24, 30, 6, 28);
-      ctx.fillRect(54, 30, 6, 28);
+    case 'shrine_3':
+    case 'fountain_of_youth':
+    case 'magic_well': {
+      // Concept-art glowing emerald/cyan magical fountain / shrine!
+      const glowCol =
+        type === 'shrine_3'
+          ? '#facc15'
+          : type === 'shrine_2'
+            ? '#a855f7'
+            : type === 'magic_well'
+              ? '#38bdf8'
+              : '#34d399';
+      const aura = ctx.createRadialGradient(44, 46, 4, 44, 46, 34);
+      aura.addColorStop(0, `${glowCol}bb`);
+      aura.addColorStop(0.55, `${glowCol}33`);
+      aura.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.moveTo(16, 30);
-      ctx.lineTo(42, 16);
-      ctx.lineTo(68, 30);
-      ctx.closePath();
+      ctx.arc(44, 46, 34, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Carved stone circular basin
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.ellipse(44, 58, 24, 12, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Floating spell crystal
-      ctx.fillStyle = shrineColor;
+      ctx.fillStyle = glowCol;
       ctx.beginPath();
-      ctx.moveTo(42, 30);
-      ctx.lineTo(49, 43);
-      ctx.lineTo(42, 54);
-      ctx.lineTo(35, 43);
+      ctx.ellipse(44, 55, 17, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rising magical spire flame
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(44, 20);
+      ctx.quadraticCurveTo(54, 42, 44, 56);
+      ctx.quadraticCurveTo(34, 42, 44, 20);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
       break;
     }
 
     case 'dragon_utopia':
     case 'creature_bank': {
-      // Grand golden domed vault with dragon wings motif
-      const dome = ctx.createLinearGradient(16, 16, 68, 66);
+      const dome = ctx.createLinearGradient(16, 16, 72, 70);
       dome.addColorStop(0, '#fde047');
       dome.addColorStop(0.5, '#d97706');
       dome.addColorStop(1, '#78350f');
       ctx.fillStyle = dome;
       ctx.beginPath();
-      ctx.arc(42, 46, 26, Math.PI, 0);
-      ctx.lineTo(68, 66);
-      ctx.lineTo(16, 66);
+      ctx.arc(44, 48, 28, Math.PI, 0);
+      ctx.lineTo(72, 70);
+      ctx.lineTo(16, 70);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Vault door
-      ctx.fillStyle = '#1e1b2e';
+      ctx.fillStyle = '#181426';
       ctx.beginPath();
-      ctx.arc(42, 54, 10, Math.PI, 0);
-      ctx.lineTo(52, 66);
-      ctx.lineTo(32, 66);
+      ctx.arc(44, 56, 11, Math.PI, 0);
+      ctx.lineTo(55, 70);
+      ctx.lineTo(33, 70);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -2573,52 +3033,118 @@ function renderMapObjectCanvas(
       if (type === 'keymaster_tent') {
         ctx.fillStyle = hex;
         ctx.beginPath();
-        ctx.moveTo(16, 66);
-        ctx.lineTo(42, 16);
-        ctx.lineTo(68, 66);
+        ctx.moveTo(16, 70);
+        ctx.lineTo(44, 16);
+        ctx.lineTo(72, 70);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#18181b';
+        ctx.fillStyle = '#14141c';
         ctx.beginPath();
-        ctx.moveTo(34, 66);
-        ctx.lineTo(42, 44);
-        ctx.lineTo(50, 66);
+        ctx.moveTo(35, 70);
+        ctx.lineTo(44, 46);
+        ctx.lineTo(53, 70);
         ctx.closePath();
         ctx.fill();
       } else {
-        // Ornate colored barrier gate
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(14, 24, 12, 42);
-        ctx.fillRect(58, 24, 12, 42);
-        ctx.strokeRect(14, 24, 12, 42);
-        ctx.strokeRect(58, 24, 12, 42);
+        // Gothic arched border gate with twin glowing braziers!
+        ctx.fillStyle = '#3f4756';
+        ctx.fillRect(14, 24, 12, 46);
+        ctx.fillRect(62, 24, 12, 46);
+        ctx.strokeRect(14, 24, 12, 46);
+        ctx.strokeRect(62, 24, 12, 46);
         ctx.fillStyle = hex;
-        ctx.fillRect(26, 30, 32, 26);
-        ctx.strokeRect(26, 30, 32, 26);
+        ctx.fillRect(26, 30, 36, 28);
+        ctx.strokeRect(26, 30, 36, 28);
         ctx.fillStyle = '#fef08a';
         ctx.beginPath();
-        ctx.arc(42, 43, 5, 0, Math.PI * 2);
+        ctx.arc(44, 44, 5.5, 0, Math.PI * 2);
         ctx.fill();
       }
+      break;
+    }
+
+    case 'shipyard': {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(14, 50, 60, 13);
+      ctx.strokeRect(14, 50, 60, 13);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(20, 26, 28, 24);
+      ctx.strokeRect(20, 26, 28, 24);
+      ctx.fillStyle = '#1d4ed8';
+      ctx.beginPath();
+      ctx.moveTo(16, 26);
+      ctx.lineTo(34, 13);
+      ctx.lineTo(52, 26);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (ownerColor) drawWavingPennant(ctx, 60, 50, ownerColor, 0.88, 0);
+      break;
+    }
+
+    case 'whirlpool': {
+      for (let r = 26; r >= 6; r -= 6) {
+        ctx.strokeStyle = r % 12 === 0 ? '#bae6fd' : '#38bdf8';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(44, 46, r, 0, Math.PI * 1.55);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'windmill': {
+      ctx.fillStyle = '#d6cfc2';
+      ctx.beginPath();
+      ctx.moveTo(31, 70);
+      ctx.lineTo(36, 24);
+      ctx.lineTo(52, 24);
+      ctx.lineTo(57, 70);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(20, 16);
+      ctx.lineTo(68, 48);
+      ctx.moveTo(68, 16);
+      ctx.lineTo(20, 48);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(254, 249, 195, 0.9)';
+      ctx.fillRect(18, 16, 11, 13);
+      ctx.fillRect(59, 37, 11, 13);
+      break;
+    }
+
+    case 'water_wheel': {
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(16, 36, 36, 32);
+      ctx.strokeRect(16, 36, 36, 32);
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.arc(57, 52, 15, 0, Math.PI * 2);
+      ctx.stroke();
       break;
     }
 
     case 'boat': {
       ctx.fillStyle = '#92400e';
       ctx.beginPath();
-      ctx.moveTo(16, 48);
-      ctx.lineTo(68, 48);
-      ctx.quadraticCurveTo(58, 62, 42, 62);
-      ctx.quadraticCurveTo(24, 62, 16, 48);
+      ctx.moveTo(16, 50);
+      ctx.lineTo(72, 50);
+      ctx.quadraticCurveTo(60, 66, 44, 66);
+      ctx.quadraticCurveTo(26, 66, 16, 50);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#f8fafc';
       ctx.beginPath();
-      ctx.moveTo(42, 18);
-      ctx.lineTo(58, 42);
-      ctx.lineTo(42, 44);
+      ctx.moveTo(44, 18);
+      ctx.lineTo(61, 44);
+      ctx.lineTo(44, 46);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -2627,12 +3153,11 @@ function renderMapObjectCanvas(
 
     case 'neutral_stack': {
       const spec = getCreatureVisualSpec(data.creatureId ?? 'pikeman');
-      drawCreatureIllustration(ctx, spec, 42, 70, spec.size === 2 ? 0.62 : 0.72);
+      drawCreatureIllustration(ctx, spec, 44, 74, spec.size === 2 ? 0.48 : 0.56);
       break;
     }
 
     default: {
-      // Rich stylized fantasy landmark (Witch Hut, Learning Stone, Garrison, Tavern, Stables, Arena, etc.)
       const accentMap: Partial<Record<MapObjectType, string>> = {
         witch_hut: '#9333ea',
         learning_stone: '#38bdf8',
@@ -2640,10 +3165,8 @@ function renderMapObjectCanvas(
         tavern: '#d97706',
         trading_post: '#eab308',
         campfire: '#f97316',
-        magic_well: '#60a5fa',
         stables: '#b45309',
         temple: '#f8fafc',
-        fountain_of_youth: '#22d3ee',
         arena: '#dc2626',
         mercenary_camp: '#b91c1c',
         marletto_tower: '#475569',
@@ -2658,39 +3181,38 @@ function renderMapObjectCanvas(
 
       if (type === 'campfire') {
         ctx.fillStyle = '#78350f';
-        ctx.fillRect(26, 56, 32, 7);
-        const flame = ctx.createRadialGradient(42, 48, 2, 42, 48, 18);
+        ctx.fillRect(26, 58, 36, 8);
+        const flame = ctx.createRadialGradient(44, 50, 2, 44, 50, 20);
         flame.addColorStop(0, '#fef08a');
         flame.addColorStop(0.5, '#f97316');
         flame.addColorStop(1, 'rgba(239, 68, 68, 0)');
         ctx.fillStyle = flame;
         ctx.beginPath();
-        ctx.arc(42, 46, 18, 0, Math.PI * 2);
+        ctx.arc(44, 48, 20, 0, Math.PI * 2);
         ctx.fill();
       } else if (type === 'grail_dig_site') {
         ctx.fillStyle = '#3b2416';
         ctx.beginPath();
-        ctx.ellipse(42, 54, 22, 11, 0, 0, Math.PI * 2);
+        ctx.ellipse(44, 58, 24, 12, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#78350f';
         ctx.lineWidth = 3;
         ctx.stroke();
       } else {
-        // Ornate pavilion / monument
-        ctx.fillStyle = '#cbd5e1';
-        ctx.fillRect(22, 36, 40, 28);
-        ctx.strokeRect(22, 36, 40, 28);
+        ctx.fillStyle = '#d4cec2';
+        ctx.fillRect(22, 38, 44, 30);
+        ctx.strokeRect(22, 38, 44, 30);
         ctx.fillStyle = col;
         ctx.beginPath();
-        ctx.moveTo(16, 36);
-        ctx.lineTo(42, 16);
-        ctx.lineTo(68, 36);
+        ctx.moveTo(16, 38);
+        ctx.lineTo(44, 16);
+        ctx.lineTo(72, 38);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#18181b';
-        ctx.fillRect(36, 48, 12, 16);
-        if (ownerColor) drawWavingPennant(ctx, 60, 42, ownerColor, 0.8, 0);
+        ctx.fillStyle = '#14141c';
+        ctx.fillRect(37, 50, 14, 18);
+        if (ownerColor) drawWavingPennant(ctx, 64, 44, ownerColor, 0.85, 0);
       }
       break;
     }
@@ -2700,7 +3222,7 @@ function renderMapObjectCanvas(
 }
 
 // -----------------------------------------------------------------------------
-// Resource, Spell, Artifact, Building, Hero & Skill Portrait / Icon Helpers
+// Resource, Spell, Artifact, Building, Hero & Skill Fallback Portrait/Icon Renderers
 // -----------------------------------------------------------------------------
 
 function drawResourceIconShape(
@@ -2713,12 +3235,11 @@ function drawResourceIconShape(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-  ctx.strokeStyle = '#17121c';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#120e18';
+  ctx.lineWidth = 1.65;
 
   switch (resource) {
     case 'gold': {
-      // Stack of gleaming stamped gold coins
       const coins = [
         [-8, 6],
         [8, 6],
@@ -2741,7 +3262,6 @@ function drawResourceIconShape(
       break;
     }
     case 'wood': {
-      // Crossed lumber logs with woodgrain ends
       const logs = [
         [-9, 6],
         [0, 6],
@@ -2764,7 +3284,6 @@ function drawResourceIconShape(
       break;
     }
     case 'ore': {
-      // Faceted iron ore chunk with metallic sheen
       const g = ctx.createLinearGradient(-14, -14, 14, 14);
       g.addColorStop(0, '#cbd5e1');
       g.addColorStop(0.5, '#64748b');
@@ -2783,7 +3302,6 @@ function drawResourceIconShape(
       break;
     }
     case 'mercury': {
-      // Alchemical glass flask with shimmering liquid silver
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
       ctx.arc(0, 4, 11, 0, Math.PI * 2);
@@ -2799,7 +3317,6 @@ function drawResourceIconShape(
       break;
     }
     case 'sulfur': {
-      // Bright volcanic sulfur brimstone mound
       const g = ctx.createRadialGradient(-3, -4, 2, 0, 2, 16);
       g.addColorStop(0, '#fef08a');
       g.addColorStop(0.6, '#eab308');
@@ -2817,7 +3334,6 @@ function drawResourceIconShape(
       break;
     }
     case 'crystal': {
-      // Twin ruby crystal spires
       const spires = [
         { x: -5, y: 12, w: 6, h: 24, a: -0.22 },
         { x: 5, y: 12, w: 5.5, h: 20, a: 0.25 },
@@ -2845,7 +3361,6 @@ function drawResourceIconShape(
       break;
     }
     case 'gems': {
-      // Faceted sapphire / emerald / diamond trio
       const gemColors = ['#38bdf8', '#a855f7', '#34d399'];
       const pos = [
         [-7, 4],
@@ -2863,7 +3378,7 @@ function drawResourceIconShape(
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillStyle = 'rgba(255,255,255,0.68)';
         ctx.beginPath();
         ctx.moveTo(gx, gy - 6);
         ctx.lineTo(gx + 3, gy - 1);
@@ -2881,12 +3396,12 @@ function inferSpellSchool(spellId: SpellId): SpellSchool {
   const air: string[] = [
     'haste', 'magic_arrow', 'view_air', 'disrupting_ray', 'fortune',
     'lightning_bolt', 'precision', 'air_shield', 'destroy_undead',
-    'chain_lightning', 'counterstrike', 'dimension_door', 'fly',
+    'chain_lightning', 'counterstrike', 'dimension_door', 'fly', 'disguise',
   ];
   const earth: string[] = [
     'shield', 'slow', 'stone_skin', 'view_earth', 'death_ripple',
     'quicksand', 'animate_dead', 'anti_magic', 'earthquake', 'force_field',
-    'meteor_shower', 'resurrection', 'sorrow', 'town_portal', 'implosion',
+    'meteor_shower', 'resurrection', 'sorrow', 'town_portal', 'implosion', 'visions',
   ];
   const fire: string[] = [
     'bloodlust', 'curse', 'blind', 'fire_wall', 'fireball', 'land_mine',
@@ -2920,7 +3435,6 @@ function renderHeroPortraitCanvas(
   const c1 = palette?.[1] ?? (inferredNecro ? '#4ade80' : '#d4af37');
   const c2 = palette?.[2] ?? (inferredNecro ? '#0f172a' : '#78350f');
 
-  // Atmospheric painterly portrait backdrop
   const bg = ctx.createRadialGradient(48, 34, 8, 48, 48, 66);
   bg.addColorStop(0, shadeHex(c0, 22));
   bg.addColorStop(0.65, c0);
@@ -2928,20 +3442,18 @@ function renderHeroPortraitCanvas(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  // Subtle rim halo
   const rim = ctx.createRadialGradient(48, 40, 12, 48, 40, 42);
-  rim.addColorStop(0, `${c1}40`);
+  rim.addColorStop(0, `${c1}44`);
   rim.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = rim;
   ctx.fillRect(0, 0, S, S);
 
-  // Armored shoulders / cloak
   const armorGrad = ctx.createLinearGradient(16, 56, 80, 96);
   armorGrad.addColorStop(0, inferredNecro ? '#3f3f46' : '#cbd5e1');
   armorGrad.addColorStop(0.5, c2);
-  armorGrad.addColorStop(1, '#18181b');
+  armorGrad.addColorStop(1, '#14141c');
   ctx.fillStyle = armorGrad;
-  ctx.strokeStyle = '#120e18';
+  ctx.strokeStyle = '#0d0a12';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(8, 96);
@@ -2951,7 +3463,6 @@ function renderHeroPortraitCanvas(
   ctx.fill();
   ctx.stroke();
 
-  // Pauldron trim
   ctx.strokeStyle = c1;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
@@ -2959,7 +3470,6 @@ function renderHeroPortraitCanvas(
   ctx.quadraticCurveTo(48, 80, 74, 72);
   ctx.stroke();
 
-  // Neck & head
   const isSkeletalHero = lower.includes('sandro') || lower.includes('clavius') || lower.includes('straker');
   const skinColor = isSkeletalHero
     ? '#e7e5e4'
@@ -2970,7 +3480,7 @@ function renderHeroPortraitCanvas(
         : '#d9a47e';
 
   ctx.fillStyle = skinColor;
-  ctx.strokeStyle = '#120e18';
+  ctx.strokeStyle = '#0d0a12';
   ctx.lineWidth = 1.8;
   ctx.fillRect(41, 52, 14, 14);
   ctx.beginPath();
@@ -2978,14 +3488,12 @@ function renderHeroPortraitCanvas(
   ctx.fill();
   ctx.stroke();
 
-  // Hair / Helm / Hood based on hero archetype
   const hairPalette = inferredNecro
     ? ['#18181b', '#e2e8f0', '#581c87']
     : ['#451a03', '#b45309', '#f59e0b', '#1c1917'];
   const hairColor = hairPalette[h % hairPalette.length];
 
   if (inferredNecro && (h % 2 === 0 || isSkeletalHero)) {
-    // Gothic hood / horned crown
     ctx.fillStyle = c0;
     ctx.beginPath();
     ctx.arc(48, 40, 21, Math.PI * 0.92, Math.PI * 0.08);
@@ -2999,7 +3507,6 @@ function renderHeroPortraitCanvas(
     ctx.fill();
     ctx.stroke();
   } else {
-    // Regal hair / circlet
     ctx.fillStyle = hairColor;
     ctx.beginPath();
     ctx.arc(48, 36, 17, Math.PI, 0);
@@ -3012,46 +3519,25 @@ function renderHeroPortraitCanvas(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
-    // Circlet / helm band
     ctx.fillStyle = c1;
     ctx.fillRect(32, 26, 32, 4.5);
     ctx.strokeRect(32, 26, 32, 4.5);
   }
 
-  // Expressive eyes
   ctx.fillStyle = isSkeletalHero ? '#4ade80' : inferredNecro ? '#ef4444' : '#1e293b';
   ctx.beginPath();
   ctx.arc(42, 41, 2.3, 0, Math.PI * 2);
   ctx.arc(54, 41, 2.3, 0, Math.PI * 2);
   ctx.fill();
-  // Eye catchlights
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(42.8, 40.3, 0.8, 0, Math.PI * 2);
   ctx.arc(54.8, 40.3, 0.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Brow & mouth / jaw
-  ctx.strokeStyle = '#18181b';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(38, 36);
-  ctx.lineTo(45, 37.5);
-  ctx.moveTo(58, 36);
-  ctx.lineTo(51, 37.5);
-  ctx.moveTo(43, 51);
-  ctx.quadraticCurveTo(48, 53, 53, 51);
-  ctx.stroke();
-
-  // Ornate golden/gothic portrait frame
   ctx.strokeStyle = c1;
   ctx.lineWidth = 3;
   ctx.strokeRect(1.5, 1.5, S - 3, S - 3);
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(4, 4, S - 8, S - 8);
-
   return canvas;
 }
 
@@ -3074,7 +3560,7 @@ function renderCreaturePortraitCanvas(creatureId: string): HTMLCanvasElement {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  drawCreatureIllustration(ctx, spec, 48, 86, spec.size === 2 ? 0.64 : 0.78);
+  drawCreatureIllustration(ctx, spec, 48, 86, spec.size === 2 ? 0.5 : 0.62);
 
   ctx.strokeStyle = spec.upgraded ? '#facc15' : '#64748b';
   ctx.lineWidth = 2.8;
@@ -3111,7 +3597,6 @@ function renderArtifactIconCanvas(
   const metal = h % 2 === 0 ? '#facc15' : '#e2e8f0';
   const gem = glowColor;
 
-  // Draw distinct silhouette per slotType
   if (slotType === 'weapon') {
     ctx.fillStyle = '#e2e8f0';
     ctx.beginPath();
@@ -3217,7 +3702,6 @@ function renderArtifactIconCanvas(
     ctx.fill();
     ctx.stroke();
   } else {
-    // Tome / Orb / Relic
     ctx.fillStyle = gem;
     ctx.beginPath();
     ctx.arc(32, 32, 16, 0, Math.PI * 2);
@@ -3248,20 +3732,17 @@ function renderSpellIconCanvas(spellId: SpellId, school?: SpellSchool): HTMLCanv
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  // Arcane rune ring
   ctx.strokeStyle = `${meta.color}aa`;
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.arc(32, 32, 21, 0, Math.PI * 2);
   ctx.stroke();
 
-  // School & spell glyph
   ctx.strokeStyle = '#ffffff';
   ctx.fillStyle = meta.color;
   ctx.lineWidth = 2.4;
 
   if (sc === 'fire') {
-    // Stylized flame / starburst
     ctx.beginPath();
     ctx.moveTo(32, 12);
     ctx.quadraticCurveTo(48, 28, 42, 46);
@@ -3275,7 +3756,6 @@ function renderSpellIconCanvas(spellId: SpellId, school?: SpellSchool): HTMLCanv
     ctx.arc(32, 38, 6, 0, Math.PI * 2);
     ctx.fill();
   } else if (sc === 'air') {
-    // Jagged lightning / gale glyph
     ctx.beginPath();
     ctx.moveTo(36, 12);
     ctx.lineTo(22, 34);
@@ -3287,7 +3767,6 @@ function renderSpellIconCanvas(spellId: SpellId, school?: SpellSchool): HTMLCanv
     ctx.fill();
     ctx.stroke();
   } else if (sc === 'earth') {
-    // Hex crystal / mountain rune
     ctx.beginPath();
     ctx.moveTo(32, 13);
     ctx.lineTo(48, 46);
@@ -3300,7 +3779,6 @@ function renderSpellIconCanvas(spellId: SpellId, school?: SpellSchool): HTMLCanv
     ctx.arc(32, 36, 4.5, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Water droplet / wave star
     ctx.beginPath();
     ctx.moveTo(32, 12);
     ctx.bezierCurveTo(46, 28, 48, 48, 32, 50);
@@ -3347,7 +3825,6 @@ function renderBuildingIconCanvas(buildingId: BuildingId, faction: FactionId = '
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Glowing arcane orb proportional to guild tier
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
     ctx.arc(36, 12, 3 + level * 0.6, 0, Math.PI * 2);
@@ -3388,7 +3865,6 @@ function renderBuildingIconCanvas(buildingId: BuildingId, faction: FactionId = '
       ctx.stroke();
     }
   } else {
-    // Classic fantasy hall / dwelling silhouette
     ctx.fillStyle = wallColor;
     ctx.fillRect(16, 32, 40, 30);
     ctx.strokeRect(16, 32, 40, 30);
@@ -3423,7 +3899,6 @@ function renderSecondarySkillCanvas(skillId: SecondarySkillId, level: SkillLevel
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  // Emblem sigil
   ctx.fillStyle = border;
   ctx.beginPath();
   ctx.arc(28, 28, 13, 0, Math.PI * 2);
@@ -3441,7 +3916,7 @@ function renderSecondarySkillCanvas(skillId: SecondarySkillId, level: SkillLevel
 }
 
 // -----------------------------------------------------------------------------
-// Horseshoes, Soft Glow, Fog of War Mask Helpers
+// Horseshoes, Soft Glow & Painterly Fog of War Masks
 // -----------------------------------------------------------------------------
 
 function renderHorseshoeCanvas(kind: 'green' | 'red' | 'target_green' | 'target_red'): HTMLCanvasElement {
@@ -3452,7 +3927,6 @@ function renderHorseshoeCanvas(kind: 'green' | 'red' | 'target_green' | 'target_
   const main = isGreen ? '#4ade80' : '#f87171';
   const bright = isGreen ? '#dcfce7' : '#fee2e2';
 
-  // Glow halo
   const glow = ctx.createRadialGradient(22, 22, 2, 22, 22, 20);
   glow.addColorStop(0, `${main}aa`);
   glow.addColorStop(1, 'rgba(0,0,0,0)');
@@ -3462,7 +3936,6 @@ function renderHorseshoeCanvas(kind: 'green' | 'red' | 'target_green' | 'target_
   ctx.fill();
 
   if (isTarget) {
-    // Classic HoMM III glowing X destination marker
     ctx.strokeStyle = '#14111c';
     ctx.lineWidth = 7.5;
     ctx.beginPath();
@@ -3480,7 +3953,6 @@ function renderHorseshoeCanvas(kind: 'green' | 'red' | 'target_green' | 'target_
     ctx.lineWidth = 1.6;
     ctx.stroke();
   } else {
-    // Classic HoMM III U-shaped horseshoe marker
     ctx.strokeStyle = '#14111c';
     ctx.lineWidth = 7;
     ctx.beginPath();
@@ -3515,32 +3987,29 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   if (state === 'explored') {
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.48)';
+    ctx.fillStyle = 'rgba(7, 10, 18, 0.5)';
     ctx.fillRect(0, 0, S, S);
     return canvas;
   }
 
-  // Deep painterly cloud/mist shroud
-  ctx.fillStyle = '#070912';
+  ctx.fillStyle = '#060810';
   ctx.fillRect(0, 0, S, S);
 
-  const rng = makeRng(hashString(`fog_${edgeMask}`));
+  const rng = makeRng(hashString(`fog_v2_${edgeMask}`));
   for (let i = 0; i < 4; i++) {
     const cx = 10 + rng() * 44;
     const cy = 10 + rng() * 44;
     const r = 16 + rng() * 14;
     const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-    g.addColorStop(0, 'rgba(26, 33, 56, 0.55)');
-    g.addColorStop(1, 'rgba(7, 9, 18, 0)');
+    g.addColorStop(0, 'rgba(24, 30, 50, 0.55)');
+    g.addColorStop(1, 'rgba(6, 8, 16, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Soft cloudy fringe along borders adjacent to explored/visible tiles
-  // edgeMask bits: 1=N, 2=E, 4=S, 8=W
-  ctx.fillStyle = 'rgba(34, 44, 72, 0.45)';
+  ctx.fillStyle = 'rgba(32, 42, 68, 0.45)';
   if (edgeMask & 1) {
     for (let x = 8; x < S; x += 16) {
       ctx.beginPath();
@@ -3574,7 +4043,7 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
 }
 
 // -----------------------------------------------------------------------------
-// SpriteFactory Class & Cached Data-URL Helpers
+// SpriteFactory Class & Illustrated / Fallback Portrait Helpers
 // -----------------------------------------------------------------------------
 
 export class SpriteFactory {
@@ -3617,6 +4086,12 @@ export class SpriteFactory {
     const f = Math.abs(Math.floor(frame)) % 6;
     const key = `water_frame:${f}`;
     return this.getOrCreateTexture(key, () => renderTerrainTile('water', 0, false, f));
+  }
+
+  public getShorelineTexture(landMask: number): Texture {
+    const m = landMask & 0x0f;
+    const key = `shore:${m}`;
+    return this.getOrCreateTexture(key, () => renderShorelineTile(m));
   }
 
   public getRoadTexture(road: RoadType, mask: number): Texture {
@@ -3707,15 +4182,34 @@ export class SpriteFactory {
     return this.getOrCreateTexture(key, () => renderFogTileCanvas(state, m));
   }
 
-  // --- Data-URL Portrait / Icon Helpers for React HUD ---
+  // --- Illustrated Portrait URLs + Procedural Fallback Helpers ---
 
   public getCreaturePortraitUrl(creatureId: CreatureId | string): string {
+    if (ILLUSTRATED_CREATURE_IDS.has(creatureId)) {
+      return `/assets/creatures/${creatureId}.png`;
+    }
+    return this.getFallbackCreaturePortraitUrl(creatureId);
+  }
+
+  public getFallbackCreaturePortraitUrl(creatureId: CreatureId | string): string {
     return this.getOrCreateDataUrl(`url:creature:${creatureId}`, () =>
       renderCreaturePortraitCanvas(creatureId),
     );
   }
 
   public getHeroPortraitUrl(
+    heroTemplateId: string,
+    faction?: FactionId,
+    palette?: [string, string, string],
+  ): string {
+    const normalized = heroTemplateId.toLowerCase();
+    if (ILLUSTRATED_HERO_IDS.has(normalized)) {
+      return `/assets/portraits/${normalized}.png`;
+    }
+    return this.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
+  }
+
+  public getFallbackHeroPortraitUrl(
     heroTemplateId: string,
     faction?: FactionId,
     palette?: [string, string, string],
@@ -3783,12 +4277,38 @@ export function getCreaturePortraitUrl(creatureId: CreatureId | string): string 
   return spriteFactory.getCreaturePortraitUrl(creatureId);
 }
 
+export function getFallbackCreaturePortraitUrl(creatureId: CreatureId | string): string {
+  return spriteFactory.getFallbackCreaturePortraitUrl(creatureId);
+}
+
 export function getHeroPortraitUrl(
   heroTemplateId: string,
   faction?: FactionId,
   palette?: [string, string, string],
 ): string {
   return spriteFactory.getHeroPortraitUrl(heroTemplateId, faction, palette);
+}
+
+export function getFallbackHeroPortraitUrl(
+  heroTemplateId: string,
+  faction?: FactionId,
+  palette?: [string, string, string],
+): string {
+  return spriteFactory.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
+}
+
+/**
+ * Unified procedural Data-URL fallback helper for React `<img onError>` handlers.
+ */
+export function getFallbackPortraitUrl(
+  kind: 'hero' | 'creature',
+  id: string,
+  faction?: FactionId,
+  palette?: [string, string, string],
+): string {
+  return kind === 'hero'
+    ? spriteFactory.getFallbackHeroPortraitUrl(id, faction, palette)
+    : spriteFactory.getFallbackCreaturePortraitUrl(id);
 }
 
 export function getArtifactIconUrl(

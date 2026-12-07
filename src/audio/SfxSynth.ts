@@ -1,10 +1,12 @@
 import type { SfxName } from './types';
 import {
   createStereoPanner,
+  getKarplusStrongBuffer,
   getSharedBuffers,
   midiToFreq,
   randRange,
   safeDisconnect,
+  type PluckedTimbre,
   type SharedAudioBuffers,
 } from './synthUtils';
 
@@ -64,7 +66,7 @@ export class SfxSynth {
     this.dryBus.connect(destination);
 
     this.wetSend = ctx.createGain();
-    this.wetSend.gain.value = 0.28;
+    this.wetSend.gain.value = 0.34;
 
     this.reverb = ctx.createConvolver();
     this.reverb.buffer = this.buffers.warmReverbImpulse;
@@ -240,7 +242,6 @@ export class SfxSynth {
     const src = this.ctx.createBufferSource();
     src.buffer =
       opts.buffer === 'pink' ? this.buffers.pinkNoise : this.buffers.whiteNoise;
-    // Start at random offset so consecutive noise hits sound organic
     const maxOffset = Math.max(0, src.buffer.duration - opts.duration - 0.05);
     const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
 
@@ -268,41 +269,82 @@ export class SfxSynth {
     src.start(opts.startTime, offset, opts.duration + 0.02);
   }
 
-  private playBell(
+  /** Acoustic Karplus-Strong string pluck for warm harp/lute SFX accents. */
+  private playPluck(
+    timbre: PluckedTimbre,
+    startTime: number,
+    midi: number,
+    duration: number,
+    gain: number,
+    pan = 0,
+    reverbSend = 0.45
+  ): void {
+    const buffer = getKarplusStrongBuffer(this.ctx, midi, timbre);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const dur = Math.min(buffer.duration, Math.max(0.15, duration));
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(Math.max(0.0001, gain), startTime);
+    env.gain.setValueAtTime(Math.max(0.0001, gain * 0.85), startTime + dur * 0.65);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+    src.connect(env);
+    this.routeNode(env, pan, reverbSend);
+    src.start(startTime);
+    src.stop(startTime + dur + 0.03);
+  }
+
+  /** Rich 2-op FM crystalline bell chime for spells, treasure, and buffs. */
+  private playFmChime(
     startTime: number,
     freq: number,
     duration: number,
     gain: number,
     pan = 0,
-    reverbSend = 0.5
+    reverbSend = 0.58
   ): void {
+    const carrier = this.ctx.createOscillator();
+    carrier.type = 'sine';
+    carrier.frequency.setValueAtTime(freq, startTime);
+
+    const mod = this.ctx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(freq * 3.0, startTime);
+
+    const modGain = this.ctx.createGain();
+    modGain.gain.setValueAtTime(Math.min(freq * 0.65, 520), startTime);
+    modGain.gain.exponentialRampToValueAtTime(0.01, startTime + Math.min(0.16, duration * 0.35));
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(gain, startTime + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    const silk = this.ctx.createBiquadFilter();
+    silk.type = 'lowpass';
+    silk.frequency.setValueAtTime(5600, startTime);
+
+    carrier.connect(env);
+    env.connect(silk);
+    this.routeNode(silk, pan, reverbSend);
+
+    carrier.start(startTime);
+    mod.start(startTime);
+    carrier.stop(startTime + duration + 0.03);
+    mod.stop(startTime + Math.min(0.2, duration * 0.4) + 0.02);
+
+    // Gentle octave shimmer harmonic
     this.playTone({
       type: 'sine',
-      freqStart: freq,
-      startTime,
-      duration,
-      attack: 0.004,
-      peakGain: gain,
-      pan,
-      reverbSend,
-    });
-    this.playTone({
-      type: 'triangle',
       freqStart: freq * 2.0,
       startTime,
-      duration: duration * 0.65,
+      duration: duration * 0.55,
       attack: 0.003,
-      peakGain: gain * 0.35,
-      pan,
-      reverbSend,
-    });
-    this.playTone({
-      type: 'sine',
-      freqStart: freq * 3.01,
-      startTime,
-      duration: duration * 0.35,
-      attack: 0.002,
-      peakGain: gain * 0.16,
+      peakGain: gain * 0.24,
       pan,
       reverbSend,
     });
@@ -314,593 +356,588 @@ export class SfxSynth {
     duration: number,
     gain: number,
     pan = 0,
-    reverbSend = 0.45
+    reverbSend = 0.5
   ): void {
-    const detunes = [-7, 6];
-    for (const detune of detunes) {
+    const voices: Array<{ type: OscillatorType; detune: number; weight: number }> = [
+      { type: 'sawtooth', detune: -6, weight: 0.42 },
+      { type: 'sawtooth', detune: 5, weight: 0.42 },
+      { type: 'triangle', detune: 0, weight: 0.32 },
+    ];
+    for (const v of voices) {
       const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
+      osc.type = v.type;
       osc.frequency.setValueAtTime(freq, startTime);
-      osc.detune.setValueAtTime(detune, startTime);
+      osc.detune.setValueAtTime(v.detune, startTime);
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.setValueAtTime(1.8, startTime);
-      filter.frequency.setValueAtTime(Math.max(240, freq * 1.1), startTime);
+      filter.Q.setValueAtTime(1.5, startTime);
+      filter.frequency.setValueAtTime(Math.max(240, freq * 1.15), startTime);
       filter.frequency.exponentialRampToValueAtTime(
-        Math.min(4200, freq * 5.2),
-        startTime + Math.min(0.08, duration * 0.3)
+        Math.min(3400, freq * 4.4),
+        startTime + Math.min(0.09, duration * 0.3)
       );
       filter.frequency.exponentialRampToValueAtTime(
-        Math.max(300, freq * 2.0),
+        Math.max(320, freq * 2.0),
         startTime + duration
       );
 
       const env = this.ctx.createGain();
-      const atk = Math.min(0.03, duration * 0.35);
+      const atk = Math.min(0.032, duration * 0.35);
       const relStart = startTime + Math.max(atk + 0.005, duration * 0.72);
       env.gain.setValueAtTime(0.0001, startTime);
-      env.gain.linearRampToValueAtTime(gain * 0.5, startTime + atk);
-      env.gain.setValueAtTime(gain * 0.44, relStart);
+      env.gain.linearRampToValueAtTime(gain * v.weight, startTime + atk);
+      env.gain.setValueAtTime(gain * v.weight * 0.88, relStart);
       env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
       osc.connect(filter);
       filter.connect(env);
       this.routeNode(env, pan, reverbSend);
       osc.start(startTime);
-      osc.stop(startTime + duration + 0.03);
+      osc.stop(startTime + duration + 0.04);
     }
   }
 
-  // --- Individual SFX Definitions ---
+  // --- Individual Enriched SFX Definitions (All 30) ---
 
   private playClick(t: number): void {
-    const pitch = randRange(0.96, 1.05);
-    this.playTone({
-      type: 'triangle',
-      freqStart: 620 * pitch,
-      freqEnd: 240 * pitch,
-      startTime: t,
-      duration: 0.045,
-      attack: 0.002,
-      peakGain: 0.24,
-      filterFreq: 2200,
-    });
-    this.playNoise({
-      buffer: 'white',
-      startTime: t,
-      duration: 0.018,
-      attack: 0.001,
-      peakGain: 0.14,
-      filterType: 'bandpass',
-      freqStart: 2800 * pitch,
-      q: 1.6,
-    });
-  }
-
-  private playHover(t: number): void {
-    const pitch = randRange(0.95, 1.07);
-    this.playTone({
-      type: 'sine',
-      freqStart: 880 * pitch,
-      freqEnd: 1040 * pitch,
-      startTime: t,
-      duration: 0.032,
-      attack: 0.004,
-      peakGain: 0.055,
-      reverbSend: 0.12,
-    });
-  }
-
-  private playPathPlot(t: number): void {
+    // Tactile gilded obsidian/wooden button click
     const pitch = randRange(0.97, 1.04);
     this.playTone({
       type: 'triangle',
-      freqStart: 460 * pitch,
-      freqEnd: 690 * pitch,
+      freqStart: 540 * pitch,
+      freqEnd: 210 * pitch,
       startTime: t,
-      duration: 0.065,
-      attack: 0.003,
-      peakGain: 0.16,
-      filterFreq: 2400,
-      reverbSend: 0.15,
+      duration: 0.052,
+      attack: 0.002,
+      peakGain: 0.24,
+      filterFreq: 1900,
+    });
+    // Subtle burnished brass micro-ping
+    this.playTone({
+      type: 'sine',
+      freqStart: 1480 * pitch,
+      startTime: t,
+      duration: 0.038,
+      attack: 0.001,
+      peakGain: 0.06,
+      reverbSend: 0.14,
     });
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.025,
-      attack: 0.002,
-      peakGain: 0.07,
+      duration: 0.02,
+      attack: 0.001,
+      peakGain: 0.14,
       filterType: 'bandpass',
-      freqStart: 1900,
+      freqStart: 2400 * pitch,
+      q: 1.5,
+    });
+  }
+
+  private playHover(t: number): void {
+    // Feather-light warm gilded brush tick
+    const pitch = randRange(0.96, 1.06);
+    this.playTone({
+      type: 'sine',
+      freqStart: 780 * pitch,
+      freqEnd: 940 * pitch,
+      startTime: t,
+      duration: 0.034,
+      attack: 0.004,
+      peakGain: 0.048,
+      reverbSend: 0.14,
+    });
+  }
+
+  private playPathPlot(t: number): void {
+    // Crisp warm lute pluck + parchment quill tap
+    const midi = Math.random() < 0.5 ? 69 : 74;
+    this.playPluck('lute', t, midi, 0.18, 0.16, randRange(-0.1, 0.1), 0.22);
+    this.playNoise({
+      buffer: 'pink',
+      startTime: t,
+      duration: 0.024,
+      attack: 0.002,
+      peakGain: 0.065,
+      filterType: 'bandpass',
+      freqStart: 1850,
       q: 1.4,
     });
   }
 
   private playHorseStep(t: number): void {
     const base = randRange(0.92, 1.08);
-    // Clip-clop double hoofbeat
     const hits = [
-      { offset: 0, freq: 340 * base, gain: 0.22, pan: -0.14 },
-      { offset: 0.095, freq: 270 * base, gain: 0.18, pan: 0.14 },
+      { offset: 0, freq: 320 * base, gain: 0.24, pan: -0.14 },
+      { offset: 0.095, freq: 255 * base, gain: 0.19, pan: 0.14 },
     ];
     for (const hit of hits) {
       this.playTone({
         type: 'triangle',
         freqStart: hit.freq,
-        freqEnd: hit.freq * 0.42,
+        freqEnd: hit.freq * 0.4,
         startTime: t + hit.offset,
-        duration: 0.055,
+        duration: 0.058,
         attack: 0.002,
         peakGain: hit.gain,
-        filterFreq: 950,
+        filterFreq: 880,
         pan: hit.pan,
       });
       this.playNoise({
         buffer: 'pink',
         startTime: t + hit.offset,
-        duration: 0.048,
+        duration: 0.052,
         attack: 0.002,
-        peakGain: hit.gain * 0.85,
+        peakGain: hit.gain * 0.9,
         filterType: 'bandpass',
-        freqStart: 1050 * base,
-        freqEnd: 480 * base,
-        q: 2.2,
+        freqStart: 980 * base,
+        freqEnd: 440 * base,
+        q: 2.0,
         pan: hit.pan,
-        reverbSend: 0.08,
+        reverbSend: 0.12,
       });
     }
   }
 
   private playBoatSail(t: number): void {
-    // Gentle rushing wave wash + wooden hull creak
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.48,
-      attack: 0.11,
-      peakGain: 0.2,
+      duration: 0.52,
+      attack: 0.12,
+      peakGain: 0.22,
       filterType: 'bandpass',
-      freqStart: 320,
-      freqEnd: 780,
+      freqStart: 300,
+      freqEnd: 760,
       q: 0.9,
-      pan: -0.15,
-      reverbSend: 0.3,
+      pan: -0.16,
+      reverbSend: 0.34,
     });
     this.playNoise({
       buffer: 'white',
       startTime: t + 0.06,
-      duration: 0.36,
+      duration: 0.38,
       attack: 0.08,
-      peakGain: 0.09,
+      peakGain: 0.085,
       filterType: 'bandpass',
-      freqStart: 1200,
-      freqEnd: 520,
+      freqStart: 1150,
+      freqEnd: 500,
       q: 1.5,
       pan: 0.18,
-      reverbSend: 0.25,
+      reverbSend: 0.28,
     });
     this.playTone({
       type: 'triangle',
-      freqStart: 145,
-      freqEnd: 118,
+      freqStart: 142,
+      freqEnd: 114,
       startTime: t + 0.08,
-      duration: 0.24,
+      duration: 0.26,
       attack: 0.05,
-      peakGain: 0.07,
-      filterFreq: 380,
+      peakGain: 0.075,
+      filterFreq: 360,
     });
   }
 
   private playPickupResource(t: number): void {
-    const pitch = randRange(0.98, 1.03);
-    const notes = [midiToFreq(62) * pitch, midiToFreq(69) * pitch]; // D4 -> A4
-    notes.forEach((freq, idx) => {
-      this.playBell(t + idx * 0.065, freq, 0.26, 0.2, idx === 0 ? -0.15 : 0.15, 0.32);
-    });
-    this.playTone({
-      type: 'triangle',
-      freqStart: 220,
-      freqEnd: 110,
-      startTime: t,
-      duration: 0.06,
-      attack: 0.002,
-      peakGain: 0.14,
-    });
+    // Warm acoustic harp fifth + subtle FM chime sparkle
+    this.playPluck('harp', t, 62, 0.38, 0.22, -0.14, 0.38);
+    this.playPluck('harp', t + 0.065, 69, 0.44, 0.24, 0.14, 0.42);
+    this.playFmChime(t + 0.065, midiToFreq(81), 0.32, 0.09, 0.18, 0.45);
   }
 
   private playPickupTreasure(t: number): void {
-    // Sparkling cascade of gold coins + major 9th glisten
-    const coinNotes = [74, 78, 81, 86, 90, 93]; // D5 F#5 A5 D6 F#6 A6
+    // Shimmering cascade of Karplus harp + FM gold coin sparkles
+    const coinNotes = [74, 78, 81, 86, 90, 93];
     coinNotes.forEach((midi, idx) => {
-      const start = t + idx * 0.052;
-      const pan = -0.35 + (idx / (coinNotes.length - 1)) * 0.7;
-      this.playBell(start, midiToFreq(midi), 0.38, 0.17, pan, 0.55);
-      // Metallic coin clink transient
-      this.playTone({
-        type: 'sine',
-        freqStart: midiToFreq(midi) * 2.75,
-        startTime: start,
-        duration: 0.075,
-        attack: 0.001,
-        peakGain: 0.065,
-        pan,
-        reverbSend: 0.35,
-      });
+      const start = t + idx * 0.05;
+      const pan = -0.38 + (idx / (coinNotes.length - 1)) * 0.76;
+      this.playFmChime(start, midiToFreq(midi), 0.46, 0.16, pan, 0.6);
+      if (idx < 4) {
+        this.playPluck('harp', start, midi - 12, 0.55, 0.14, pan, 0.5);
+      }
     });
   }
 
   private playBuildStructure(t: number): void {
-    // Three rhythmic hammer-on-stone strikes + warm triumphant chord bloom
     const hammerTimes = [0, 0.12, 0.24];
     hammerTimes.forEach((offset, idx) => {
-      const freq = 180 + idx * 35;
+      const freq = 175 + idx * 32;
       this.playTone({
         type: 'triangle',
         freqStart: freq,
-        freqEnd: 72,
+        freqEnd: 68,
         startTime: t + offset,
-        duration: 0.08,
+        duration: 0.09,
         attack: 0.002,
-        peakGain: 0.28,
-        filterFreq: 1200,
+        peakGain: 0.3,
+        filterFreq: 1150,
       });
       this.playNoise({
         buffer: 'white',
         startTime: t + offset,
-        duration: 0.055,
+        duration: 0.06,
         attack: 0.001,
         peakGain: 0.22,
         filterType: 'bandpass',
-        freqStart: 1850 + idx * 240,
-        freqEnd: 650,
+        freqStart: 1750 + idx * 240,
+        freqEnd: 600,
         q: 1.8,
-        reverbSend: 0.2,
+        reverbSend: 0.24,
       });
     });
 
-    // Finishing warm chime chord (G4 B4 D5)
-    [67, 71, 74].forEach((midi, idx) => {
-      this.playBell(t + 0.32 + idx * 0.035, midiToFreq(midi), 0.55, 0.15, (idx - 1) * 0.25, 0.45);
+    // Warm triumphant G Major harp + FM bell completion chord
+    [67, 71, 74, 79].forEach((midi, idx) => {
+      this.playPluck('harp', t + 0.31 + idx * 0.036, midi, 0.72, 0.18, (idx - 1.5) * 0.2, 0.5);
+      this.playFmChime(t + 0.33 + idx * 0.036, midiToFreq(midi + 12), 0.55, 0.08, (idx - 1.5) * 0.2, 0.55);
     });
   }
 
   private playRecruitUnit(t: number): void {
-    // Marching drum double-tap + crisp horn call (D4 -> A4 -> D5)
     this.playNoise({
       buffer: 'white',
       startTime: t,
       duration: 0.06,
       attack: 0.002,
-      peakGain: 0.18,
+      peakGain: 0.19,
       filterType: 'bandpass',
-      freqStart: 950,
+      freqStart: 920,
       q: 1.4,
     });
     this.playNoise({
       buffer: 'white',
       startTime: t + 0.08,
-      duration: 0.09,
+      duration: 0.095,
       attack: 0.002,
-      peakGain: 0.22,
+      peakGain: 0.24,
       filterType: 'bandpass',
-      freqStart: 880,
+      freqStart: 860,
       q: 1.3,
     });
-    this.playBrassNote(t + 0.08, midiToFreq(62), 0.16, 0.2, -0.1, 0.35);
-    this.playBrassNote(t + 0.2, midiToFreq(69), 0.16, 0.22, 0.05, 0.38);
-    this.playBrassNote(t + 0.32, midiToFreq(74), 0.34, 0.24, 0.15, 0.45);
+    this.playBrassNote(t + 0.08, midiToFreq(62), 0.17, 0.22, -0.1, 0.42);
+    this.playBrassNote(t + 0.2, midiToFreq(69), 0.17, 0.24, 0.06, 0.45);
+    this.playBrassNote(t + 0.32, midiToFreq(74), 0.38, 0.26, 0.16, 0.52);
   }
 
   private playNewDay(t: number): void {
-    // Bright sunlit harp arpeggio (D4 F#4 A4 D5 E5)
-    const notes = [62, 66, 69, 74, 76];
+    // Radiant sunlit Karplus-Strong harp dawn arpeggio + soft chime bloom
+    const notes = [62, 66, 69, 74, 76, 81];
     notes.forEach((midi, idx) => {
-      this.playBell(t + idx * 0.07, midiToFreq(midi), 0.65, 0.16, -0.3 + idx * 0.15, 0.55);
+      const start = t + idx * 0.065;
+      const pan = -0.35 + idx * 0.14;
+      this.playPluck('harp', start, midi, 0.85, 0.19, pan, 0.58);
+      if (idx >= 3) {
+        this.playFmChime(start, midiToFreq(midi), 0.58, 0.085, pan, 0.62);
+      }
     });
   }
 
   private playNewWeek(t: number): void {
-    // Heraldic medieval fanfare + bell shimmer
     const fanfare: Array<{ midi: number; offset: number; dur: number }> = [
-      { midi: 62, offset: 0.0, dur: 0.2 },
-      { midi: 69, offset: 0.16, dur: 0.22 },
-      { midi: 74, offset: 0.34, dur: 0.58 },
+      { midi: 62, offset: 0.0, dur: 0.22 },
+      { midi: 69, offset: 0.16, dur: 0.24 },
+      { midi: 74, offset: 0.34, dur: 0.68 },
     ];
     for (const note of fanfare) {
-      this.playBrassNote(t + note.offset, midiToFreq(note.midi), note.dur, 0.22, 0, 0.55);
-      this.playBell(t + note.offset, midiToFreq(note.midi + 12), note.dur + 0.35, 0.11, 0.15, 0.6);
+      this.playBrassNote(t + note.offset, midiToFreq(note.midi), note.dur, 0.24, 0, 0.58);
+      this.playFmChime(t + note.offset, midiToFreq(note.midi + 12), note.dur + 0.45, 0.11, 0.16, 0.64);
     }
-    this.playBrassNote(t + 0.34, midiToFreq(66), 0.58, 0.14, -0.25, 0.5);
+    this.playBrassNote(t + 0.34, midiToFreq(66), 0.68, 0.15, -0.25, 0.52);
+    [62, 66, 69, 74].forEach((m, i) => {
+      this.playPluck('harp', t + 0.34 + i * 0.035, m, 0.9, 0.15, -0.3 + i * 0.2, 0.56);
+    });
   }
 
   private playLevelUp(t: number): void {
-    // Lush shimmering D Major 9th ascending harp + celesta + warm pad chord
+    // Lush orchestral D Major 9th harp sweep + crystalline FM chimes + warm horn swell
     const arp = [62, 66, 69, 73, 74, 76, 78, 81, 86];
     arp.forEach((midi, idx) => {
-      const start = t + idx * 0.062;
-      const pan = -0.4 + (idx / (arp.length - 1)) * 0.8;
-      this.playBell(start, midiToFreq(midi), 0.72, 0.155, pan, 0.62);
+      const start = t + idx * 0.058;
+      const pan = -0.42 + (idx / (arp.length - 1)) * 0.84;
+      this.playPluck('harp', start, midi, 0.95, 0.16, pan, 0.64);
+      this.playFmChime(start, midiToFreq(midi), 0.72, 0.11, pan, 0.66);
     });
-    // Radiant warm sustain foundation
-    [50, 57, 62, 66].forEach((midi, idx) => {
-      this.playTone({
-        type: 'triangle',
-        freqStart: midiToFreq(midi),
-        startTime: t + 0.18,
-        duration: 0.95,
-        attack: 0.14,
-        peakGain: 0.1,
-        filterFreq: 1600,
-        pan: (idx - 1.5) * 0.2,
-        reverbSend: 0.55,
-      });
-    });
+    this.playBrassNote(t + 0.22, midiToFreq(62), 0.85, 0.16, -0.18, 0.58);
+    this.playBrassNote(t + 0.22, midiToFreq(69), 0.85, 0.16, 0.18, 0.58);
   }
 
   private playSpellCast(t: number): void {
-    // Swirling arcane bandpass sweep + mystical chime triad
+    // Swirling arcane breeze + lush FM crystalline chord bloom
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.45,
+      duration: 0.48,
       attack: 0.09,
       peakGain: 0.22,
       filterType: 'bandpass',
-      freqStart: 420,
-      freqEnd: 2900,
-      q: 3.2,
-      reverbSend: 0.55,
+      freqStart: 380,
+      freqEnd: 2800,
+      q: 3.0,
+      reverbSend: 0.6,
     });
-    const chimes = [74, 79, 83, 88];
+    const chimes = [74, 78, 81, 86, 90];
     chimes.forEach((midi, idx) => {
-      this.playBell(
-        t + 0.06 + idx * 0.055,
+      this.playFmChime(
+        t + 0.05 + idx * 0.048,
         midiToFreq(midi),
-        0.5,
-        0.13,
-        (idx % 2 === 0 ? -1 : 1) * 0.32,
-        0.65
+        0.58,
+        0.135,
+        (idx % 2 === 0 ? -1 : 1) * 0.34,
+        0.68
       );
     });
   }
 
   private playSpellBuff(t: number): void {
-    // Ascending celestial shimmer chord
+    // Radiant ascending angelic harp + FM chime shimmer
     const notes = [69, 73, 76, 81, 85, 88];
     notes.forEach((midi, idx) => {
-      this.playBell(t + idx * 0.05, midiToFreq(midi), 0.62, 0.14, -0.35 + idx * 0.14, 0.65);
+      const start = t + idx * 0.048;
+      const pan = -0.38 + idx * 0.15;
+      this.playFmChime(start, midiToFreq(midi), 0.68, 0.14, pan, 0.68);
+      if (idx < 4) {
+        this.playPluck('harp', start, midi - 12, 0.75, 0.13, pan, 0.58);
+      }
     });
     this.playTone({
       type: 'sine',
       freqStart: midiToFreq(57),
       freqEnd: midiToFreq(69),
       startTime: t,
-      duration: 0.55,
+      duration: 0.58,
       attack: 0.08,
       peakGain: 0.16,
-      reverbSend: 0.5,
+      reverbSend: 0.54,
     });
   }
 
   private playSpellDamage(t: number): void {
-    // Punchy arcane impact: sub drop + crackling filtered blast + electric snap
+    // Weighty arcane detonation: sub drop + crackling filtered blast + harmonic crack
     this.playTone({
       type: 'sine',
-      freqStart: 175,
-      freqEnd: 38,
+      freqStart: 185,
+      freqEnd: 36,
       startTime: t,
-      duration: 0.34,
+      duration: 0.4,
       attack: 0.004,
-      peakGain: 0.42,
+      peakGain: 0.46,
     });
     this.playTone({
       type: 'sawtooth',
-      freqStart: 880,
-      freqEnd: 130,
+      freqStart: 920,
+      freqEnd: 115,
       startTime: t,
-      duration: 0.24,
+      duration: 0.28,
       attack: 0.003,
       peakGain: 0.22,
-      filterFreq: 2600,
-      reverbSend: 0.38,
+      filterFreq: 2400,
+      reverbSend: 0.44,
     });
     this.playNoise({
       buffer: 'white',
       startTime: t,
-      duration: 0.38,
+      duration: 0.42,
       attack: 0.004,
       peakGain: 0.34,
       filterType: 'bandpass',
-      freqStart: 3200,
-      freqEnd: 340,
-      q: 1.1,
-      reverbSend: 0.45,
+      freqStart: 3000,
+      freqEnd: 310,
+      q: 1.05,
+      reverbSend: 0.5,
+    });
+    // Crystalline arcane shatter sparks
+    [83, 86].forEach((m, i) => {
+      this.playFmChime(t + 0.02 + i * 0.04, midiToFreq(m), 0.24, 0.1, (i === 0 ? -0.3 : 0.3), 0.52);
     });
   }
 
   private playSwordHit(t: number): void {
     const pitch = randRange(0.92, 1.09);
-    // Blade slash swoosh
+    // Airy steel slash whoosh
     this.playNoise({
       buffer: 'white',
       startTime: t,
-      duration: 0.09,
+      duration: 0.095,
       attack: 0.004,
       peakGain: 0.24,
       filterType: 'highpass',
-      freqStart: 2200 * pitch,
-      freqEnd: 4600 * pitch,
+      freqStart: 2000 * pitch,
+      freqEnd: 4400 * pitch,
       q: 0.9,
-      pan: -0.12,
+      pan: -0.14,
     });
-    // Ringing steel inharmonic partials
-    const partials = [1180, 1890, 2740, 3920];
+    // Rich ringing steel inharmonic partials
+    const partials = [1120, 1780, 2640, 3680];
     partials.forEach((f, idx) => {
       this.playTone({
         type: idx % 2 === 0 ? 'triangle' : 'sine',
         freqStart: f * pitch,
         freqEnd: f * pitch * 0.985,
         startTime: t + 0.018,
-        duration: 0.28 - idx * 0.04,
+        duration: 0.32 - idx * 0.04,
         attack: 0.002,
-        peakGain: 0.14 / (idx + 1),
-        pan: 0.1,
-        reverbSend: 0.32,
+        peakGain: 0.15 / (idx + 1),
+        pan: 0.12,
+        reverbSend: 0.36,
       });
     });
-    // Meaty impact thud
+    // Heavy armor impact thump
     this.playTone({
       type: 'sine',
-      freqStart: 155 * pitch,
-      freqEnd: 48,
+      freqStart: 165 * pitch,
+      freqEnd: 44,
       startTime: t + 0.015,
-      duration: 0.12,
+      duration: 0.15,
       attack: 0.002,
-      peakGain: 0.32,
+      peakGain: 0.38,
     });
   }
 
   private playArrowShoot(t: number): void {
     const pitch = randRange(0.95, 1.07);
-    // Taut bowstring twang
+    // Taut woody bowstring twang
+    this.playPluck('pizzicato', t, 54, 0.16, 0.24, -0.08, 0.18);
     this.playTone({
       type: 'triangle',
-      freqStart: 280 * pitch,
-      freqEnd: 125 * pitch,
+      freqStart: 270 * pitch,
+      freqEnd: 118 * pitch,
       startTime: t,
       duration: 0.12,
       attack: 0.002,
-      peakGain: 0.24,
-      filterFreq: 1600,
+      peakGain: 0.2,
+      filterFreq: 1500,
     });
-    // Whistling arrow flight whoosh
+    // Whistling feathered shaft flight
     this.playNoise({
       buffer: 'white',
-      startTime: t + 0.015,
-      duration: 0.22,
+      startTime: t + 0.016,
+      duration: 0.24,
       attack: 0.015,
       peakGain: 0.22,
       filterType: 'bandpass',
-      freqStart: 3400 * pitch,
-      freqEnd: 1150 * pitch,
-      q: 3.4,
-      reverbSend: 0.18,
+      freqStart: 3200 * pitch,
+      freqEnd: 1080 * pitch,
+      q: 3.2,
+      reverbSend: 0.22,
     });
   }
 
   private playUndeadHit(t: number): void {
     const pitch = randRange(0.93, 1.08);
-    // Hollow bone clacks
     [0, 0.042].forEach((offset, idx) => {
       this.playNoise({
         buffer: 'white',
         startTime: t + offset,
-        duration: 0.045,
+        duration: 0.05,
         attack: 0.001,
-        peakGain: 0.24 - idx * 0.05,
+        peakGain: 0.26 - idx * 0.05,
         filterType: 'bandpass',
-        freqStart: (1480 - idx * 320) * pitch,
-        q: 4.5,
-        reverbSend: 0.38,
+        freqStart: (1420 - idx * 310) * pitch,
+        q: 4.2,
+        reverbSend: 0.42,
       });
     });
-    // Eerie spectral moan
+    // Deep hollow impact + spectral groan
+    this.playTone({
+      type: 'sine',
+      freqStart: 135 * pitch,
+      freqEnd: 46,
+      startTime: t,
+      duration: 0.16,
+      attack: 0.003,
+      peakGain: 0.28,
+    });
     this.playTone({
       type: 'sawtooth',
-      freqStart: 245 * pitch,
-      freqEnd: 135 * pitch,
-      startTime: t + 0.01,
-      duration: 0.32,
-      attack: 0.03,
-      peakGain: 0.15,
+      freqStart: 240 * pitch,
+      freqEnd: 128 * pitch,
+      startTime: t + 0.012,
+      duration: 0.36,
+      attack: 0.032,
+      peakGain: 0.16,
       filterType: 'bandpass',
-      filterFreq: 680 * pitch,
-      filterQ: 3.0,
-      reverbSend: 0.55,
+      filterFreq: 640 * pitch,
+      filterQ: 2.8,
+      reverbSend: 0.6,
     });
   }
 
   private playDragonBreath(t: number): void {
-    // Deep sub roar
     this.playTone({
       type: 'sawtooth',
-      freqStart: 110,
-      freqEnd: 52,
+      freqStart: 112,
+      freqEnd: 46,
       startTime: t,
-      duration: 0.72,
+      duration: 0.78,
       attack: 0.05,
-      peakGain: 0.24,
-      filterFreq: 320,
-      reverbSend: 0.4,
+      peakGain: 0.28,
+      filterFreq: 310,
+      reverbSend: 0.45,
     });
-    // Sweeping fiery torrent
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.78,
+      duration: 0.82,
       attack: 0.06,
-      peakGain: 0.38,
+      peakGain: 0.4,
       filterType: 'bandpass',
-      freqStart: 460,
-      freqEnd: 1850,
+      freqStart: 420,
+      freqEnd: 1750,
       q: 0.85,
       pan: -0.18,
-      reverbSend: 0.45,
+      reverbSend: 0.48,
     });
     this.playNoise({
       buffer: 'white',
       startTime: t + 0.07,
-      duration: 0.65,
+      duration: 0.68,
       attack: 0.08,
       peakGain: 0.22,
       filterType: 'bandpass',
-      freqStart: 2800,
-      freqEnd: 740,
+      freqStart: 2600,
+      freqEnd: 680,
       q: 1.4,
       pan: 0.18,
-      reverbSend: 0.5,
+      reverbSend: 0.54,
     });
   }
 
   private playUnitDie(t: number): void {
-    // Heavy body collapse + descending somber sigh
     this.playTone({
       type: 'triangle',
-      freqStart: 210,
-      freqEnd: 52,
+      freqStart: 205,
+      freqEnd: 48,
       startTime: t,
-      duration: 0.42,
+      duration: 0.45,
       attack: 0.015,
-      peakGain: 0.28,
-      filterFreq: 720,
-      reverbSend: 0.38,
+      peakGain: 0.3,
+      filterFreq: 680,
+      reverbSend: 0.42,
     });
     this.playNoise({
       buffer: 'pink',
-      startTime: t + 0.06,
-      duration: 0.26,
+      startTime: t + 0.05,
+      duration: 0.28,
       attack: 0.01,
-      peakGain: 0.24,
+      peakGain: 0.26,
       filterType: 'lowpass',
-      freqStart: 620,
-      freqEnd: 140,
-      reverbSend: 0.3,
+      freqStart: 580,
+      freqEnd: 135,
+      reverbSend: 0.34,
     });
   }
 
   private playMoraleGood(t: number): void {
-    // Heroic bright double flourish (D5 -> F#5 -> A5 -> D6)
     const notes = [74, 78, 81, 86];
     notes.forEach((midi, idx) => {
-      const offset = idx * 0.068;
-      this.playBrassNote(t + offset, midiToFreq(midi), idx === 3 ? 0.36 : 0.12, 0.2, 0, 0.48);
-      this.playBell(t + offset, midiToFreq(midi + 12), 0.3, 0.09, 0.2, 0.5);
+      const offset = idx * 0.065;
+      this.playBrassNote(t + offset, midiToFreq(midi - 12), idx === 3 ? 0.42 : 0.14, 0.22, 0, 0.52);
+      this.playFmChime(t + offset, midiToFreq(midi), 0.36, 0.1, 0.2, 0.55);
     });
   }
 
   private playMoraleBad(t: number): void {
-    // Deflated descending diminished sigh (Eb4 -> C4 -> A3)
     const notes = [63, 60, 57];
     notes.forEach((midi, idx) => {
       this.playTone({
@@ -908,85 +945,78 @@ export class SfxSynth {
         freqStart: midiToFreq(midi),
         freqEnd: midiToFreq(midi) * 0.96,
         startTime: t + idx * 0.13,
-        duration: 0.26,
-        attack: 0.025,
-        peakGain: 0.17,
-        filterFreq: 720,
-        reverbSend: 0.42,
+        duration: 0.28,
+        attack: 0.028,
+        peakGain: 0.18,
+        filterFreq: 680,
+        reverbSend: 0.48,
       });
     });
   }
 
   private playLuckGood(t: number): void {
-    // Whimsical shimmering Lydian sparkle cascade
     const notes = [74, 78, 80, 81, 86, 90, 93];
     notes.forEach((midi, idx) => {
-      this.playBell(
-        t + idx * 0.044,
-        midiToFreq(midi),
-        0.48,
-        0.15,
-        -0.42 + idx * 0.14,
-        0.65
-      );
+      const start = t + idx * 0.044;
+      const pan = -0.44 + idx * 0.14;
+      this.playFmChime(start, midiToFreq(midi), 0.52, 0.145, pan, 0.68);
+      if (idx < 5) {
+        this.playPluck('harp', start, midi - 12, 0.6, 0.12, pan, 0.55);
+      }
     });
   }
 
   private playSiegeCatapult(t: number): void {
-    // Rope release twang
     this.playTone({
       type: 'triangle',
-      freqStart: 190,
-      freqEnd: 88,
+      freqStart: 185,
+      freqEnd: 82,
       startTime: t,
       duration: 0.12,
       attack: 0.004,
-      peakGain: 0.22,
+      peakGain: 0.24,
     });
-    // Heavy stone whistling arc
     this.playNoise({
       buffer: 'pink',
       startTime: t + 0.04,
       duration: 0.22,
       attack: 0.03,
-      peakGain: 0.22,
+      peakGain: 0.24,
       filterType: 'bandpass',
-      freqStart: 680,
-      freqEnd: 260,
-      q: 1.6,
+      freqStart: 640,
+      freqEnd: 240,
+      q: 1.5,
     });
-    // Massive earth-shaking impact boom + crumbling rubble
     const impact = t + 0.22;
     this.playTone({
       type: 'sine',
-      freqStart: 120,
-      freqEnd: 28,
+      freqStart: 124,
+      freqEnd: 26,
       startTime: impact,
-      duration: 0.56,
+      duration: 0.62,
       attack: 0.004,
-      peakGain: 0.5,
+      peakGain: 0.54,
     });
     this.playNoise({
       buffer: 'pink',
       startTime: impact,
-      duration: 0.62,
+      duration: 0.66,
       attack: 0.005,
-      peakGain: 0.42,
+      peakGain: 0.44,
       filterType: 'lowpass',
-      freqStart: 1600,
-      freqEnd: 180,
-      reverbSend: 0.45,
+      freqStart: 1500,
+      freqEnd: 165,
+      reverbSend: 0.48,
     });
-    // Falling stone debris clacks
-    [0.14, 0.24, 0.33].forEach((delay, idx) => {
+    [0.14, 0.24, 0.34].forEach((delay, idx) => {
       this.playNoise({
         buffer: 'white',
         startTime: impact + delay,
-        duration: 0.05,
+        duration: 0.055,
         attack: 0.002,
-        peakGain: 0.14 - idx * 0.03,
+        peakGain: 0.15 - idx * 0.03,
         filterType: 'bandpass',
-        freqStart: 1200 + idx * 350,
+        freqStart: 1150 + idx * 340,
         q: 2.2,
         pan: (idx - 1) * 0.35,
       });
@@ -994,16 +1024,15 @@ export class SfxSynth {
   }
 
   private playCombatStart(t: number): void {
-    // Timpani strike + dramatic war horn fifth (D3 -> A3)
     this.playTone({
       type: 'sine',
-      freqStart: 130,
-      freqEnd: 58,
+      freqStart: 128,
+      freqEnd: 54,
       startTime: t,
-      duration: 0.38,
+      duration: 0.42,
       attack: 0.004,
-      peakGain: 0.42,
-      reverbSend: 0.35,
+      peakGain: 0.44,
+      reverbSend: 0.4,
     });
     this.playNoise({
       buffer: 'white',
@@ -1012,39 +1041,38 @@ export class SfxSynth {
       attack: 0.002,
       peakGain: 0.24,
       filterType: 'bandpass',
-      freqStart: 780,
+      freqStart: 760,
       q: 1.1,
     });
-    this.playBrassNote(t + 0.04, midiToFreq(50), 0.28, 0.24, -0.15, 0.5);
-    this.playBrassNote(t + 0.26, midiToFreq(57), 0.54, 0.28, 0.1, 0.58);
-    this.playBrassNote(t + 0.26, midiToFreq(62), 0.54, 0.18, -0.1, 0.55);
+    this.playBrassNote(t + 0.04, midiToFreq(50), 0.3, 0.26, -0.15, 0.54);
+    this.playBrassNote(t + 0.26, midiToFreq(57), 0.58, 0.3, 0.1, 0.6);
+    this.playBrassNote(t + 0.26, midiToFreq(62), 0.58, 0.19, -0.1, 0.56);
   }
 
   private playCombatWin(t: number): void {
-    // Triumphant brass + harp stinger (D4 -> F#4 -> A4 -> D5)
     const brassNotes = [
-      { midi: 62, offset: 0, dur: 0.16 },
-      { midi: 66, offset: 0.13, dur: 0.16 },
-      { midi: 69, offset: 0.26, dur: 0.18 },
-      { midi: 74, offset: 0.4, dur: 0.72 },
+      { midi: 62, offset: 0, dur: 0.17 },
+      { midi: 66, offset: 0.13, dur: 0.17 },
+      { midi: 69, offset: 0.26, dur: 0.19 },
+      { midi: 74, offset: 0.4, dur: 0.78 },
     ];
     for (const n of brassNotes) {
-      this.playBrassNote(t + n.offset, midiToFreq(n.midi), n.dur, 0.24, 0, 0.52);
+      this.playBrassNote(t + n.offset, midiToFreq(n.midi), n.dur, 0.25, 0, 0.56);
     }
-    this.playBrassNote(t + 0.4, midiToFreq(66), 0.72, 0.16, -0.25, 0.5);
-    this.playBrassNote(t + 0.4, midiToFreq(69), 0.72, 0.16, 0.25, 0.5);
+    this.playBrassNote(t + 0.4, midiToFreq(66), 0.78, 0.17, -0.25, 0.54);
+    this.playBrassNote(t + 0.4, midiToFreq(69), 0.78, 0.17, 0.25, 0.54);
     [74, 78, 81, 86].forEach((midi, idx) => {
-      this.playBell(t + 0.4 + idx * 0.05, midiToFreq(midi), 0.7, 0.13, -0.3 + idx * 0.2, 0.6);
+      this.playPluck('harp', t + 0.4 + idx * 0.045, midi, 0.85, 0.16, -0.3 + idx * 0.2, 0.62);
+      this.playFmChime(t + 0.42 + idx * 0.045, midiToFreq(midi), 0.72, 0.1, -0.3 + idx * 0.2, 0.64);
     });
   }
 
   private playCombatLose(t: number): void {
-    // Somber minor descent (D4 -> C4 -> Bb3 -> A3)
     const notes = [
-      { midi: 62, offset: 0, dur: 0.28 },
-      { midi: 60, offset: 0.24, dur: 0.28 },
-      { midi: 58, offset: 0.48, dur: 0.3 },
-      { midi: 57, offset: 0.74, dur: 0.72 },
+      { midi: 62, offset: 0, dur: 0.3 },
+      { midi: 60, offset: 0.24, dur: 0.3 },
+      { midi: 58, offset: 0.48, dur: 0.32 },
+      { midi: 57, offset: 0.74, dur: 0.78 },
     ];
     for (const n of notes) {
       this.playTone({
@@ -1052,128 +1080,124 @@ export class SfxSynth {
         freqStart: midiToFreq(n.midi),
         startTime: t + n.offset,
         duration: n.dur,
-        attack: 0.045,
-        peakGain: 0.16,
-        filterFreq: 860,
-        reverbSend: 0.58,
+        attack: 0.048,
+        peakGain: 0.17,
+        filterFreq: 820,
+        reverbSend: 0.62,
       });
       this.playTone({
         type: 'triangle',
         freqStart: midiToFreq(n.midi - 12),
         startTime: t + n.offset,
         duration: n.dur,
-        attack: 0.05,
-        peakGain: 0.14,
-        filterFreq: 480,
-        reverbSend: 0.48,
+        attack: 0.055,
+        peakGain: 0.15,
+        filterFreq: 460,
+        reverbSend: 0.52,
       });
     }
   }
 
   private playPortal(t: number): void {
-    // Ethereal swirling monolith vortex
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.65,
+      duration: 0.68,
       attack: 0.14,
       peakGain: 0.2,
       filterType: 'bandpass',
       freqStart: 280,
       freqEnd: 2400,
-      q: 4.5,
+      q: 4.2,
       pan: -0.25,
-      reverbSend: 0.65,
+      reverbSend: 0.68,
     });
     this.playTone({
       type: 'sine',
       freqStart: 260,
       freqEnd: 780,
       startTime: t,
-      duration: 0.55,
+      duration: 0.58,
       attack: 0.08,
-      peakGain: 0.17,
-      pan: -0.3,
-      reverbSend: 0.65,
+      peakGain: 0.16,
+      pan: -0.32,
+      reverbSend: 0.66,
     });
     this.playTone({
       type: 'sine',
       freqStart: 264,
       freqEnd: 792,
       startTime: t + 0.03,
-      duration: 0.55,
+      duration: 0.58,
       attack: 0.08,
-      peakGain: 0.16,
-      pan: 0.3,
-      reverbSend: 0.65,
+      peakGain: 0.15,
+      pan: 0.32,
+      reverbSend: 0.66,
     });
     [76, 83, 88].forEach((midi, idx) => {
-      this.playBell(t + 0.16 + idx * 0.075, midiToFreq(midi), 0.6, 0.11, (idx - 1) * 0.3, 0.7);
+      this.playFmChime(t + 0.16 + idx * 0.07, midiToFreq(midi), 0.65, 0.12, (idx - 1) * 0.3, 0.72);
     });
   }
 
   private playDigGrail(t: number): void {
-    // Earthy shovel plunge + dirt scoop + resonant golden underground hum
     this.playNoise({
       buffer: 'pink',
       startTime: t,
-      duration: 0.16,
+      duration: 0.17,
       attack: 0.008,
-      peakGain: 0.28,
+      peakGain: 0.3,
       filterType: 'bandpass',
-      freqStart: 920,
-      freqEnd: 340,
+      freqStart: 900,
+      freqEnd: 320,
       q: 1.5,
     });
     this.playTone({
       type: 'triangle',
-      freqStart: 140,
-      freqEnd: 58,
+      freqStart: 138,
+      freqEnd: 54,
       startTime: t,
-      duration: 0.14,
+      duration: 0.15,
       attack: 0.004,
-      peakGain: 0.26,
+      peakGain: 0.28,
     });
-    // Soil toss
     this.playNoise({
       buffer: 'white',
       startTime: t + 0.14,
-      duration: 0.18,
+      duration: 0.19,
       attack: 0.02,
       peakGain: 0.15,
       filterType: 'bandpass',
-      freqStart: 1650,
-      freqEnd: 620,
+      freqStart: 1600,
+      freqEnd: 600,
       q: 1.2,
       pan: 0.2,
     });
-    // Subtle mysterious golden resonance
     [62, 69, 74].forEach((midi, idx) => {
-      this.playBell(t + 0.2 + idx * 0.06, midiToFreq(midi), 0.58, 0.11, (idx - 1) * 0.2, 0.6);
+      this.playPluck('harp', t + 0.2 + idx * 0.055, midi, 0.75, 0.14, (idx - 1) * 0.2, 0.6);
+      this.playFmChime(t + 0.22 + idx * 0.055, midiToFreq(midi + 12), 0.58, 0.085, (idx - 1) * 0.2, 0.64);
     });
   }
 
   private playError(t: number): void {
-    // Gentle non-jarring wooden muted double-thud
     this.playTone({
       type: 'triangle',
-      freqStart: 220,
-      freqEnd: 165,
+      freqStart: 215,
+      freqEnd: 162,
       startTime: t,
       duration: 0.09,
       attack: 0.004,
       peakGain: 0.22,
-      filterFreq: 750,
+      filterFreq: 700,
     });
     this.playTone({
       type: 'triangle',
-      freqStart: 175,
-      freqEnd: 120,
+      freqStart: 170,
+      freqEnd: 118,
       startTime: t + 0.095,
-      duration: 0.13,
+      duration: 0.135,
       attack: 0.004,
       peakGain: 0.22,
-      filterFreq: 680,
+      filterFreq: 640,
     });
   }
 }

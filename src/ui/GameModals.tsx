@@ -110,7 +110,10 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="homm-modal-header">
-          <h2 style={{ fontSize: '1.1rem' }}>Game Paused</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <Sparkles size={17} color="#f7dc84" />
+            <h2 style={{ fontSize: '1.1rem' }}>Chroniclz — Paused</h2>
+          </div>
           <button type="button" className="hud-icon-btn" onClick={onResume}>
             <X size={15} />
           </button>
@@ -310,7 +313,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
   onClose,
 }) => {
   const [slotName, setSlotName] = useState(
-    () => `Campaign ${new Date().toLocaleDateString()}`,
+    () => `Chroniclz ${new Date().toLocaleDateString()}`,
   );
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -553,9 +556,9 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Trophy size={20} color="#f7dc84" />
             <div>
-              <h2 style={{ fontSize: '1.12rem' }}>Hall of Fame</h2>
+              <h2 style={{ fontSize: '1.12rem' }}>Chroniclz — Hall of Fame</h2>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                Classic HoMM III High Scores &amp; Creature Ranks
+                Legendary Commanders, High Scores &amp; Creature Ranks
               </div>
             </div>
           </div>

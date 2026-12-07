@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Compass,
   Crown,
-  Eye,
   Hourglass,
   Layers,
   Map as MapIcon,
@@ -19,11 +18,14 @@ import {
 } from 'lucide-react';
 import {
   FACTION_META,
+  MAX_ARMY_SLOTS,
   PLAYER_COLOR_HEX,
   RESOURCE_META,
   RESOURCE_TYPES,
   type ArtifactDefinition,
   type AudioSettings,
+  type CreatureDefinition,
+  type CreatureId,
   type GameState,
   type HeroState,
   type MapLayer,
@@ -35,13 +37,20 @@ import {
   SafePortraitImg,
   computePlayerDailyIncome,
   formatNumber,
+  getHeroEffectiveStats,
   type UiAssetResolver,
 } from './uiHelpers';
+import {
+  CreatureTooltipBody,
+  HeroTooltipBody,
+  RichTooltip,
+} from './RichTooltip';
 
 export interface AdventureHudProps {
   state: GameState;
   currentLayer: MapLayer;
   audioSettings: AudioSettings;
+  creaturesById: Record<CreatureId, CreatureDefinition>;
   assets?: UiAssetResolver;
   minimapCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   onMinimapInteract?: (clientX: number, clientY: number, rect: DOMRect) => void;
@@ -66,6 +75,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   state,
   currentLayer,
   audioSettings,
+  creaturesById,
   assets,
   minimapCanvasRef,
   onMinimapInteract,
@@ -112,8 +122,12 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   const hasPlannedPath = Boolean(
     activeHero && activeHero.plannedPath && activeHero.plannedPath.length > 0,
   );
+  const activeHeroEffective = activeHero
+    ? getHeroEffectiveStats(activeHero, artifactsById)
+    : null;
 
-  const recentEvents = state.eventLog.slice(-5);
+  const recentEvents = state.eventLog.slice(-4);
+  const firstTownName = playerTowns[0]?.name ?? 'your Town';
 
   const handleMinimapPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!onMinimapInteract) return;
@@ -134,7 +148,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         zIndex: 20,
       }}
     >
-      {/* Top Sleek Glassmorphic Resource & Calendar Bar */}
+      {/* Top Illuminated Royal Obsidian Resource & Calendar Bar */}
       <header className="hud-top-bar hud-glass">
         {/* Left: 7 Resources + Daily Income */}
         <div className="hud-resource-strip">
@@ -142,17 +156,33 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             const amount = currentPlayer.resources[res] ?? 0;
             const inc = dailyIncome?.[res] ?? 0;
             return (
-              <div
+              <RichTooltip
                 key={res}
-                className="hud-resource-pill"
-                title={`${RESOURCE_META[res].label}: ${formatNumber(amount)} (+${formatNumber(inc)}/day)`}
+                content={
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <ResourceSvgIcon type={res} size={15} />
+                      <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                        {RESOURCE_META[res].label}
+                      </strong>
+                    </div>
+                    <div>
+                      Treasury: <strong>{formatNumber(amount)}</strong>
+                    </div>
+                    <div style={{ color: inc > 0 ? '#4ade80' : 'var(--text-secondary)' }}>
+                      Daily Income: +{formatNumber(inc)}/day
+                    </div>
+                  </div>
+                }
               >
-                <ResourceSvgIcon type={res} size={15} />
-                <span className="hud-resource-val">{formatNumber(amount)}</span>
-                {inc > 0 && (
-                  <span className="hud-resource-inc">+{formatNumber(inc)}</span>
-                )}
-              </div>
+                <div className="hud-resource-pill">
+                  <ResourceSvgIcon type={res} size={15} />
+                  <span className="hud-resource-val">{formatNumber(amount)}</span>
+                  {inc > 0 && (
+                    <span className="hud-resource-inc">+{formatNumber(inc)}</span>
+                  )}
+                </div>
+              </RichTooltip>
             );
           })}
         </div>
@@ -167,59 +197,85 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           }}
         >
           {/* Calendar Pill */}
-          <div
-            className="hud-calendar-pill"
-            title={`${state.currentWeekEvent.name}: ${state.currentWeekEvent.description}`}
+          <RichTooltip
+            content={
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 240 }}>
+                <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                  Month {state.date.month}, Week {state.date.week}, Day {state.date.day}
+                </strong>
+                <div style={{ color: '#fde68a', fontWeight: 600 }}>
+                  {state.currentWeekEvent.name}
+                </div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.73rem' }}>
+                  {state.currentWeekEvent.description}
+                </div>
+              </div>
+            }
           >
-            <Calendar size={13} />
-            <span>
-              M{state.date.month} · W{state.date.week} · D{state.date.day}
-            </span>
-          </div>
+            <div className="hud-calendar-pill">
+              <Calendar size={13} />
+              <span>
+                M{state.date.month} · W{state.date.week} · D{state.date.day}
+              </span>
+            </div>
+          </RichTooltip>
 
           {/* Active Player Banner */}
-          <div
-            className="hud-player-badge"
-            style={{ borderColor: `${colorInfo.primary}88` }}
-            title={`${currentPlayer.name} (${FACTION_META[currentPlayer.faction].name})`}
+          <RichTooltip
+            content={
+              <div>
+                <strong style={{ color: colorInfo.light }}>{currentPlayer.name}</strong>
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
+                  {FACTION_META[currentPlayer.faction].name} · {playerTowns.length} Towns ·{' '}
+                  {playerHeroes.length} Heroes
+                </div>
+              </div>
+            }
           >
-            <span
-              style={{
-                width: 9,
-                height: 9,
-                borderRadius: '50%',
-                background: colorInfo.primary,
-                boxShadow: `0 0 8px ${colorInfo.primary}`,
-              }}
-            />
-            <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {currentPlayer.name}
-            </span>
-          </div>
+            <div
+              className="hud-player-badge"
+              style={{ borderColor: `${colorInfo.primary}88` }}
+            >
+              <span
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: '50%',
+                  background: colorInfo.primary,
+                  boxShadow: `0 0 8px ${colorInfo.primary}`,
+                }}
+              />
+              <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {currentPlayer.name}
+              </span>
+            </div>
+          </RichTooltip>
 
           {/* Surface / Underground Toggle */}
           {state.map.hasUnderground && (
-            <button
-              type="button"
-              className={`hud-icon-btn ${currentLayer === 1 ? 'active' : ''}`}
-              onClick={onToggleLayer}
-              title="Toggle Surface / Underground (U)"
-            >
-              <Layers size={14} />
-              <span>{currentLayer === 0 ? 'Surface' : 'Under'}</span>
-            </button>
+            <RichTooltip content="Toggle Surface / Subterranean Cavern Layer (Hotkey: U)">
+              <button
+                type="button"
+                className={`hud-icon-btn ${currentLayer === 1 ? 'active' : ''}`}
+                onClick={onToggleLayer}
+              >
+                <Layers size={14} />
+                <span>{currentLayer === 0 ? 'Surface' : 'Under'}</span>
+              </button>
+            </RichTooltip>
           )}
 
           {/* Audio Quick Popover */}
           <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className={`hud-icon-btn ${audioSettings.muted ? '' : 'active'}`}
-              onClick={() => setAudioPopoverOpen((v) => !v)}
-              title="Audio Controls"
-            >
-              {audioSettings.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-            </button>
+            <RichTooltip content="Open Audio Mixer & Mute Controls">
+              <button
+                type="button"
+                className={`hud-icon-btn ${audioSettings.muted ? '' : 'active'}`}
+                onClick={() => setAudioPopoverOpen((v) => !v)}
+              >
+                {audioSettings.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+            </RichTooltip>
             {audioPopoverOpen && (
               <div
                 className="hud-glass-strong"
@@ -297,42 +353,34 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           </div>
 
           {/* Pause Button */}
-          <button
-            type="button"
-            className="hud-icon-btn"
-            onClick={onOpenPause}
-            title="Pause / Menu (P)"
-          >
-            <Pause size={14} />
-          </button>
+          <RichTooltip content="Pause Menu, Save/Load, Audio & Hotkeys (Hotkey: P / Esc)">
+            <button
+              type="button"
+              className="hud-icon-btn"
+              onClick={onOpenPause}
+            >
+              <Pause size={14} />
+            </button>
+          </RichTooltip>
         </div>
       </header>
 
       {/* AI Turn Banner */}
       {isAiTurn && (
         <div
-          className="hud-glass-strong"
+          className="chroniclz-plaque"
           style={{
             position: 'absolute',
             top: 66,
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '8px 18px',
-            borderRadius: 999,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 9,
             pointerEvents: 'auto',
             borderColor: colorInfo.primary,
+            fontSize: '0.8rem',
           }}
         >
           <Hourglass size={15} color={colorInfo.light} />
-          <span
-            className="font-display"
-            style={{ fontSize: '0.84rem', color: 'var(--text-parchment)' }}
-          >
-            {currentPlayer.name} is plotting moves…
-          </span>
+          <span>{currentPlayer.name} is plotting moves…</span>
         </div>
       )}
 
@@ -342,7 +390,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         className={`hud-rail-toggle hud-glass ${railOpen ? 'open' : ''}`}
         style={{ pointerEvents: 'auto' }}
         onClick={() => setRailOpen((v) => !v)}
-        title={railOpen ? 'Collapse Command Rail' : 'Expand Command Rail'}
+        aria-label={railOpen ? 'Collapse Command Rail' : 'Expand Command Rail'}
       >
         {railOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
       </button>
@@ -373,7 +421,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               left: 6,
               padding: '1px 6px',
               borderRadius: 4,
-              background: 'rgba(6, 8, 14, 0.78)',
+              background: 'rgba(6, 8, 14, 0.82)',
               fontSize: '0.64rem',
               color: 'var(--text-secondary)',
               pointerEvents: 'none',
@@ -384,7 +432,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           </div>
         </div>
 
-        {/* Hero Roster */}
+        {/* Hero Roster (Hover shows full 7-slot army via HeroTooltipBody!) */}
         <div className="hud-roster-section">
           <div className="hud-section-header">
             <span>Heroes ({playerHeroes.length})</span>
@@ -419,74 +467,90 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                   hero.templateId,
                   hero.faction,
                 );
+                const fallback = assets?.getHeroFallbackUrl?.(
+                  hero.templateId,
+                  hero.faction,
+                );
                 return (
-                  <button
+                  <RichTooltip
                     key={hero.id}
-                    type="button"
-                    className={`hud-roster-card ${selected ? 'selected' : ''}`}
-                    onClick={() => onSelectHero(hero.id)}
-                    onDoubleClick={() => onOpenHeroModal(hero.id)}
-                    title={`${hero.name} (Lv.${hero.level}) — Move ${Math.round(hero.movement)}/${Math.round(hero.maxMovement)}, Mana ${hero.mana}/${hero.maxMana}`}
+                    style={{ width: '100%' }}
+                    content={
+                      <HeroTooltipBody
+                        hero={hero}
+                        creaturesById={creaturesById}
+                        artifactsById={artifactsById}
+                        assets={assets}
+                      />
+                    }
                   >
-                    <SafePortraitImg
-                      src={portrait}
-                      alt={hero.name}
-                      size={36}
-                      accent={FACTION_META[hero.faction].accentHex}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 4,
-                        }}
-                      >
-                        <span
+                    <button
+                      type="button"
+                      className={`hud-roster-card ${selected ? 'selected' : ''}`}
+                      onClick={() => onSelectHero(hero.id)}
+                      onDoubleClick={() => onOpenHeroModal(hero.id)}
+                    >
+                      <SafePortraitImg
+                        src={portrait}
+                        fallbackSrc={fallback}
+                        alt={hero.name}
+                        size={36}
+                        accent={FACTION_META[hero.faction].accentHex}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
                           style={{
-                            fontSize: '0.77rem',
-                            fontWeight: 600,
-                            color: 'var(--text-parchment)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 4,
                           }}
                         >
-                          {hero.name}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '0.66rem',
-                            color: 'var(--gold-bright)',
-                            fontWeight: 700,
-                          }}
-                        >
-                          Lv.{hero.level}
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
-                        <div className="homm-bar-track" title="Movement Points">
-                          <div
-                            className="homm-bar-fill"
+                          <span
                             style={{
-                              width: `${movePct}%`,
-                              background: 'linear-gradient(90deg, #22c55e, #86efac)',
+                              fontSize: '0.77rem',
+                              fontWeight: 600,
+                              color: 'var(--text-parchment)',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
                             }}
-                          />
-                        </div>
-                        <div className="homm-bar-track" title="Spell Points">
-                          <div
-                            className="homm-bar-fill"
+                          >
+                            {hero.name}
+                          </span>
+                          <span
                             style={{
-                              width: `${manaPct}%`,
-                              background: 'linear-gradient(90deg, #2563eb, #60a5fa)',
+                              fontSize: '0.66rem',
+                              color: 'var(--gold-bright)',
+                              fontWeight: 700,
                             }}
-                          />
+                          >
+                            Lv.{hero.level}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
+                          <div className="homm-bar-track">
+                            <div
+                              className="homm-bar-fill"
+                              style={{
+                                width: `${movePct}%`,
+                                background: 'linear-gradient(90deg, #22c55e, #86efac)',
+                              }}
+                            />
+                          </div>
+                          <div className="homm-bar-track">
+                            <div
+                              className="homm-bar-fill"
+                              style={{
+                                width: `${manaPct}%`,
+                                background: 'linear-gradient(90deg, #2563eb, #60a5fa)',
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                  </RichTooltip>
                 );
               })
             )}
@@ -517,62 +581,75 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               playerTowns.map((town) => {
                 const selected = state.activeTownId === town.id;
                 return (
-                  <button
+                  <RichTooltip
                     key={town.id}
-                    type="button"
-                    className={`hud-roster-card ${selected ? 'selected' : ''}`}
-                    onClick={() => onSelectTown(town.id)}
-                    onDoubleClick={() => onOpenTownModal(town.id)}
-                    title={`${town.name} (${FACTION_META[town.faction].name}) — ${town.builtToday ? 'Built today' : 'Can build today'}`}
+                    style={{ width: '100%' }}
+                    content={
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                          {town.name} ({FACTION_META[town.faction].name})
+                        </strong>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                          {town.buildings.length} structures built ·{' '}
+                          <span style={{ color: town.builtToday ? '#fca5a5' : '#4ade80' }}>
+                            {town.builtToday ? 'Built today (1/1)' : 'Ready to build (0/1)'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)' }}>
+                          Click to center · Double-click to enter Town Screen
+                        </div>
+                      </div>
+                    }
                   >
-                    <FactionCrestSvg faction={town.faction} size={28} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: '0.77rem',
-                          fontWeight: 600,
-                          color: 'var(--text-parchment)',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {town.name}
+                    <button
+                      type="button"
+                      className={`hud-roster-card ${selected ? 'selected' : ''}`}
+                      onClick={() => onSelectTown(town.id)}
+                      onDoubleClick={() => onOpenTownModal(town.id)}
+                    >
+                      <FactionCrestSvg faction={town.faction} size={28} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '0.77rem',
+                            fontWeight: 600,
+                            color: 'var(--text-parchment)',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {town.name}
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: '0.67rem',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span>{FACTION_META[town.faction].name}</span>
+                          {town.hasGrail && (
+                            <span style={{ color: 'var(--gold-bright)' }}>★ Grail</span>
+                          )}
+                        </div>
                       </div>
-                      <div
+                      <span
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          fontSize: '0.67rem',
-                          color: 'var(--text-secondary)',
+                          width: 9,
+                          height: 9,
+                          borderRadius: '50%',
+                          background: town.builtToday ? '#ef4444' : '#22c55e',
+                          boxShadow: town.builtToday
+                            ? '0 0 6px rgba(239,68,68,0.65)'
+                            : '0 0 8px rgba(34,197,94,0.8)',
+                          flexShrink: 0,
                         }}
-                      >
-                        <span>{FACTION_META[town.faction].name}</span>
-                        {town.hasGrail && (
-                          <span style={{ color: 'var(--gold-bright)' }}>★ Grail</span>
-                        )}
-                      </div>
-                    </div>
-                    {/* Built-today Jewel */}
-                    <span
-                      title={
-                        town.builtToday
-                          ? 'Already constructed a building today'
-                          : 'Construction available today'
-                      }
-                      style={{
-                        width: 9,
-                        height: 9,
-                        borderRadius: '50%',
-                        background: town.builtToday ? '#ef4444' : '#22c55e',
-                        boxShadow: town.builtToday
-                          ? '0 0 6px rgba(239,68,68,0.65)'
-                          : '0 0 8px rgba(34,197,94,0.8)',
-                        flexShrink: 0,
-                      }}
-                    />
-                  </button>
+                      />
+                    </button>
+                  </RichTooltip>
                 );
               })
             )}
@@ -581,72 +658,90 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
 
         {/* Action Buttons */}
         <div className="hud-action-grid">
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn || playerHeroes.length === 0}
-            onClick={onNextHero}
-            title="Cycle to Next Hero (H)"
+          <RichTooltip content="Cycle to Next Hero (Hotkey: H)">
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn || playerHeroes.length === 0}
+              onClick={onNextHero}
+            >
+              <Compass size={14} />
+              <span>Hero</span>
+              <span className="hotkey-tag">H</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="Move selected Hero along plotted horseshoe path (Hotkey: M)">
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn || !hasPlannedPath}
+              onClick={onMoveActiveHero}
+            >
+              <Navigation size={14} />
+              <span>Move</span>
+              <span className="hotkey-tag">M</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip
+            content={
+              activeHero && !activeHero.hasSpellbook
+                ? `No Spellbook — buy one for 500 Gold at ${firstTownName}'s Mage Guild`
+                : 'Open selected Hero’s Spellbook (Hotkey: C)'
+            }
           >
-            <Compass size={14} />
-            <span>Hero</span>
-            <span className="hotkey-tag">H</span>
-          </button>
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn || !hasPlannedPath}
-            onClick={onMoveActiveHero}
-            title="Move Hero Along Plotted Path (M)"
-          >
-            <Navigation size={14} />
-            <span>Move</span>
-            <span className="hotkey-tag">M</span>
-          </button>
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn || !activeHero}
-            onClick={onOpenSpellbook}
-            title="Open Hero Spellbook (C)"
-          >
-            <BookOpen size={14} />
-            <span>Spells</span>
-            <span className="hotkey-tag">C</span>
-          </button>
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn}
-            onClick={onOpenKingdomOverview}
-            title="Kingdom Overview (K)"
-          >
-            <Crown size={14} />
-            <span>Realm</span>
-            <span className="hotkey-tag">K</span>
-          </button>
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn}
-            onClick={onOpenPuzzleMap}
-            title="Obelisk Puzzle Map (V)"
-          >
-            <MapIcon size={14} />
-            <span>Puzzle</span>
-            <span className="hotkey-tag">V</span>
-          </button>
-          <button
-            type="button"
-            className="hud-action-btn"
-            disabled={isAiTurn || !activeHero}
-            onClick={onDigGrail}
-            title="Dig for the Grail (D) — Requires Full Movement"
-          >
-            <Shovel size={14} />
-            <span>Dig</span>
-            <span className="hotkey-tag">D</span>
-          </button>
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn || !activeHero}
+              onClick={onOpenSpellbook}
+            >
+              <BookOpen size={14} />
+              <span>Spells</span>
+              <span className="hotkey-tag">C</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="View Kingdom Overview, Mines & Daily Income (Hotkey: K)">
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn}
+              onClick={onOpenKingdomOverview}
+            >
+              <Crown size={14} />
+              <span>Realm</span>
+              <span className="hotkey-tag">K</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="Inspect Obelisk Puzzle Map to locate the Grail (Hotkey: V)">
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn}
+              onClick={onOpenPuzzleMap}
+            >
+              <MapIcon size={14} />
+              <span>Puzzle</span>
+              <span className="hotkey-tag">V</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="Dig for the Grail at current tile — requires full movement points (Hotkey: D)">
+            <button
+              type="button"
+              className="hud-action-btn"
+              style={{ width: '100%' }}
+              disabled={isAiTurn || !activeHero}
+              onClick={onDigGrail}
+            >
+              <Shovel size={14} />
+              <span>Dig</span>
+              <span className="hotkey-tag">D</span>
+            </button>
+          </RichTooltip>
         </div>
 
         {/* End Turn Primary CTA */}
@@ -656,21 +751,229 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           style={{ width: '100%', padding: '9px 12px' }}
           disabled={isAiTurn}
           onClick={onEndTurn}
-          title="End Turn (E)"
         >
           <Hourglass size={14} />
           End Turn (E)
         </button>
       </aside>
 
-      {/* Bottom-Left Subtle Event Feed & Active Hero Quick Chip */}
+      {/* Bottom-Center Selected Hero Command Dock (Portrait + Stats + Gauges + All 7 Army Slots!) */}
+      {activeHero && activeHeroEffective && !isAiTurn && (
+        <section className="hud-hero-dock hud-glass-strong">
+          {/* Portrait & Quick Open Hero Sheet */}
+          <RichTooltip
+            content={
+              <HeroTooltipBody
+                hero={activeHero}
+                creaturesById={creaturesById}
+                artifactsById={artifactsById}
+                assets={assets}
+              />
+            }
+          >
+            <button
+              type="button"
+              onClick={() => onOpenHeroModal(activeHero.id)}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                textAlign: 'left',
+                flexShrink: 0,
+              }}
+            >
+              <SafePortraitImg
+                src={assets?.getHeroPortraitUrl?.(activeHero.templateId, activeHero.faction)}
+                fallbackSrc={assets?.getHeroFallbackUrl?.(
+                  activeHero.templateId,
+                  activeHero.faction,
+                )}
+                alt={activeHero.name}
+                size={46}
+                accent={FACTION_META[activeHero.faction].accentHex}
+                rounded={8}
+              />
+              <div style={{ minWidth: 112 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <strong
+                    className="font-display"
+                    style={{
+                      fontSize: '0.82rem',
+                      color: 'var(--gold-bright)',
+                      maxWidth: 96,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {activeHero.name}
+                  </strong>
+                  <span style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                    L{activeHero.level}
+                  </span>
+                </div>
+                {/* Primary Stat Chips */}
+                <div style={{ display: 'flex', gap: 5, fontSize: '0.67rem', color: 'var(--text-primary)', marginTop: 2 }}>
+                  <span>A <strong>{activeHeroEffective.total.attack}</strong></span>
+                  <span>D <strong>{activeHeroEffective.total.defense}</strong></span>
+                  <span>P <strong>{activeHeroEffective.total.power}</strong></span>
+                  <span>K <strong>{activeHeroEffective.total.knowledge}</strong></span>
+                </div>
+                {/* Movement & Mana Gauges */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, marginTop: 4 }}>
+                  <div title={`Movement ${Math.round(activeHero.movement)}/${Math.round(activeHero.maxMovement)}`}>
+                    <div className="homm-bar-track" style={{ height: 4 }}>
+                      <div
+                        className="homm-bar-fill"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (activeHero.movement / Math.max(1, activeHero.maxMovement)) * 100))}%`,
+                          background: 'linear-gradient(90deg, #22c55e, #86efac)',
+                        }}
+                      />
+                    </div>
+                    <div style={{ fontSize: '0.58rem', color: '#86efac', marginTop: 1 }}>
+                      {Math.round(activeHero.movement)}/{Math.round(activeHero.maxMovement)}
+                    </div>
+                  </div>
+                  <div title={`Mana ${activeHero.mana}/${activeHero.maxMana}`}>
+                    <div className="homm-bar-track" style={{ height: 4 }}>
+                      <div
+                        className="homm-bar-fill"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (activeHero.mana / Math.max(1, activeHero.maxMana)) * 100))}%`,
+                          background: 'linear-gradient(90deg, #2563eb, #60a5fa)',
+                        }}
+                      />
+                    </div>
+                    <div style={{ fontSize: '0.58rem', color: '#93c5fd', marginTop: 1 }}>
+                      {activeHero.mana}/{activeHero.maxMana} MP
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+          </RichTooltip>
+
+          {/* Divider */}
+          <div
+            style={{
+              width: 1,
+              height: 44,
+              background: 'linear-gradient(180deg, transparent, rgba(212,175,55,0.4), transparent)',
+              flexShrink: 0,
+            }}
+          />
+
+          {/* Always-Visible 7-Slot Hero Army Strip */}
+          <div className="hud-hero-dock-army">
+            {Array.from({ length: MAX_ARMY_SLOTS }).map((_, idx) => {
+              const slot = activeHero.army[idx];
+              const cr = slot ? creaturesById[slot.creatureId] : null;
+              if (!slot || !cr) {
+                return (
+                  <div key={idx} className="hud-hero-dock-slot empty" />
+                );
+              }
+              const accent =
+                cr.faction === 'castle'
+                  ? '#e5c158'
+                  : cr.faction === 'necropolis'
+                    ? '#4ade80'
+                    : '#f97316';
+              return (
+                <RichTooltip
+                  key={idx}
+                  content={
+                    <CreatureTooltipBody
+                      creature={cr}
+                      count={slot.count}
+                      assets={assets}
+                    />
+                  }
+                >
+                  <button
+                    type="button"
+                    className="hud-hero-dock-slot"
+                    onClick={() => onOpenHeroModal(activeHero.id)}
+                    style={{ padding: 0 }}
+                  >
+                    <SafePortraitImg
+                      src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
+                      fallbackSrc={assets?.getCreatureFallbackUrl?.(slot.creatureId)}
+                      alt={cr.name}
+                      size={44}
+                      accent={accent}
+                      rounded={6}
+                    />
+                    <span
+                      className="army-slot-count"
+                      style={{ top: 2, right: 2, fontSize: '0.62rem', padding: '0px 4px' }}
+                    >
+                      {slot.count}
+                    </span>
+                  </button>
+                </RichTooltip>
+              );
+            })}
+          </div>
+
+          {/* Quick Spellbook Medallion */}
+          <RichTooltip
+            content={
+              activeHero.hasSpellbook ? (
+                <div>
+                  <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                    Open Spellbook (C)
+                  </strong>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                    {activeHero.spellbook.length} spell(s) known · {activeHero.mana}/
+                    {activeHero.maxMana} Mana
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <strong style={{ color: '#f59e0b' }}>No Spellbook Equipped</strong>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                    Visit {firstTownName}&apos;s Mage Guild and purchase a Spellbook
+                    for 500 Gold to copy &amp; cast spells.
+                  </div>
+                </div>
+              )
+            }
+          >
+            <button
+              type="button"
+              className={`hud-icon-btn ${activeHero.hasSpellbook ? 'active' : ''}`}
+              style={{
+                width: 38,
+                height: 44,
+                padding: 0,
+                flexDirection: 'column',
+                gap: 2,
+                opacity: activeHero.hasSpellbook ? 1 : 0.62,
+              }}
+              onClick={onOpenSpellbook}
+            >
+              <BookOpen size={16} />
+              <span style={{ fontSize: '0.58rem' }}>
+                {activeHero.hasSpellbook ? `${activeHero.spellbook.length}` : 'Lock'}
+              </span>
+            </button>
+          </RichTooltip>
+        </section>
+      )}
+
+      {/* Bottom-Left Compact Event Feed */}
       <div className="hud-event-feed">
         {state.currentWeekEvent && state.date.day === 1 && (
           <div
             className="hud-event-item"
             style={{
               borderLeftColor: '#f7dc84',
-              background: 'rgba(26, 22, 12, 0.86)',
+              background: 'rgba(26, 22, 12, 0.9)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -709,35 +1012,6 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             </div>
           );
         })}
-        {activeHero && !isAiTurn && (
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '4px 10px',
-              borderRadius: 7,
-              background: 'rgba(12, 15, 25, 0.72)',
-              border: '1px solid rgba(212, 175, 55, 0.2)',
-              fontSize: '0.72rem',
-              color: 'var(--text-secondary)',
-              width: 'fit-content',
-              pointerEvents: 'auto',
-              cursor: 'pointer',
-            }}
-            onClick={() => onOpenHeroModal(activeHero.id)}
-            title="Click to open Hero Sheet"
-          >
-            <Eye size={12} color="#d4af37" />
-            <span>
-              <strong style={{ color: 'var(--text-parchment)' }}>
-                {activeHero.name}
-              </strong>{' '}
-              · Move {Math.round(activeHero.movement)}/{Math.round(activeHero.maxMovement)}{' '}
-              · Mana {activeHero.mana}/{activeHero.maxMana}
-            </span>
-          </div>
-        )}
       </div>
     </div>
   );
