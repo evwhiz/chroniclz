@@ -311,33 +311,28 @@ export const TownModal: React.FC<TownModalProps> = ({
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
         />
 
-        {/* Sleek Floating Town Header Bar */}
-        <div
-          className="hud-glass"
-          style={{
-            position: 'absolute',
-            top: 10,
-            left: 12,
-            right: 12,
-            padding: '7px 14px',
-            borderRadius: 10,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            zIndex: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FactionCrestSvg faction={town.faction} size={28} />
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <h2 style={{ fontSize: '1.05rem' }}>{town.name}</h2>
+        {/* Sleek Single-Row Floating Town Header Bar (Zero Wrap at 1280x720 & 1440x900) */}
+        <div className="town-header-bar hud-glass">
+          <div className="town-header-identity">
+            <FactionCrestSvg faction={town.faction} size={26} />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                <h2
+                  style={{
+                    fontSize: '0.98rem',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {town.name}
+                </h2>
                 <span
                   className="pill-badge"
                   style={{
                     background: `${factionMeta.accentHex}22`,
                     color: factionMeta.accentHex,
+                    flexShrink: 0,
                   }}
                 >
                   {factionMeta.name}
@@ -348,44 +343,61 @@ export const TownModal: React.FC<TownModalProps> = ({
                     style={{
                       background: 'rgba(247, 220, 132, 0.2)',
                       color: '#f7dc84',
+                      flexShrink: 0,
                     }}
                   >
                     ★ {factionMeta.grailBuildingName}
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+              <div
+                style={{
+                  fontSize: '0.68rem',
+                  color: 'var(--text-secondary)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
                 {town.builtToday ? (
-                  <span style={{ color: '#fca5a5' }}>
-                    Daily construction complete (1/1 today)
-                  </span>
+                  <span style={{ color: '#fca5a5' }}>Built today (1/1)</span>
                 ) : (
-                  <span style={{ color: '#4ade80' }}>
-                    Ready to construct a structure today (0/1)
-                  </span>
+                  <span style={{ color: '#4ade80' }}>Ready to build (0/1)</span>
                 )}{' '}
-                · Hover structures below to preview blueprints in the diorama
+                · Hover structures below to preview blueprints
               </div>
             </div>
           </div>
 
-          {/* Compact Resource Bar */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-            {RESOURCE_TYPES.map((res) => (
-              <div key={res} className="hud-resource-pill">
-                <ResourceSvgIcon type={res} size={14} />
-                <span className="hud-resource-val">
-                  {formatNumber(player.resources[res] ?? 0)}
-                </span>
-              </div>
-            ))}
+          {/* Single-Row Resource Strip + Leave Town */}
+          <div className="town-header-right">
+            <div className="town-header-resources">
+              {RESOURCE_TYPES.map((res) => (
+                <RichTooltip
+                  key={res}
+                  content={`${RESOURCE_META[res].label}: ${formatNumber(player.resources[res] ?? 0)}`}
+                >
+                  <div className="hud-resource-pill">
+                    <ResourceSvgIcon type={res} size={14} />
+                    <span className="hud-resource-val">
+                      {formatNumber(player.resources[res] ?? 0)}
+                    </span>
+                  </div>
+                </RichTooltip>
+              ))}
+            </div>
             <button
               type="button"
               className="homm-btn"
-              style={{ padding: '6px 12px', marginLeft: 4 }}
+              style={{
+                padding: '5px 11px',
+                fontSize: '0.74rem',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
               onClick={onClose}
             >
-              <X size={14} />
+              <X size={13} />
               Leave Town
             </button>
           </div>
@@ -532,19 +544,22 @@ export const TownModal: React.FC<TownModalProps> = ({
                             gap: 6,
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                             <SafePortraitImg
                               src={assets?.getBuildingIconUrl?.(b.id, town.faction)}
                               alt={b.name}
-                              size={26}
-                              accent={factionMeta.accentHex}
-                              rounded={5}
+                              size={36}
+                              accent={isBuilt ? '#4ade80' : factionMeta.accentHex}
+                              rounded={6}
                             />
                             <span
                               style={{
                                 fontSize: '0.8rem',
                                 fontWeight: 600,
                                 color: isBuilt ? '#86efac' : 'var(--text-parchment)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
                               }}
                             >
                               {b.name}

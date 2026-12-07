@@ -27,3 +27,9 @@ Thumbs.db
 *.swp
 *.swo
 
+# Local secrets & raw generated art sheets
+.env
+.env.*
+public/assets/_raw/
+
+

@@ -777,18 +777,32 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     <span>Artifacts Captured</span>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {combat.outcome.artifactsCaptured.map((artId) => (
-                      <span
-                        key={artId}
-                        className="pill-badge"
-                        style={{
-                          background: 'rgba(247, 220, 132, 0.18)',
-                          color: 'var(--gold-bright)',
-                        }}
-                      >
-                        {artifactsById[artId]?.name ?? humanizeId(artId)}
-                      </span>
-                    ))}
+                    {combat.outcome.artifactsCaptured.map((artId) => {
+                      const artDef = artifactsById[artId];
+                      return (
+                        <RichTooltip
+                          key={artId}
+                          content={artDef?.description ?? 'Captured artifact'}
+                        >
+                          <span
+                            className="pill-badge"
+                            style={{
+                              background: 'rgba(247, 220, 132, 0.18)',
+                              color: 'var(--gold-bright)',
+                              padding: '3px 8px 3px 4px',
+                            }}
+                          >
+                            <SafePortraitImg
+                              src={assets?.getArtifactIconUrl?.(artId)}
+                              alt={artDef?.name ?? artId}
+                              size={20}
+                              rounded={4}
+                            />
+                            <span>{artDef?.name ?? humanizeId(artId)}</span>
+                          </span>
+                        </RichTooltip>
+                      );
+                    })}
                   </div>
                 </div>
               )}

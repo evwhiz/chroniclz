@@ -80,6 +80,7 @@ const HOTKEY_REFERENCE: Array<[string, string]> = [
   ['M', 'Move Hero Along Path'],
   ['C', 'Open Spellbook'],
   ['U', 'Toggle Surface / Underground'],
+  ['G', 'Toggle Map Tile Grid'],
   ['K', 'Kingdom Overview'],
   ['V', 'Obelisk Puzzle Map'],
   ['D', 'Dig for Grail (Adv) / Defend (Combat)'],
@@ -760,20 +761,30 @@ export const LevelUpModal: React.FC<LevelUpModalProps> = ({
                     transition: 'all 140ms ease',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong className="font-display" style={{ color: 'var(--gold-bright)', fontSize: '0.92rem' }}>
-                      {def?.name ?? humanizeId(opt.skillId)}
-                    </strong>
-                    <span
-                      className="pill-badge"
-                      style={{
-                        background: 'rgba(212, 175, 55, 0.2)',
-                        color: '#f7dc84',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      {opt.nextLevel}
-                    </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <SafePortraitImg
+                      src={assets?.getSecondarySkillIconUrl?.(opt.skillId, opt.nextLevel)}
+                      alt={def?.name ?? opt.skillId}
+                      size={42}
+                      accent="#f7dc84"
+                      rounded={7}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <strong className="font-display" style={{ color: 'var(--gold-bright)', fontSize: '0.9rem', display: 'block' }}>
+                        {def?.name ?? humanizeId(opt.skillId)}
+                      </strong>
+                      <span
+                        className="pill-badge"
+                        style={{
+                          background: 'rgba(212, 175, 55, 0.2)',
+                          color: '#f7dc84',
+                          textTransform: 'uppercase',
+                          marginTop: 3,
+                        }}
+                      >
+                        {opt.nextLevel}
+                      </span>
+                    </div>
                   </div>
                   <div style={{ fontSize: '0.77rem', color: 'var(--text-primary)' }}>
                     {def?.descriptions[opt.nextLevel] ?? 'Improves hero prowess.'}

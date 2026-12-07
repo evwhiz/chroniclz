@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getResourceIconUrl } from '../renderer';
 import {
   FACTION_META,
   MINE_DAILY_YIELD,
@@ -427,6 +428,36 @@ export const ResourceSvgIcon: React.FC<{
   type: ResourceType;
   size?: number;
 }> = ({ type, size = 16 }) => {
+  const iconSrc = getResourceIconUrl(type);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [iconSrc]);
+
+  if (iconSrc && !imgFailed) {
+    return (
+      <img
+        src={iconSrc}
+        alt={RESOURCE_META[type].label}
+        width={size}
+        height={size}
+        draggable={false}
+        onError={() => setImgFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'cover',
+          borderRadius: Math.max(3, Math.round(size * 0.22)),
+          border: '1px solid rgba(212, 175, 55, 0.36)',
+          background: '#0c0f1a',
+          flexShrink: 0,
+          display: 'inline-block',
+        }}
+      />
+    );
+  }
+
   const color = RESOURCE_META[type].color;
   switch (type) {
     case 'gold':
@@ -548,6 +579,8 @@ export interface UiAssetResolver {
   getArtifactIconUrl?: (artifactId: string) => string;
   getSpellIconUrl?: (spellId: string) => string;
   getBuildingIconUrl?: (buildingId: string, faction: FactionId) => string;
+  getSecondarySkillIconUrl?: (skillId: SecondarySkillId, level?: SkillLevel) => string;
+  getResourceIconUrl?: (resource: ResourceType) => string;
 }
 
 export const SafePortraitImg: React.FC<{
@@ -585,11 +618,15 @@ export const SafePortraitImg: React.FC<{
         style={{
           width: size,
           height: size,
+          aspectRatio: '1 / 1',
           objectFit: 'cover',
+          objectPosition: 'center',
           borderRadius: rounded,
           border: `1px solid ${accent}88`,
+          boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.45)',
           background: '#0d101b',
           flexShrink: 0,
+          display: 'block',
         }}
       />
     );

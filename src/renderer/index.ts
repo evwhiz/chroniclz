@@ -3,11 +3,27 @@
 // =============================================================================
 
 export {
+  ASSET_MANIFEST,
+  ILLUSTRATED_HERO_PORTRAITS,
+  ILLUSTRATED_CREATURE_PORTRAITS,
+  ILLUSTRATED_CREATURE_SPRITES,
+  ILLUSTRATED_TERRAIN_TEXTURES,
+  ILLUSTRATED_MAP_OBJECTS,
+  ILLUSTRATED_RESOURCE_ICONS,
+  ILLUSTRATED_BUILDING_ICONS,
+  ILLUSTRATED_SPELL_ICONS,
+  ILLUSTRATED_SKILL_ICONS,
+  ILLUSTRATED_ARTIFACT_ICONS,
+} from './assetManifest';
+
+export {
   SpriteFactory,
   spriteFactory,
+  configureAssetManifest,
   loadIllustratedTexture,
   getHomeScreenBackdropUrl,
   getCreaturePortraitUrl,
+  getCreatureSpriteUrl,
   getFallbackCreaturePortraitUrl,
   getHeroPortraitUrl,
   getFallbackHeroPortraitUrl,

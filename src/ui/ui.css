@@ -811,6 +811,56 @@
   animation: homm-fade-in 160ms ease-out;
 }
 
+.town-header-bar {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  height: 50px;
+  padding: 0 12px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 10px;
+  z-index: 10;
+  overflow: hidden;
+}
+
+.town-header-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.town-header-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.town-header-resources {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.town-header-resources .hud-resource-pill {
+  padding: 3px 6px;
+  gap: 4px;
+}
+
+.town-header-resources .hud-resource-val {
+  font-size: 0.78rem;
+}
+
 .town-scene-stage {
   position: relative;
   flex: 1 1 54%;

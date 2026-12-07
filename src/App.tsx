@@ -95,6 +95,8 @@ import {
   getFallbackCreaturePortraitUrl,
   getFallbackHeroPortraitUrl,
   getHeroPortraitUrl,
+  getResourceIconUrl,
+  getSecondarySkillIconUrl,
   getSpellIconUrl,
   minimapClientToTile,
   renderMinimap,
@@ -170,6 +172,7 @@ export function App(): React.ReactElement {
 
   // View / Modal state
   const [currentLayer, setCurrentLayer] = useState<MapLayer>(0);
+  const [showAdventureGrid, setShowAdventureGrid] = useState(false);
   const [openTownId, setOpenTownId] = useState<string | null>(null);
   const [townTab, setTownTab] = useState<TownTabId>('build');
   const [townNotice, setTownNotice] = useState<string | null>(null);
@@ -273,6 +276,9 @@ export function App(): React.ReactElement {
       },
       getBuildingIconUrl: (buildingId, faction) =>
         getBuildingIconUrl(buildingId as BuildingId, faction),
+      getSecondarySkillIconUrl: (skillId, level) =>
+        getSecondarySkillIconUrl(skillId, level),
+      getResourceIconUrl: (resource) => getResourceIconUrl(resource),
     }),
     [],
   );
@@ -396,6 +402,7 @@ export function App(): React.ReactElement {
           viewerPlayerId: viewer?.id,
           plannedPath,
           dimensionDoorTiles,
+          showGrid: showAdventureGrid,
         });
       }
       if (minimapCanvasRef.current) {
@@ -409,7 +416,7 @@ export function App(): React.ReactElement {
         });
       }
     },
-    [currentLayer, pendingDimensionDoor],
+    [currentLayer, pendingDimensionDoor, showAdventureGrid],
   );
 
   // Helper: inspect any pending level ups for current human player
@@ -815,11 +822,11 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasGame, adventureHostEl]);
 
-  // Sync AdventureCanvas & Minimap on state/layer/DimensionDoor revisions
+  // Sync AdventureCanvas & Minimap on state/layer/DimensionDoor/Grid revisions
   useEffect(() => {
     if (!game) return;
     syncAdventureViews(game, currentLayer);
-  }, [game, rev, currentLayer, pendingDimensionDoor, syncAdventureViews]);
+  }, [game, rev, currentLayer, pendingDimensionDoor, showAdventureGrid, syncAdventureViews]);
 
   // Mount TownCanvasController when TownModal is open & host mounts
   useEffect(() => {
@@ -1592,6 +1599,10 @@ export function App(): React.ReactElement {
       }
     },
     onToggleUnderground: handleToggleLayer,
+    onToggleGrid: () => {
+      playSfxSafe('click');
+      setShowAdventureGrid((v) => !v);
+    },
     onKingdomOverview: () => setKingdomOpen(true),
     onPuzzleMap: () => setPuzzleOpen(true),
     onDigGrail: handleDigGrail,
@@ -1806,6 +1817,11 @@ export function App(): React.ReactElement {
               }}
               onDigGrail={handleDigGrail}
               onToggleLayer={handleToggleLayer}
+              showGrid={showAdventureGrid}
+              onToggleGrid={() => {
+                playSfxSafe('click');
+                setShowAdventureGrid((v) => !v);
+              }}
               onOpenPause={() => {
                 playSfxSafe('click');
                 clearAdventureHover();

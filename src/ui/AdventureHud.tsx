@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Compass,
   Crown,
+  Grid3X3,
   Hourglass,
   Layers,
   Map as MapIcon,
@@ -66,6 +67,8 @@ export interface AdventureHudProps {
   onOpenPuzzleMap: () => void;
   onDigGrail: () => void;
   onToggleLayer: () => void;
+  showGrid?: boolean;
+  onToggleGrid?: () => void;
   onOpenPause: () => void;
   onUpdateAudio: (partial: Partial<AudioSettings>) => void;
   artifactsById?: Record<string, ArtifactDefinition>;
@@ -91,6 +94,8 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   onOpenPuzzleMap,
   onDigGrail,
   onToggleLayer,
+  showGrid = false,
+  onToggleGrid,
   onOpenPause,
   onUpdateAudio,
   artifactsById,
@@ -261,6 +266,22 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               >
                 <Layers size={14} />
                 <span>{currentLayer === 0 ? 'Surface' : 'Under'}</span>
+              </button>
+            </RichTooltip>
+          )}
+
+          {/* Subtle Map Grid Overlay Toggle (G) */}
+          {onToggleGrid && (
+            <RichTooltip
+              content={`${showGrid ? 'Hide' : 'Show'} subtle Adventure Map tile grid (Hotkey: G)`}
+            >
+              <button
+                type="button"
+                className={`hud-icon-btn ${showGrid ? 'active' : ''}`}
+                onClick={onToggleGrid}
+                aria-label="Toggle Map Grid"
+              >
+                <Grid3X3 size={14} />
               </button>
             </RichTooltip>
           )}

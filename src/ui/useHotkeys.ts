@@ -11,6 +11,7 @@ export interface HotkeyHandlers {
   onDefend?: () => void;
   onSpellbook?: () => void;
   onToggleUnderground?: () => void;
+  onToggleGrid?: () => void;
   onKingdomOverview?: () => void;
   onPuzzleMap?: () => void;
   onDigGrail?: () => void;
@@ -33,7 +34,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * Authentic HoMM III keyboard shortcuts:
  * E: End Turn | H: Next Hero | T: Next Town | M: Move Hero
  * W: Wait (Combat) | D: Defend (Combat) / Dig Grail (Adventure)
- * C: Spellbook | U: Surface/Underground | K: Kingdom Overview
+ * C: Spellbook | U: Surface/Underground | G: Map Grid | K: Kingdom Overview
  * V: Puzzle Map | Q: Auto-Combat | P: Pause | Space: Revisit/Confirm | Esc: Close/Pause
  * Arrows / WASD (Adventure): Pan Camera
  */
@@ -49,6 +50,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     onDefend,
     onSpellbook,
     onToggleUnderground,
+    onToggleGrid,
     onKingdomOverview,
     onPuzzleMap,
     onDigGrail,
@@ -152,6 +154,10 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
           e.preventDefault();
           onToggleUnderground?.();
           break;
+        case 'g':
+          e.preventDefault();
+          onToggleGrid?.();
+          break;
         case 'k':
           e.preventDefault();
           onKingdomOverview?.();
@@ -209,6 +215,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     onDefend,
     onSpellbook,
     onToggleUnderground,
+    onToggleGrid,
     onKingdomOverview,
     onPuzzleMap,
     onDigGrail,

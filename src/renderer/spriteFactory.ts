@@ -7,7 +7,8 @@
 // autotiled shorelines, roads, map objects, mounted heroes, and all 32
 // anatomically proportioned combat creatures.
 
-import { Assets, Texture } from 'pixi.js';
+import { Assets, Rectangle, Texture } from 'pixi.js';
+import { ASSET_MANIFEST } from './assetManifest';
 import type {
   AdventureObject,
   ArtifactId,
@@ -35,43 +36,55 @@ import {
 } from '../core/constants';
 
 // -----------------------------------------------------------------------------
-// Illustrated Asset Manifest & Async PixiJS v8 Loader
+// Illustrated Asset Manifest Adapter & Async PixiJS v8 Loader
 // -----------------------------------------------------------------------------
 
-const ILLUSTRATED_HERO_IDS = new Set<string>([
-  'orrin',
-  'valeska',
-  'edric',
-  'sylvia',
-  'lord_haart',
-  'sorsha',
-  'christian',
-  'adela',
-  'straker',
-  'vokial',
-  'moandor',
-  'charna',
-  'tamika',
-  'isra',
-  'clavius',
-  'sandro',
-]);
+type ManifestCollection = ReadonlySet<string> | Readonly<Record<string, string>>;
 
-// Exactly the 8 illustrated creature portraits present under public/assets/creatures/
-// (all other 24 creatures use the upgraded hand-inked procedural portraits with zero 404s)
-const ILLUSTRATED_CREATURE_IDS = new Set<string>([
-  'skeleton',
-  'skeleton_warrior',
-  'walking_dead',
-  'zombie',
-  'wight',
-  'wraith',
-  'vampire',
-  'vampire_lord',
-]);
+interface ActiveAssetManifest {
+  heroPortraits: ManifestCollection;
+  creaturePortraits: ManifestCollection;
+  creatureSprites: ManifestCollection;
+  terrainTextures: ManifestCollection;
+  mapObjects: ManifestCollection;
+  resourceIcons: ManifestCollection;
+  buildingIcons: ManifestCollection;
+  spellIcons: ManifestCollection;
+  skillIcons: ManifestCollection;
+  artifactIcons: ManifestCollection;
+}
+
+let activeManifest: ActiveAssetManifest = { ...ASSET_MANIFEST };
+
+export function configureAssetManifest(manifest: Partial<ActiveAssetManifest>): void {
+  activeManifest = { ...activeManifest, ...manifest };
+}
+
+function manifestResolveUrl(
+  col: ManifestCollection,
+  id: string,
+  defaultDir: string,
+): string | null {
+  if (col instanceof Set) {
+    return col.has(id) ? `${defaultDir}/${id}.png` : null;
+  }
+  const rec = col as Readonly<Record<string, string>>;
+  const val = rec[id];
+  if (typeof val === 'string' && val.length > 0) {
+    return val.startsWith('/') ? val : `${defaultDir}/${val}`;
+  }
+  return null;
+}
+
+function manifestKeys(col: ManifestCollection): string[] {
+  if (col instanceof Set) return Array.from(col);
+  return Object.keys(col as Readonly<Record<string, string>>);
+}
 
 const illustratedTextureCache = new Map<string, Texture>();
 const illustratedTexturePending = new Map<string, Promise<Texture>>();
+const illustratedImageCache = new Map<string, HTMLImageElement>();
+const illustratedImagePending = new Map<string, Promise<HTMLImageElement | null>>();
 
 /**
  * Loads an illustrated PNG texture via PixiJS v8 `Assets.load`, caching the
@@ -97,8 +110,7 @@ export async function loadIllustratedTexture(
     } catch {
       // Graceful fallback when illustrated asset is unavailable (e.g. headless test)
     }
-    const fb = fallback();
-    return fb;
+    return fallback();
   })();
 
   illustratedTexturePending.set(url, promise);
@@ -107,6 +119,30 @@ export async function loadIllustratedTexture(
   } finally {
     illustratedTexturePending.delete(url);
   }
+}
+
+function loadHtmlImage(url: string): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
+  const cached = illustratedImageCache.get(url);
+  if (cached) return Promise.resolve(cached);
+  const inflight = illustratedImagePending.get(url);
+  if (inflight) return inflight;
+
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      illustratedImageCache.set(url, img);
+      resolve(img);
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+
+  illustratedImagePending.set(url, promise);
+  return promise.finally(() => {
+    illustratedImagePending.delete(url);
+  });
 }
 
 export function getHomeScreenBackdropUrl(): string {
@@ -648,103 +684,6 @@ function renderShorelineTile(landMask: number): HTMLCanvasElement {
   if (landMask & 2) drawEdge('e');
   if (landMask & 4) drawEdge('s');
   if (landMask & 8) drawEdge('w');
-
-  return canvas;
-}
-
-/**
- * Seamless 4-bit N(1)/E(2)/S(4)/W(8) road tile overlay with feathered dirt
- * borders and hand-inked masonry cobblestone blocks.
- */
-function renderRoadTile(road: RoadType, mask: number): HTMLCanvasElement {
-  const S = 64;
-  const C = S / 2;
-  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
-  if (road === 'none') return canvas;
-
-  const palette: Record<
-    Exclude<RoadType, 'none'>,
-    { base: string; edge: string; hi: string; width: number }
-  > = {
-    dirt: { base: '#8c6947', edge: '#3d2a19', hi: '#b58f67', width: 16 },
-    gravel: { base: '#8a857c', edge: '#3d3935', hi: '#b9b4aa', width: 17 },
-    cobblestone: { base: '#8c94a1', edge: '#2a303b', hi: '#c9d1de', width: 19 },
-  };
-  const p = palette[road];
-  const hasN = (mask & 1) !== 0;
-  const hasE = (mask & 2) !== 0;
-  const hasS = (mask & 4) !== 0;
-  const hasW = (mask & 8) !== 0;
-
-  const drawPaths = (strokeWidth: number, color: string) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = strokeWidth;
-    ctx.beginPath();
-    if (!hasN && !hasE && !hasS && !hasW) {
-      ctx.arc(C, C, strokeWidth * 0.4, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      return;
-    }
-    if (hasN) {
-      ctx.moveTo(C, C);
-      ctx.lineTo(C, 0);
-    }
-    if (hasE) {
-      ctx.moveTo(C, C);
-      ctx.lineTo(S, C);
-    }
-    if (hasS) {
-      ctx.moveTo(C, C);
-      ctx.lineTo(C, S);
-    }
-    if (hasW) {
-      ctx.moveTo(C, C);
-      ctx.lineTo(0, C);
-    }
-    ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(C, C, strokeWidth * 0.48, 0, Math.PI * 2);
-    ctx.fill();
-  };
-
-  // Feathered earthy verge shadow
-  drawPaths(p.width + 8, 'rgba(18, 14, 12, 0.25)');
-  // Hand-inked outer curb
-  drawPaths(p.width + 3.5, p.edge);
-  // Road surface
-  drawPaths(p.width, p.base);
-  // Worn sunlit center track
-  drawPaths(p.width * 0.46, p.hi);
-
-  const rng = makeRng(hashString(`road_v2_${road}_${mask}`));
-  if (road === 'cobblestone') {
-    ctx.strokeStyle = 'rgba(26, 30, 40, 0.56)';
-    ctx.lineWidth = 0.95;
-    for (let i = 0; i < 24; i++) {
-      const bx = C + (rng() - 0.5) * (hasE || hasW ? 54 : 14);
-      const by = C + (rng() - 0.5) * (hasN || hasS ? 54 : 14);
-      const onVert = Math.abs(bx - C) < 8.5 && ((by < C && hasN) || (by > C && hasS));
-      const onHoriz = Math.abs(by - C) < 8.5 && ((bx < C && hasW) || (bx > C && hasE));
-      if (onVert || onHoriz || (Math.abs(bx - C) < 7.5 && Math.abs(by - C) < 7.5)) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.22)' : 'rgba(30, 41, 59, 0.16)';
-        drawRoundedRectPath(ctx, bx - 3, by - 2.2, 6, 4.4, 1.2);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-  } else {
-    // Scattered border pebbles along dirt/gravel tracks
-    for (let i = 0; i < 12; i++) {
-      const px = 8 + rng() * 48;
-      const py = 8 + rng() * 48;
-      ctx.fillStyle = 'rgba(54, 42, 30, 0.45)';
-      ctx.beginPath();
-      ctx.arc(px, py, 1.2 + rng() * 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
 
   return canvas;
 }
@@ -4046,9 +3985,363 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
 // SpriteFactory Class & Illustrated / Fallback Portrait Helpers
 // -----------------------------------------------------------------------------
 
+// -----------------------------------------------------------------------------
+// Seamless 512x512 World-Space Terrain Atlases, Biome Edge Blends & Organic Roads
+// -----------------------------------------------------------------------------
+
+const BIOME_PALETTE: Record<string, [string, string, string]> = {
+  grass: ['#396c35', '#4b8340', '#295027'],
+  dirt: ['#6c4f37', '#826043', '#513926'],
+  cursed: ['#222a2c', '#2f3a3b', '#151b1e'],
+  sand: ['#c6a468', '#d9b97e', '#a4834b'],
+  snow: ['#cfe0f0', '#e6f1fa', '#a6bed6'],
+  swamp: ['#283b2e', '#364f3c', '#1b2920'],
+  rough: ['#685b4b', '#7d6e5a', '#4d4337'],
+  lava: ['#311c1f', '#422325', '#1d1013'],
+  subterranean: ['#232030', '#312c42', '#171421'],
+  water: ['#123f66', '#1a5687', '#0b2b47'],
+  rock: ['#212129', '#2f2f3b', '#131319'],
+};
+
+/**
+ * Generates a truly seamless (toroidally wrapped) 512x512 painterly terrain atlas
+ * with ZERO tile border lines so adjacent tiles flow continuously.
+ */
+function renderSeamlessTerrainAtlas(terrainKey: string): HTMLCanvasElement {
+  const S = 512;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 1);
+  const rng = makeRng(hashString(`seamless_atlas_${terrainKey}`));
+  const [c1, c2, c3] = BIOME_PALETTE[terrainKey] ?? BIOME_PALETTE.grass;
+
+  ctx.fillStyle = c1;
+  ctx.fillRect(0, 0, S, S);
+
+  const drawWrapped = (fn: (ox: number, oy: number) => void) => {
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        fn(ox, oy);
+      }
+    }
+  };
+
+  // Broad organic watercolor washes (wrapped toroidally so edges match 100%)
+  for (let i = 0; i < 42; i++) {
+    const px = rng() * S;
+    const py = rng() * S;
+    const pr = 36 + rng() * 72;
+    const col = i % 2 === 0 ? c2 : c3;
+    drawWrapped((ox, oy) => {
+      if (px + ox + pr < 0 || px + ox - pr > S || py + oy + pr < 0 || py + oy - pr > S) return;
+      const rg = ctx.createRadialGradient(px + ox, py + oy, 4, px + ox, py + oy, pr);
+      rg.addColorStop(0, `${col}70`);
+      rg.addColorStop(1, `${col}00`);
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(px + ox, py + oy, pr, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // Painterly detail accents per biome (grass tufts, spectral cracks, stones, dunes)
+  if (terrainKey === 'grass') {
+    for (let i = 0; i < 190; i++) {
+      const gx = rng() * S;
+      const gy = rng() * S;
+      const bright = rng() > 0.4;
+      ctx.strokeStyle = bright ? 'rgba(134, 198, 92, 0.45)' : 'rgba(22, 52, 22, 0.44)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.quadraticCurveTo(gx - 2.5, gy - 5, gx - 4, gy - 7.5);
+      ctx.moveTo(gx, gy);
+      ctx.quadraticCurveTo(gx + 2, gy - 5, gx + 3.8, gy - 7);
+      ctx.stroke();
+    }
+    const fCols = ['#fef08a', '#f8fafc', '#fca5a5', '#93c5fd'];
+    for (let i = 0; i < 38; i++) {
+      ctx.fillStyle = fCols[i % fCols.length];
+      ctx.beginPath();
+      ctx.arc(rng() * S, rng() * S, 1.5 + rng() * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (terrainKey === 'cursed' || terrainKey === 'dirt' || terrainKey === 'subterranean') {
+    for (let i = 0; i < 120; i++) {
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(rng() * S, rng() * S, 2.5 + rng() * 4, 1.4 + rng() * 2, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (terrainKey === 'cursed') {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.25)';
+      ctx.lineWidth = 1.3;
+      for (let i = 0; i < 24; i++) {
+        let cx = rng() * S;
+        let cy = rng() * S;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 4; s++) {
+          cx += (rng() - 0.5) * 26;
+          cy += (rng() - 0.5) * 26;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+    }
+  } else if (terrainKey === 'lava') {
+    ctx.strokeStyle = '#ff5e14';
+    ctx.lineWidth = 2.6;
+    for (let i = 0; i < 26; i++) {
+      let lx = rng() * S;
+      let ly = rng() * S;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      for (let s = 0; s < 4; s++) {
+        lx += (rng() - 0.5) * 32;
+        ly += (rng() - 0.5) * 32;
+        ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+    }
+  } else if (terrainKey === 'water') {
+    for (let i = 0; i < 72; i++) {
+      const wx = rng() * S;
+      const wy = rng() * S;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(wx - 16, wy);
+      ctx.quadraticCurveTo(wx, wy - 4, wx + 16, wy);
+      ctx.stroke();
+    }
+  }
+
+  return canvas;
+}
+
+/**
+ * Subtle animated water caustic shimmer overlay rendered over seamless painted
+ * water tiles so ocean & lakes stay alive without losing raster brushwork.
+ */
+function renderWaterShimmerOverlay(frame: number): HTMLCanvasElement {
+  const S = 64;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
+  const phase = (frame / 6) * Math.PI * 2;
+  for (let row = 0; row < 3; row++) {
+    const y = 11 + row * 19 + Math.sin(phase + row * 1.4) * 2.4;
+    const shift = Math.cos(phase + row) * 5;
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.24)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(4 + shift, y);
+    ctx.quadraticCurveTo(18 + shift, y - 3.2, 32 + shift, y);
+    ctx.quadraticCurveTo(46 + shift, y + 3.2, 60 + shift, y);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 4; i++) {
+    const sx = ((9 + i * 15 + frame * 7) % 56) + 4;
+    const sy = ((10 + i * 16) % 52) + 6;
+    const alpha = 0.16 + 0.34 * Math.abs(Math.sin(phase + i * 1.1));
+    ctx.fillStyle = `rgba(224, 246, 255, ${alpha.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return canvas;
+}
+
+/**
+ * Feathered organic brushstroke biome-edge transition so neighboring terrains
+ * (e.g. Grass <-> Cursed/Dirt/Sand/Swamp) blend without sharp square edges.
+ */
+function renderBiomeEdgeBlend(
+  neighborTerrainKey: string,
+  side: 'n' | 'e' | 's' | 'w',
+): HTMLCanvasElement {
+  const S = 64;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
+  const [c1, c2] = BIOME_PALETTE[neighborTerrainKey] ?? BIOME_PALETTE.grass;
+
+  ctx.save();
+  if (side === 'e') {
+    ctx.translate(S, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (side === 's') {
+    ctx.translate(S, S);
+    ctx.rotate(Math.PI);
+  } else if (side === 'w') {
+    ctx.translate(0, S);
+    ctx.rotate(-Math.PI / 2);
+  }
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 18);
+  grad.addColorStop(0, `${c1}dd`);
+  grad.addColorStop(0.55, `${c2}66`);
+  grad.addColorStop(1, `${c1}00`);
+  ctx.fillStyle = grad;
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(S, 0);
+  ctx.lineTo(S, 11);
+  ctx.bezierCurveTo(S * 0.78, 17, S * 0.62, 7, S * 0.48, 14);
+  ctx.bezierCurveTo(S * 0.32, 19, S * 0.16, 8, 0, 13);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+  return canvas;
+}
+
+/**
+ * Organic feathered dirt paths & weathered cobblestone trails (replaces brown
+ * capsule roads completely!). Uses loaded painted road pattern when available.
+ */
+function renderOrganicRoadTile(
+  road: RoadType,
+  mask: number,
+  patternImg?: HTMLImageElement | null,
+): HTMLCanvasElement {
+  const S = 64;
+  const C = S / 2;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
+  if (road === 'none') return canvas;
+
+  const hasN = (mask & 1) !== 0;
+  const hasE = (mask & 2) !== 0;
+  const hasS = (mask & 4) !== 0;
+  const hasW = (mask & 8) !== 0;
+  const rng = makeRng(hashString(`org_road_${road}_${mask}`));
+  const isCobble = road === 'cobblestone';
+  const baseWidth = isCobble ? 20 : road === 'gravel' ? 18 : 17;
+
+  // Build organic irregular spline stroke helper
+  const traceOrganicRoad = (jitterAmp: number) => {
+    ctx.beginPath();
+    if (!hasN && !hasE && !hasS && !hasW) {
+      ctx.arc(C, C, baseWidth * 0.55, 0, Math.PI * 2);
+      return;
+    }
+    const j = () => (rng() - 0.5) * jitterAmp;
+    if (hasN) {
+      ctx.moveTo(C, C);
+      ctx.quadraticCurveTo(C + j(), C * 0.5, C, 0);
+    }
+    if (hasE) {
+      ctx.moveTo(C, C);
+      ctx.quadraticCurveTo(C + C * 0.5, C + j(), S, C);
+    }
+    if (hasS) {
+      ctx.moveTo(C, C);
+      ctx.quadraticCurveTo(C + j(), C + C * 0.5, C, S);
+    }
+    if (hasW) {
+      ctx.moveTo(C, C);
+      ctx.quadraticCurveTo(C * 0.5, C + j(), 0, C);
+    }
+  };
+
+  // 1. Soft earthy feathered shoulder blend (blends gently into surrounding grass/earth)
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = isCobble ? 'rgba(20, 24, 34, 0.55)' : 'rgba(38, 26, 15, 0.52)';
+  ctx.shadowBlur = 6;
+  traceOrganicRoad(3.2);
+  ctx.strokeStyle = isCobble ? 'rgba(58, 64, 76, 0.65)' : 'rgba(92, 68, 45, 0.62)';
+  ctx.lineWidth = baseWidth + 4;
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Main organic road body — filled with painted raster texture if loaded!
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  let strokeFill: string | CanvasPattern = isCobble
+    ? '#87909e'
+    : road === 'gravel'
+      ? '#8a8478'
+      : '#8f7252';
+  if (patternImg) {
+    const pat = ctx.createPattern(patternImg, 'repeat');
+    if (pat) strokeFill = pat;
+  }
+  traceOrganicRoad(2.6);
+  ctx.strokeStyle = strokeFill;
+  ctx.lineWidth = baseWidth;
+  ctx.stroke();
+
+  // Fill center hub organically
+  ctx.fillStyle = strokeFill;
+  ctx.beginPath();
+  ctx.arc(C, C, baseWidth * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Subtle worn tracks / weathered cobblestone crevices & loose border pebbles
+  if (isCobble) {
+    ctx.strokeStyle = 'rgba(24, 28, 38, 0.48)';
+    ctx.lineWidth = 0.9;
+    for (let i = 0; i < 22; i++) {
+      const bx = C + (rng() - 0.5) * (hasE || hasW ? 56 : 15);
+      const by = C + (rng() - 0.5) * (hasN || hasS ? 56 : 15);
+      const onVert = Math.abs(bx - C) < 9 && ((by < C && hasN) || (by > C && hasS));
+      const onHoriz = Math.abs(by - C) < 9 && ((bx < C && hasW) || (bx > C && hasE));
+      if (onVert || onHoriz || (Math.abs(bx - C) < 8 && Math.abs(by - C) < 8)) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+        drawRoundedRectPath(ctx, bx - 3.2, by - 2.3, 6.4, 4.6, 1.5);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Organic subtle wheel ruts & scattered roadside pebbles
+    ctx.strokeStyle = 'rgba(214, 185, 146, 0.24)';
+    ctx.lineWidth = 2.2;
+    traceOrganicRoad(1.8);
+    ctx.stroke();
+
+    for (let i = 0; i < 14; i++) {
+      const px = 8 + rng() * 48;
+      const py = 8 + rng() * 48;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 52, 38, 0.45)' : 'rgba(180, 162, 134, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 1.4 + rng() * 1.4, 1 + rng() * 0.9, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  return canvas;
+}
+
+function renderGroundShadowSpriteCanvas(): HTMLCanvasElement {
+  const W = 128;
+  const H = 64;
+  const { canvas, ctx } = createHiDpiCanvas(W, H, 1);
+  drawGroundShadow(ctx, W / 2, H / 2, W * 0.46, H * 0.42, 0.56);
+  return canvas;
+}
+
 export class SpriteFactory {
   private readonly textureCache = new Map<string, Texture>();
   private readonly urlCache = new Map<string, string>();
+  private readonly terrainAtlasCache = new Map<string, Texture>();
+  private readonly terrainSubTexCache = new Map<string, Texture>();
+  private readonly roadImages = new Map<string, HTMLImageElement>();
+  private readonly assetListeners = new Set<() => void>();
+  private preloadedAdventure = false;
+
+  public subscribeAssetLoad(listener: () => void): () => void {
+    this.assetListeners.add(listener);
+    return () => {
+      this.assetListeners.delete(listener);
+    };
+  }
+
+  private notifyAssetsUpdated(): void {
+    for (const cb of this.assetListeners) {
+      cb();
+    }
+  }
 
   private getOrCreateTexture(key: string, builder: () => HTMLCanvasElement): Texture {
     const existing = this.textureCache.get(key);
@@ -4068,7 +4361,330 @@ export class SpriteFactory {
     return url;
   }
 
-  // --- PixiJS Texture Getters ---
+  // --- Async Illustrated Adventure & Combat Asset Preloading ---
+
+  public preloadAdventureAssets(): void {
+    if (this.preloadedAdventure || typeof document === 'undefined') return;
+    this.preloadedAdventure = true;
+
+    // Preload all illustrated seamless terrain atlases & road patterns
+    for (const key of manifestKeys(activeManifest.terrainTextures)) {
+      const url = manifestResolveUrl(activeManifest.terrainTextures, key, '/assets/terrain');
+      if (!url) continue;
+      if (key === 'road_dirt' || key === 'road_cobble') {
+        void loadHtmlImage(url).then((img) => {
+          if (!img) return;
+          this.roadImages.set(key, img);
+          // Invalidate cached procedural organic roads so they immediately re-render with painted texture
+          for (const k of Array.from(this.textureCache.keys())) {
+            if (k.startsWith('org_road:')) {
+              this.textureCache.get(k)?.destroy(true);
+              this.textureCache.delete(k);
+            }
+          }
+          this.notifyAssetsUpdated();
+        });
+      } else {
+        void loadIllustratedTexture(url, () => this.getTerrainAtlasTexture(key)).then((tex) => {
+          this.terrainAtlasCache.set(key, tex);
+          // Invalidate sliced sub-textures for this biome so world tiles pick up the painted PNG
+          for (const k of Array.from(this.terrainSubTexCache.keys())) {
+            if (k.startsWith(`ws_terrain:${key}:`)) {
+              this.terrainSubTexCache.delete(k);
+            }
+          }
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+
+    // Preload transparent map landmark objects
+    for (const key of manifestKeys(activeManifest.mapObjects)) {
+      const url = manifestResolveUrl(activeManifest.mapObjects, key, '/assets/objects');
+      if (!url) continue;
+      void loadIllustratedTexture(url, () => Texture.EMPTY).then(() => {
+        this.notifyAssetsUpdated();
+      });
+    }
+  }
+
+  // --- World-Space Seamless Terrain, Biome Blends & Organic Roads ---
+
+  private getTerrainAtlasTexture(terrainKey: string): Texture {
+    const existing = this.terrainAtlasCache.get(terrainKey);
+    if (existing) return existing;
+
+    // Kick off async painted PNG load if present in manifest
+    const url = manifestResolveUrl(activeManifest.terrainTextures, terrainKey, '/assets/terrain');
+    if (url && !illustratedTexturePending.has(url) && !illustratedTextureCache.has(url)) {
+      void loadIllustratedTexture(url, () => this.getTerrainAtlasTexture(terrainKey)).then((tex) => {
+        if (this.terrainAtlasCache.get(terrainKey) !== tex) {
+          this.terrainAtlasCache.set(terrainKey, tex);
+          for (const k of Array.from(this.terrainSubTexCache.keys())) {
+            if (k.startsWith(`ws_terrain:${terrainKey}:`)) {
+              this.terrainSubTexCache.delete(k);
+            }
+          }
+          this.notifyAssetsUpdated();
+        }
+      });
+    }
+
+    const fallbackTex = Texture.from(renderSeamlessTerrainAtlas(terrainKey));
+    this.terrainAtlasCache.set(terrainKey, fallbackTex);
+    return fallbackTex;
+  }
+
+  /**
+   * Returns a continuous 8x8 world-space sub-tile slice from the seamless
+   * 512x512 painted terrain atlas so adjacent tiles flow with ZERO seams.
+   */
+  public getWorldSpaceTerrainTexture(
+    terrainKey: string,
+    tileX: number,
+    tileY: number,
+  ): Texture {
+    const subX = ((tileX % 8) + 8) % 8;
+    const subY = ((tileY % 8) + 8) % 8;
+    const cacheKey = `ws_terrain:${terrainKey}:${subX}:${subY}`;
+    const cached = this.terrainSubTexCache.get(cacheKey);
+    if (cached) return cached;
+
+    const atlas = this.getTerrainAtlasTexture(terrainKey);
+    const srcW = Math.max(8, atlas.source.pixelWidth || atlas.width || 512);
+    const srcH = Math.max(8, atlas.source.pixelHeight || atlas.height || 512);
+    const stepX = Math.floor(srcW / 8);
+    const stepY = Math.floor(srcH / 8);
+    const frame = new Rectangle(subX * stepX, subY * stepY, stepX, stepY);
+    const sub = new Texture({ source: atlas.source, frame });
+    this.terrainSubTexCache.set(cacheKey, sub);
+    return sub;
+  }
+
+  public getWaterShimmerTexture(frame: number): Texture {
+    const f = Math.abs(Math.floor(frame)) % 6;
+    return this.getOrCreateTexture(`water_shimmer:${f}`, () => renderWaterShimmerOverlay(f));
+  }
+
+  public getBiomeEdgeTexture(
+    neighborTerrainKey: string,
+    side: 'n' | 'e' | 's' | 'w',
+  ): Texture {
+    const key = `biome_edge:${neighborTerrainKey}:${side}`;
+    return this.getOrCreateTexture(key, () => renderBiomeEdgeBlend(neighborTerrainKey, side));
+  }
+
+  public getOrganicRoadTexture(road: RoadType, mask: number): Texture {
+    const m = mask & 0x0f;
+    const roadKey = road === 'cobblestone' ? 'road_cobble' : 'road_dirt';
+    const img = this.roadImages.get(roadKey) ?? null;
+
+    if (!img) {
+      const url = manifestResolveUrl(activeManifest.terrainTextures, roadKey, '/assets/terrain');
+      if (url && !illustratedImagePending.has(url)) {
+        void loadHtmlImage(url).then((loaded) => {
+          if (!loaded) return;
+          this.roadImages.set(roadKey, loaded);
+          for (const k of Array.from(this.textureCache.keys())) {
+            if (k.startsWith('org_road:')) {
+              this.textureCache.get(k)?.destroy(true);
+              this.textureCache.delete(k);
+            }
+          }
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+
+    const key = `org_road:${road}:${m}:${img ? 1 : 0}`;
+    return this.getOrCreateTexture(key, () => renderOrganicRoadTile(road, m, img));
+  }
+
+  public getGroundShadowTexture(): Texture {
+    return this.getOrCreateTexture('ground_shadow_ellipse', renderGroundShadowSpriteCanvas);
+  }
+
+  // --- Transparent Illustrated Object & Full-Body Creature Sprite Resolvers ---
+
+  /**
+   * Exhaustively maps ALL 46 canonical MapObjectTypes (plus all 7 resource types
+   * for mines & resource piles) to one of the 48 real transparent illustrated
+   * PNGs in `ILLUSTRATED_MAP_OBJECTS` — ZERO flat geometric fallbacks!
+   */
+  public getMapObjectAssetKey(
+    type: MapObjectType,
+    data: AdventureObject['data'] = {},
+    faction: FactionId = 'castle',
+  ): string {
+    switch (type) {
+      case 'town':
+        return faction === 'necropolis' ? 'town_necropolis' : 'town_castle';
+      case 'mine':
+        return `mine_${data.resourceType ?? 'gold'}`;
+      case 'dwelling': {
+        const cid = data.creatureId ?? '';
+        const isNecro =
+          cid.includes('skeleton') ||
+          cid.includes('zombie') ||
+          cid.includes('walking_dead') ||
+          cid.includes('wight') ||
+          cid.includes('wraith') ||
+          cid.includes('vampire') ||
+          cid.includes('lich') ||
+          cid.includes('knight') ||
+          cid.includes('bone_dragon') ||
+          cid.includes('ghost_dragon');
+        return isNecro ? 'dwelling_necropolis' : 'dwelling_castle';
+      }
+      case 'neutral_stack':
+        return 'dwelling_castle';
+      case 'resource_pile':
+        return data.resourceType ? `resource_${data.resourceType}` : 'resource_pile';
+      case 'treasure_chest':
+      case 'sea_chest':
+        return 'treasure_chest';
+      case 'artifact':
+        return 'artifact_pickup';
+      case 'shrine_1':
+      case 'shrine_2':
+      case 'shrine_3':
+      case 'magic_well':
+      case 'temple':
+      case 'fountain_of_youth':
+        return 'shrine';
+      case 'witch_hut':
+        return 'witch_hut';
+      case 'learning_stone':
+      case 'garden_of_revelation':
+      case 'signpost':
+        return 'learning_stone';
+      case 'windmill':
+        return 'windmill';
+      case 'water_wheel':
+        return 'water_wheel';
+      case 'obelisk':
+      case 'marletto_tower':
+      case 'star_axis':
+      case 'observation_tower':
+        return 'obelisk';
+      case 'dragon_utopia':
+        return 'dragon_utopia';
+      case 'creature_bank':
+        return 'creature_bank';
+      case 'subterranean_gate':
+        return 'subterranean_gate';
+      case 'shipyard':
+      case 'lighthouse':
+        return 'shipyard';
+      case 'whirlpool':
+        return 'whirlpool';
+      case 'monolith_one_way_in':
+      case 'monolith_one_way_out':
+        return 'monolith_one_way';
+      case 'monolith_two_way':
+        return 'monolith_two_way';
+      case 'keymaster_tent':
+        return 'keymaster_tent';
+      case 'border_guard':
+        return 'border_guard';
+      case 'garrison':
+      case 'arena':
+      case 'mercenary_camp':
+        return 'garrison';
+      case 'tavern':
+      case 'stables':
+        return 'tavern';
+      case 'trading_post':
+        return 'trading_post';
+      case 'boat':
+      case 'buoy':
+        return 'boat';
+      case 'campfire':
+        return 'resource_pile';
+      case 'flotsam':
+        return 'resource_wood';
+      case 'grail_dig_site':
+        return 'grail_dig';
+    }
+  }
+
+  public getObstacleAssetKey(
+    kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
+    terrain: TerrainType,
+  ): string {
+    if (kind === 'forest') {
+      return terrain === 'dirt' || terrain === 'lava' || terrain === 'swamp'
+        ? 'tree_dead'
+        : 'tree_pine';
+    }
+    if (kind === 'crater') {
+      return 'grail_dig';
+    }
+    if (kind === 'reef') {
+      return 'mountain_obsidian';
+    }
+    return terrain === 'subterranean' ||
+      terrain === 'lava' ||
+      terrain === 'dirt' ||
+      terrain === 'rock'
+      ? 'mountain_obsidian'
+      : 'mountain_alpine';
+  }
+
+  public getHeroAssetKey(faction: FactionId, inBoat: boolean): string {
+    if (inBoat) return 'hero_boat';
+    return faction === 'necropolis' ? 'hero_necropolis' : 'hero_castle';
+  }
+
+  public getIllustratedObjectTexture(
+    objectKey: string,
+    fallback: () => Texture,
+  ): { texture: Texture; isIllustrated: boolean } {
+    const url = manifestResolveUrl(activeManifest.mapObjects, objectKey, '/assets/objects');
+    if (url) {
+      const cached = illustratedTextureCache.get(url);
+      if (cached) return { texture: cached, isIllustrated: true };
+      if (!illustratedTexturePending.has(url)) {
+        void loadIllustratedTexture(url, fallback).then(() => {
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+    return { texture: fallback(), isIllustrated: false };
+  }
+
+  /**
+   * Returns a full-body transparent illustrated monster sprite (facing RIGHT)
+   * from `/assets/sprites/creatures/<id>.png` if available, falling back cleanly
+   * to the hand-inked procedural creature sprite until loaded.
+   */
+  public getIllustratedCreatureSpriteTexture(
+    creatureId: CreatureId | string,
+    fallbackFacing: 'right' | 'left' = 'right',
+  ): { texture: Texture; isIllustrated: boolean } {
+    const url = manifestResolveUrl(
+      activeManifest.creatureSprites,
+      creatureId,
+      '/assets/sprites/creatures',
+    );
+    if (url) {
+      const cached = illustratedTextureCache.get(url);
+      if (cached) return { texture: cached, isIllustrated: true };
+      if (!illustratedTexturePending.has(url)) {
+        void loadIllustratedTexture(url, () =>
+          this.getCreatureTexture(creatureId, 'right'),
+        ).then(() => {
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+    return {
+      texture: this.getCreatureTexture(creatureId, fallbackFacing),
+      isIllustrated: false,
+    };
+  }
+
+  // --- Legacy & Fallback PixiJS Texture Getters ---
 
   public getTerrainTexture(
     terrain: TerrainType,
@@ -4095,9 +4711,7 @@ export class SpriteFactory {
   }
 
   public getRoadTexture(road: RoadType, mask: number): Texture {
-    const m = mask & 0x0f;
-    const key = `road:${road}:${m}`;
-    return this.getOrCreateTexture(key, () => renderRoadTile(road, m));
+    return this.getOrganicRoadTexture(road, mask);
   }
 
   public getObstacleTexture(
@@ -4182,13 +4796,23 @@ export class SpriteFactory {
     return this.getOrCreateTexture(key, () => renderFogTileCanvas(state, m));
   }
 
-  // --- Illustrated Portrait URLs + Procedural Fallback Helpers ---
+  // --- Manifest-Backed Illustrated Icon & Portrait URLs (ZERO 404s!) ---
 
   public getCreaturePortraitUrl(creatureId: CreatureId | string): string {
-    if (ILLUSTRATED_CREATURE_IDS.has(creatureId)) {
-      return `/assets/creatures/${creatureId}.png`;
-    }
-    return this.getFallbackCreaturePortraitUrl(creatureId);
+    const url = manifestResolveUrl(
+      activeManifest.creaturePortraits,
+      creatureId,
+      '/assets/creatures',
+    );
+    return url ?? this.getFallbackCreaturePortraitUrl(creatureId);
+  }
+
+  public getCreatureSpriteUrl(creatureId: CreatureId | string): string | null {
+    return manifestResolveUrl(
+      activeManifest.creatureSprites,
+      creatureId,
+      '/assets/sprites/creatures',
+    );
   }
 
   public getFallbackCreaturePortraitUrl(creatureId: CreatureId | string): string {
@@ -4203,10 +4827,12 @@ export class SpriteFactory {
     palette?: [string, string, string],
   ): string {
     const normalized = heroTemplateId.toLowerCase();
-    if (ILLUSTRATED_HERO_IDS.has(normalized)) {
-      return `/assets/portraits/${normalized}.png`;
-    }
-    return this.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
+    const url = manifestResolveUrl(
+      activeManifest.heroPortraits,
+      normalized,
+      '/assets/portraits',
+    );
+    return url ?? this.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
   }
 
   public getFallbackHeroPortraitUrl(
@@ -4226,6 +4852,12 @@ export class SpriteFactory {
     slotType: ArtifactSlotType = 'misc',
     rarity: ArtifactRarity = 'minor',
   ): string {
+    const url = manifestResolveUrl(
+      activeManifest.artifactIcons,
+      artifactId,
+      '/assets/icons/artifacts',
+    );
+    if (url) return url;
     return this.getOrCreateDataUrl(
       `url:artifact:${artifactId}:${slotType}:${rarity}`,
       () => renderArtifactIconCanvas(artifactId, slotType, rarity),
@@ -4233,12 +4865,24 @@ export class SpriteFactory {
   }
 
   public getSpellIconUrl(spellId: SpellId, school?: SpellSchool): string {
+    const url = manifestResolveUrl(
+      activeManifest.spellIcons,
+      spellId,
+      '/assets/icons/spells',
+    );
+    if (url) return url;
     return this.getOrCreateDataUrl(`url:spell:${spellId}:${school ?? 'auto'}`, () =>
       renderSpellIconCanvas(spellId, school),
     );
   }
 
   public getResourceIconUrl(resource: ResourceType): string {
+    const url = manifestResolveUrl(
+      activeManifest.resourceIcons,
+      resource,
+      '/assets/icons/resources',
+    );
+    if (url) return url;
     return this.getOrCreateDataUrl(`url:resource:${resource}`, () => {
       const { canvas, ctx } = createHiDpiCanvas(44, 44, 2);
       drawResourceIconShape(ctx, resource, 22, 22, 1.15);
@@ -4247,6 +4891,19 @@ export class SpriteFactory {
   }
 
   public getBuildingIconUrl(buildingId: BuildingId, faction: FactionId = 'castle'): string {
+    // Support both faction-specific (`castle_dwelling_1`) and common (`town_hall`) icon keys
+    const factionUrl = manifestResolveUrl(
+      activeManifest.buildingIcons,
+      `${faction}_${buildingId}`,
+      '/assets/icons/buildings',
+    );
+    if (factionUrl) return factionUrl;
+    const commonUrl = manifestResolveUrl(
+      activeManifest.buildingIcons,
+      buildingId,
+      '/assets/icons/buildings',
+    );
+    if (commonUrl) return commonUrl;
     return this.getOrCreateDataUrl(`url:building:${faction}:${buildingId}`, () =>
       renderBuildingIconCanvas(buildingId, faction),
     );
@@ -4256,6 +4913,12 @@ export class SpriteFactory {
     skillId: SecondarySkillId,
     level: SkillLevel = 'basic',
   ): string {
+    const url = manifestResolveUrl(
+      activeManifest.skillIcons,
+      skillId,
+      '/assets/icons/skills',
+    );
+    if (url) return url;
     return this.getOrCreateDataUrl(`url:skill:${skillId}:${level}`, () =>
       renderSecondarySkillCanvas(skillId, level),
     );
@@ -4266,7 +4929,9 @@ export class SpriteFactory {
       tex.destroy(true);
     }
     this.textureCache.clear();
+    this.terrainSubTexCache.clear();
     this.urlCache.clear();
+    this.assetListeners.clear();
   }
 }
 
@@ -4275,6 +4940,10 @@ export const spriteFactory = new SpriteFactory();
 // Standalone functional exports for convenient React HUD usage
 export function getCreaturePortraitUrl(creatureId: CreatureId | string): string {
   return spriteFactory.getCreaturePortraitUrl(creatureId);
+}
+
+export function getCreatureSpriteUrl(creatureId: CreatureId | string): string | null {
+  return spriteFactory.getCreatureSpriteUrl(creatureId);
 }
 
 export function getFallbackCreaturePortraitUrl(creatureId: CreatureId | string): string {

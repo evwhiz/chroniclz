@@ -437,6 +437,7 @@ export interface CombatUpdateOptions {
 
 interface RenderedUnit {
   container: Container;
+  shadow: Sprite;
   sprite: Sprite;
   aura: Graphics;
   hpBar: Graphics;
@@ -444,7 +445,16 @@ interface RenderedUnit {
   pillText: Text;
   baseX: number;
   baseY: number;
+  baseScale: number;
+  isIllustrated: boolean;
   unit: CombatUnit;
+}
+
+interface UnitHitFx {
+  timer: number;
+  duration: number;
+  tint: number;
+  shakeAmp: number;
 }
 
 export class CombatCanvasController {
@@ -492,7 +502,10 @@ export class CombatCanvasController {
   private sceneOffsetX = 0;
   private sceneOffsetY = 0;
   private animTime = 0;
+  private ambientAuraTimer = 0;
   private unitAnimOverrides = new Map<string, { x: number; y: number }>();
+  private unitHitFx = new Map<string, UnitHitFx>();
+  private unsubscribeAssets: (() => void) | null = null;
 
   // Bound DOM listeners
   private readonly boundPointerMove: (e: PointerEvent) => void;
@@ -567,6 +580,14 @@ export class CombatCanvasController {
     app.stage.addChild(this.sceneRoot);
     this.updateSceneFit(w, h);
     this.drawBaseHexGrid();
+
+    this.unsubscribeAssets = this.sprites.subscribeAssetLoad(() => {
+      if (this.mounted && this.combat) {
+        this.syncObstacles();
+        this.syncUnits();
+      }
+    });
+    this.sprites.preloadAdventureAssets();
 
     canvas.addEventListener('pointermove', this.boundPointerMove);
     canvas.addEventListener('pointerdown', this.boundPointerDown);
@@ -674,6 +695,17 @@ export class CombatCanvasController {
     this.unitAnimOverrides.delete(unitId);
   }
 
+  private triggerUnitHitFxAtHex(hex: HexCoord, tint = 0xffb4b4, shakeAmp = 6): void {
+    const victim = this.findUnitAtHex(hex);
+    if (!victim) return;
+    this.unitHitFx.set(victim.id, {
+      timer: 0.26,
+      duration: 0.26,
+      tint,
+      shakeAmp,
+    });
+  }
+
   public async animateMeleeAttack(
     attackerId: string,
     targetHex: HexCoord,
@@ -686,12 +718,12 @@ export class CombatCanvasController {
     if (view) {
       const startX = view.baseX;
       const startY = view.baseY;
-      const lungeX = startX + (targetPt.x - startX) * 0.42;
-      const lungeY = startY + (targetPt.y - startY) * 0.42;
+      const lungeX = startX + (targetPt.x - startX) * 0.45;
+      const lungeY = startY + (targetPt.y - startY) * 0.45;
 
       await new Promise<void>((resolve) => {
         const startTs = performance.now();
-        const dur = 240;
+        const dur = 260;
         let hitSpawned = false;
         const step = (now: number) => {
           if (this.destroyed) {
@@ -699,13 +731,15 @@ export class CombatCanvasController {
             return;
           }
           const t = Math.min(1, (now - startTs) / dur);
-          const k = t < 0.5 ? t * 2 : (1 - t) * 2;
+          // Snappy ease-out lunge into ease-in recoil
+          const k = t < 0.46 ? Math.sin((t / 0.46) * (Math.PI / 2)) : Math.cos(((t - 0.46) / 0.54) * (Math.PI / 2));
           this.unitAnimOverrides.set(attackerId, {
             x: startX + (lungeX - startX) * k,
             y: startY + (lungeY - startY) * k,
           });
-          if (!hitSpawned && t >= 0.48) {
+          if (!hitSpawned && t >= 0.45) {
             hitSpawned = true;
+            this.triggerUnitHitFxAtHex(targetHex, 0xff9999, 7.5);
             this.effects.spawnSlashHit(targetPt.x, targetPt.y - 16, 0xfef08a);
             if (damage !== undefined) {
               const suffix = killed && killed > 0 ? ` (-${killed})` : '';
@@ -719,6 +753,7 @@ export class CombatCanvasController {
       });
       this.unitAnimOverrides.delete(attackerId);
     } else {
+      this.triggerUnitHitFxAtHex(targetHex, 0xff9999, 7);
       this.effects.spawnSlashHit(targetPt.x, targetPt.y - 16);
     }
   }
@@ -734,6 +769,16 @@ export class CombatCanvasController {
     const from = view ? { x: view.baseX, y: view.baseY - 32 } : { x: 200, y: 360 };
     const to = hexToPixel(targetHex);
     await this.effects.spawnProjectile(from, { x: to.x, y: to.y - 24 }, style, 320);
+
+    const flashTint =
+      style === 'death'
+        ? 0x86efac
+        : style === 'fire'
+          ? 0xfdba74
+          : style === 'holy'
+            ? 0xfef08a
+            : 0xffaaaa;
+    this.triggerUnitHitFxAtHex(targetHex, flashTint, 6.5);
 
     if (style === 'death') {
       this.effects.spawnDeathCloud(to.x, to.y - 14);
@@ -762,7 +807,12 @@ export class CombatCanvasController {
     const origin =
       casterSide === 'attacker' ? { x: 96, y: 240 } : { x: SCENE_W - 96, y: 240 };
 
+    const flashAllTargets = (tint: number, shake: number) => {
+      for (const h of targetHexes) this.triggerUnitHitFxAtHex(h, tint, shake);
+    };
+
     if (spellId === 'chain_lightning' || spellId === 'lightning_bolt') {
+      flashAllTargets(0x7dd3fc, 7);
       this.effects.spawnChainLightning([origin, ...pts]);
       await new Promise((r) => setTimeout(r, 340));
     } else if (
@@ -772,23 +822,30 @@ export class CombatCanvasController {
       spellId === 'meteor_shower'
     ) {
       await this.effects.spawnProjectile(origin, pts[0], 'fire', 280);
+      flashAllTargets(0xfb923c, 8);
       for (const pt of pts) this.effects.spawnFireball(pt.x, pt.y, 72);
     } else if (spellId === 'implosion') {
+      flashAllTargets(0xc084fc, 9);
       this.effects.spawnImplosion(pts[0].x, pts[0].y);
       await new Promise((r) => setTimeout(r, 380));
     } else if (spellId === 'ice_bolt' || spellId === 'frost_ring') {
       await this.effects.spawnProjectile(origin, pts[0], 'ice', 260);
+      flashAllTargets(0xbae6fd, 6);
       for (const pt of pts) this.effects.spawnIceBurst(pt.x, pt.y);
     } else if (spellId === 'resurrection' || spellId === 'animate_dead') {
+      flashAllTargets(0xfef08a, 0);
       for (const pt of pts) this.effects.spawnResurrectionBeam(pt.x, pt.y);
       await new Promise((r) => setTimeout(r, 420));
     } else if (spellId === 'death_ripple' || spellId === 'destroy_undead') {
+      flashAllTargets(0x4ade80, 6);
       for (const pt of pts) this.effects.spawnDeathCloud(pt.x, pt.y);
       await new Promise((r) => setTimeout(r, 360));
     } else if (spellId === 'cure' || spellId === 'bless' || spellId === 'prayer') {
+      flashAllTargets(0xfef9c3, 0);
       for (const pt of pts) this.effects.spawnHealingSparkles(pt.x, pt.y);
       await new Promise((r) => setTimeout(r, 320));
     } else {
+      flashAllTargets(0x67e8f9, 0);
       for (const pt of pts) this.effects.spawnBuffAura(pt.x, pt.y, 0x38bdf8);
       await new Promise((r) => setTimeout(r, 280));
     }
@@ -824,9 +881,29 @@ export class CombatCanvasController {
   public async animateUnitDeath(unitId: string): Promise<void> {
     const view = this.unitViews.get(unitId);
     if (!view) return;
+    const isUndead =
+      view.unit.creatureId.includes('skeleton') ||
+      view.unit.creatureId.includes('zombie') ||
+      view.unit.creatureId.includes('walking_dead') ||
+      view.unit.creatureId.includes('wight') ||
+      view.unit.creatureId.includes('wraith') ||
+      view.unit.creatureId.includes('vampire') ||
+      view.unit.creatureId.includes('lich') ||
+      view.unit.creatureId.includes('bone_dragon') ||
+      view.unit.creatureId.includes('ghost_dragon') ||
+      view.unit.creatureId.includes('knight');
+
+    // Ember / spectral ash dissolve burst
+    this.effects.spawnBuffAura(
+      view.baseX,
+      view.baseY - 22,
+      isUndead ? 0x4ade80 : 0xfb923c,
+    );
+
     await new Promise<void>((resolve) => {
       const startTs = performance.now();
-      const dur = 360;
+      const dur = 420;
+      const startScaleY = Math.abs(view.sprite.scale.y);
       const step = (now: number) => {
         if (this.destroyed) {
           resolve();
@@ -834,7 +911,17 @@ export class CombatCanvasController {
         }
         const t = Math.min(1, (now - startTs) / dur);
         view.container.alpha = 1 - t;
-        view.sprite.scale.y = Math.max(0.15, (1 - t * 0.4) * 0.5);
+        view.sprite.tint = isUndead ? 0x67e8f9 : 0xfca5a5;
+        view.sprite.scale.y = Math.max(0.08, startScaleY * (1 - t * 0.45));
+        if (Math.random() < 0.35) {
+          this.effects.spawnMotionTrail(
+            view.baseX + (Math.random() - 0.5) * 34,
+            view.baseY - 12 - Math.random() * 44,
+            isUndead ? 0x34d399 : 0xf97316,
+            0.12,
+            0.35,
+          );
+        }
         if (t >= 1) resolve();
         else requestAnimationFrame(step);
       };
@@ -1042,7 +1129,60 @@ export class CombatCanvasController {
     this.obstacleLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     if (!this.combat) return;
 
+    const terrain = this.combat.terrain;
+    const isDarkTheme =
+      this.combat.siege?.townFaction === 'necropolis' ||
+      terrain === 'dirt' ||
+      terrain === 'swamp' ||
+      terrain === 'subterranean' ||
+      terrain === 'lava' ||
+      terrain === 'rock';
+    const shadowTex = this.sprites.getGroundShadowTexture();
+    this.obstacleLayer.sortableChildren = true;
+
     for (const obs of this.combat.obstacles) {
+      if (obs.kind === 'tree' || obs.kind === 'rock') {
+        const assetKey =
+          obs.kind === 'tree'
+            ? isDarkTheme
+              ? 'tree_dead'
+              : 'tree_pine'
+            : isDarkTheme
+              ? 'mountain_obsidian'
+              : 'mountain_alpine';
+        const fallback = () =>
+          this.sprites.getObstacleTexture(
+            obs.kind === 'tree' ? 'forest' : 'mountain',
+            0,
+            terrain,
+          );
+        const resolved = this.sprites.getIllustratedObjectTexture(assetKey, fallback);
+
+        for (const h of obs.hexes) {
+          const p = hexToPixel(h);
+          const sz = obs.kind === 'tree' ? 98 : 88;
+
+          const shadow = new Sprite(shadowTex);
+          shadow.anchor.set(0.5);
+          shadow.position.set(p.x, p.y + 8);
+          shadow.width = sz * 0.68;
+          shadow.height = sz * 0.25;
+          shadow.alpha = 0.62;
+          shadow.zIndex = Math.round(p.y * 10) - 2;
+          this.obstacleLayer.addChild(shadow);
+
+          const sp = new Sprite(resolved.texture);
+          sp.anchor.set(0.5, 0.86);
+          sp.position.set(p.x, p.y + 14);
+          sp.width = sz;
+          sp.height = sz;
+          sp.zIndex = Math.round(p.y * 10);
+          this.obstacleLayer.addChild(sp);
+        }
+        continue;
+      }
+
+      // Magical tactical combat spell obstacles (Fire Wall, Force Field, Quicksand, Land Mines)
       const g = new Graphics();
       for (const h of obs.hexes) {
         const p = hexToPixel(h);
@@ -1056,28 +1196,33 @@ export class CombatCanvasController {
           g.ellipse(p.x, p.y + 4, 24, 14).fill({ color: 0x92400e, alpha: 0.55 });
         } else if (obs.kind === 'land_mine') {
           g.circle(p.x, p.y, 10).fill({ color: 0xef4444, alpha: 0.5 }).stroke({ width: 1.5, color: 0xfef08a });
-        } else if (obs.kind === 'tree') {
-          g.rect(p.x - 5, p.y - 6, 10, 18).fill({ color: 0x5c3a21 });
-          g.circle(p.x, p.y - 18, 22).fill({ color: 0x1f5c2e }).stroke({ width: 1.8, color: 0x0f2916 });
-        } else {
-          // Boulders / rocks
-          g.poly([
-            p.x - 24, p.y + 12,
-            p.x - 16, p.y - 14,
-            p.x + 6, p.y - 18,
-            p.x + 24, p.y + 8,
-          ])
-            .fill({ color: 0x57534e })
-            .stroke({ width: 2, color: 0x1c1917 });
         }
       }
       this.obstacleLayer.addChild(g);
     }
   }
 
+  private computeUnitTargetHeight(unit: CombatUnit): number {
+    const cid = unit.creatureId;
+    if (cid.includes('dragon')) return 156;
+    if (cid === 'angel' || cid === 'archangel') return 138;
+    if (unit.tailHex) return 138;
+    if (
+      cid === 'crusader' ||
+      cid === 'swordsman' ||
+      cid === 'vampire_lord' ||
+      cid === 'power_lich' ||
+      cid === 'lich'
+    ) {
+      return 120;
+    }
+    return 112;
+  }
+
   private syncUnits(): void {
     if (!this.combat) return;
     const aliveIds = new Set<string>();
+    const shadowTex = this.sprites.getGroundShadowTexture();
 
     for (const unit of this.combat.units) {
       if (unit.count <= 0) continue;
@@ -1088,15 +1233,24 @@ export class CombatCanvasController {
       const cx = tailPx ? (headPx.x + tailPx.x) / 2 : headPx.x;
       const cy = tailPx ? (headPx.y + tailPx.y) / 2 : headPx.y;
 
-      const tex = this.sprites.getCreatureTexture(unit.creatureId, unit.facing);
+      const resolved = this.sprites.getIllustratedCreatureSpriteTexture(
+        unit.creatureId,
+        unit.facing,
+      );
+      const tex = resolved.texture;
+      const targetH = this.computeUnitTargetHeight(unit);
+      const texH = Math.max(32, tex.height || 256);
+      const baseScale = resolved.isIllustrated ? targetH / texH : 0.42;
+
       let view = this.unitViews.get(unit.id);
 
       if (!view) {
         const container = new Container();
+        const shadow = new Sprite(shadowTex);
+        shadow.anchor.set(0.5);
         const aura = new Graphics();
         const sprite = new Sprite(tex);
-        sprite.anchor.set(0.5, 0.86);
-        sprite.scale.set(0.42);
+        sprite.anchor.set(0.5, 0.88);
 
         const hpBar = new Graphics();
         const pillBg = new Graphics();
@@ -1111,6 +1265,7 @@ export class CombatCanvasController {
         });
         pillText.anchor.set(0.5);
 
+        container.addChild(shadow);
         container.addChild(aura);
         container.addChild(sprite);
         container.addChild(hpBar);
@@ -1118,14 +1273,40 @@ export class CombatCanvasController {
         container.addChild(pillText);
         this.unitLayer.addChild(container);
 
-        view = { container, sprite, aura, hpBar, pillBg, pillText, baseX: cx, baseY: cy, unit };
+        view = {
+          container,
+          shadow,
+          sprite,
+          aura,
+          hpBar,
+          pillBg,
+          pillText,
+          baseX: cx,
+          baseY: cy,
+          baseScale,
+          isIllustrated: resolved.isIllustrated,
+          unit,
+        };
         this.unitViews.set(unit.id, view);
       } else {
         view.unit = unit;
         if (view.sprite.texture !== tex) view.sprite.texture = tex;
         view.baseX = cx;
         view.baseY = cy;
+        view.baseScale = baseScale;
+        view.isIllustrated = resolved.isIllustrated;
       }
+
+      const signX = view.isIllustrated && unit.facing === 'left' ? -1 : 1;
+      view.sprite.scale.set(signX * view.baseScale, view.baseScale);
+
+      // Soft grounded elliptical shadow beneath every combat monster
+      const shadowW = tailPx ? 104 : 62;
+      const shadowH = tailPx ? 30 : 22;
+      view.shadow.position.set(0, 6);
+      view.shadow.width = shadowW;
+      view.shadow.height = shadowH;
+      view.shadow.alpha = 0.68;
 
       view.container.alpha = unit.isClone ? 0.72 : 1;
       view.container.position.set(cx, cy);
@@ -1479,32 +1660,86 @@ export class CombatCanvasController {
     this.callbacks.onHexHover?.(null, undefined, undefined, 0, 0);
   }
 
+  private getUnitAmbientAuraColor(creatureId: string): number | null {
+    if (creatureId === 'ghost_dragon' || creatureId === 'bone_dragon') return 0x38bdf8;
+    if (creatureId === 'lich' || creatureId === 'power_lich') return 0x4ade80;
+    if (creatureId === 'archangel' || creatureId === 'angel') return 0xfde047;
+    if (creatureId === 'dread_knight' || creatureId === 'red_dragon') return 0xf97316;
+    if (creatureId === 'black_dragon' || creatureId === 'wraith') return 0xa855f7;
+    if (creatureId === 'gold_dragon') return 0xfacc15;
+    return null;
+  }
+
   private tick(dt: number): void {
     if (this.destroyed) return;
     this.animTime += dt;
+    this.ambientAuraTimer += dt;
+    const emitAmbientAura = this.ambientAuraTimer >= 0.28;
+    if (emitAmbientAura) this.ambientAuraTimer = 0;
 
     if (this.spellPreview && this.validSpellHexes.length > 0) {
       this.spellTargetGraphic.alpha = 0.65 + 0.35 * Math.sin(this.animTime * 4.8);
     }
 
-    // Gentle idle breathing & hovering animation on every creature stack
+    // Idle squash-and-stretch breathing, flyer hover bob, hit-flash/shake & emissive auras
     let idx = 0;
     for (const [id, view] of this.unitViews.entries()) {
       idx++;
+      const signX = view.isIllustrated && view.unit.facing === 'left' ? -1 : 1;
+      const wave = Math.sin(this.animTime * 2.7 + idx * 0.95);
+      const scaleY = view.baseScale * (1 + wave * 0.032);
+      const scaleX = signX * view.baseScale * (1 - wave * 0.014);
+      view.sprite.scale.set(scaleX, scaleY);
+
+      // Hit-flash + horizontal micro-shake
+      let shakeX = 0;
+      const fx = this.unitHitFx.get(id);
+      if (fx) {
+        fx.timer -= dt;
+        if (fx.timer <= 0) {
+          this.unitHitFx.delete(id);
+          view.sprite.tint = 0xffffff;
+        } else {
+          const ratio = fx.timer / fx.duration;
+          shakeX = Math.sin(this.animTime * 68) * fx.shakeAmp * ratio;
+          view.sprite.tint = ratio > 0.35 ? fx.tint : 0xffffff;
+        }
+      } else {
+        view.sprite.tint = 0xffffff;
+      }
+
       const override = this.unitAnimOverrides.get(id);
       if (override) {
-        view.container.position.set(override.x, override.y);
+        view.container.position.set(override.x + shakeX, override.y);
       } else {
-        const breath = 1 + Math.sin(this.animTime * 2.6 + idx * 0.9) * 0.028;
-        view.sprite.scale.set(0.42, 0.42 * breath);
+        const cid = view.unit.creatureId;
         const isFlyer =
-          view.unit.creatureId.includes('angel') ||
-          view.unit.creatureId.includes('griffin') ||
-          view.unit.creatureId.includes('dragon') ||
-          view.unit.creatureId.includes('wight') ||
-          view.unit.creatureId.includes('wraith');
-        const hoverY = isFlyer ? Math.sin(this.animTime * 3.2 + idx) * 4 : 0;
-        view.container.position.set(view.baseX, view.baseY + hoverY);
+          cid.includes('angel') ||
+          cid.includes('griffin') ||
+          cid.includes('dragon') ||
+          cid.includes('wight') ||
+          cid.includes('wraith') ||
+          cid === 'vampire_lord';
+        const hover = isFlyer ? Math.sin(this.animTime * 3.1 + idx) * 5.5 : 0;
+        view.sprite.y = hover;
+        // Shadow gently narrows as a flyer rises
+        const shadowScale = 1 - Math.max(0, -hover) * 0.025;
+        view.shadow.scale.x =
+          (view.unit.tailHex ? 104 / 128 : 62 / 128) * shadowScale;
+        view.container.position.set(view.baseX + shakeX, view.baseY);
+
+        if (emitAmbientAura && Math.random() < 0.45) {
+          const auraCol = this.getUnitAmbientAuraColor(cid);
+          if (auraCol !== null) {
+            this.effects.spawnMotionTrail(
+              view.baseX + (Math.random() - 0.5) * 32,
+              view.baseY - 24 - Math.random() * 44,
+              auraCol,
+              0.1,
+              0.55,
+            );
+          }
+        }
       }
     }
 
@@ -1514,6 +1749,9 @@ export class CombatCanvasController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+
+    this.unsubscribeAssets?.();
+    this.unsubscribeAssets = null;
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -1532,6 +1770,7 @@ export class CombatCanvasController {
 
     this.unitViews.clear();
     this.unitAnimOverrides.clear();
+    this.unitHitFx.clear();
     this.mounted = false;
   }
 }

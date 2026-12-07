@@ -493,51 +493,67 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                       <div
                         style={{
                           width: '100%',
-                          padding: '7px 10px',
+                          padding: '6px 8px',
                           borderRadius: 7,
                           background: 'rgba(255,255,255,0.035)',
                           border: `1px solid ${levelColor}44`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
                         }}
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 6,
-                          }}
-                        >
-                          <span
+                        <SafePortraitImg
+                          src={assets?.getSecondarySkillIconUrl?.(sk.skillId, sk.level)}
+                          alt={def?.name ?? sk.skillId}
+                          size={34}
+                          accent={levelColor}
+                          rounded={6}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
                             style={{
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              color: 'var(--text-parchment)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
                             }}
                           >
-                            {def?.name ?? humanizeId(sk.skillId)}
-                          </span>
-                          <span
+                            <span
+                              style={{
+                                fontSize: '0.78rem',
+                                fontWeight: 600,
+                                color: 'var(--text-parchment)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {def?.name ?? humanizeId(sk.skillId)}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '0.64rem',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                color: levelColor,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {sk.level}
+                            </span>
+                          </div>
+                          <div
                             style={{
-                              fontSize: '0.66rem',
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                              color: levelColor,
+                              fontSize: '0.68rem',
+                              color: 'var(--text-secondary)',
+                              marginTop: 2,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
                             }}
                           >
-                            {sk.level}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '0.69rem',
-                            color: 'var(--text-secondary)',
-                            marginTop: 2,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {def?.descriptions[sk.level] ?? ''}
+                            {def?.descriptions[sk.level] ?? ''}
+                          </div>
                         </div>
                       </div>
                     </RichTooltip>
