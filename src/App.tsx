@@ -40,6 +40,7 @@ import {
   buildStructure,
   buySpellbook,
   buyWarMachine,
+  canHeroesTrade,
   canUnitShoot,
   castAdventureSpell,
   completeCombatAndAwardXp,
@@ -54,12 +55,16 @@ import {
   exportSaveJson,
   getCombatAttackHoverPreview,
   getDimensionDoorValidTiles,
+  getGuardingMonsterAt,
   getHallOfFame,
+  getMapObjectVisitStatus,
   getMarketplaceRate,
+  getMonsterGuardZone,
   getReachableHexes,
   getValidCombatSpellTargets,
   hireHeroAtTavern,
   importSaveJson,
+  initiateHeroExchange,
   interactWithObject,
   listSaveSlots,
   loadGameFromSlot,
@@ -78,7 +83,10 @@ import {
   stepAutoCombat,
   swapArmySlots,
   swapTownHeroes,
+  tradeHeroArmySlot,
   tradeMarketResource,
+  transferAllTroopsBetweenHeroes,
+  transferHeroArtifact,
   transferTownArmy,
   transformSkeletons,
   unequipArtifact,
@@ -112,6 +120,7 @@ import {
   FloatingTooltipCard,
   HallOfFameModal,
   HeroModal,
+  HeroTradeModal,
   HotseatHandoffModal,
   InfoPromptModal,
   KingdomOverviewModal,
@@ -129,7 +138,9 @@ import {
   getSpellMasteryForHero,
   useHotkeys,
   type CombatHoverPreviewState,
+  type GuardedByInfo,
   type InspectTooltipData,
+  type ObjectVisitStatusInfo,
   type TownTabId,
   type UiAssetResolver,
 } from './ui';
@@ -162,6 +173,29 @@ interface AdventureHoverState {
   hero: HeroState | null;
   town: TownState | null;
   owner: PlayerState | null;
+  visitStatus: ObjectVisitStatusInfo | null;
+  guardedBy: GuardedByInfo | null;
+  exchangeHint: string | null;
+}
+
+const MAP_GRID_STORAGE_KEY = 'chroniclz_map_grid';
+
+function readPersistedMapGrid(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MAP_GRID_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedMapGrid(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MAP_GRID_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // Ignore storage errors in restricted modes
+  }
 }
 
 export function App(): React.ReactElement {
@@ -172,11 +206,23 @@ export function App(): React.ReactElement {
 
   // View / Modal state
   const [currentLayer, setCurrentLayer] = useState<MapLayer>(0);
-  const [showAdventureGrid, setShowAdventureGrid] = useState(false);
+  const [showAdventureGrid, setShowAdventureGrid] = useState<boolean>(() =>
+    readPersistedMapGrid(),
+  );
+  const [railOpen, setRailOpen] = useState(true);
   const [openTownId, setOpenTownId] = useState<string | null>(null);
   const [townTab, setTownTab] = useState<TownTabId>('build');
   const [townNotice, setTownNotice] = useState<string | null>(null);
   const [openHeroId, setOpenHeroId] = useState<string | null>(null);
+  const [tradeState, setTradeState] = useState<{
+    heroAId: string;
+    heroBId: string;
+    sharedSpells: SpellId[];
+  } | null>(null);
+  const [guardZoneTiles, setGuardZoneTiles] = useState<MapCoord[]>([]);
+  const [exchangeHoverHeroId, setExchangeHoverHeroId] = useState<string | null>(null);
+  const [pathTriggersCombat, setPathTriggersCombat] = useState(false);
+  const pendingExchangeHeroIdRef = useRef<string | null>(null);
   const [spellbookOpen, setSpellbookOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
@@ -224,7 +270,35 @@ export function App(): React.ReactElement {
       adventureHoverTimerRef.current = null;
     }
     setAdventureHover(null);
+    setGuardZoneTiles([]);
+    setExchangeHoverHeroId(null);
   }, []);
+
+  const toggleAdventureGrid = useCallback(() => {
+    playSfxSafe('click');
+    setShowAdventureGrid((prev) => {
+      const next = !prev;
+      writePersistedMapGrid(next);
+      return next;
+    });
+  }, []);
+
+  const openHeroTrade = useCallback(
+    (heroAId: string, heroBId: string) => {
+      const st = gameRef.current;
+      if (!st) return;
+      const res = initiateHeroExchange(st, heroAId, heroBId);
+      if (!res.ok) {
+        playSfxSafe('error');
+        return;
+      }
+      clearAdventureHover();
+      playSfxSafe(res.sharedSpells.length > 0 ? 'spell_buff' : 'click');
+      setTradeState({ heroAId, heroBId, sharedSpells: res.sharedSpells });
+      bump();
+    },
+    [bump, clearAdventureHover],
+  );
 
   // Persistence caches
   const [saveSlots, setSaveSlots] = useState<SaveSlotMeta[]>([]);
@@ -403,6 +477,9 @@ export function App(): React.ReactElement {
           plannedPath,
           dimensionDoorTiles,
           showGrid: showAdventureGrid,
+          guardZoneTiles,
+          pathTriggersCombat: plannedPath.length > 0 && pathTriggersCombat,
+          exchangeTargetHeroId: exchangeHoverHeroId,
         });
       }
       if (minimapCanvasRef.current) {
@@ -416,7 +493,14 @@ export function App(): React.ReactElement {
         });
       }
     },
-    [currentLayer, pendingDimensionDoor, showAdventureGrid],
+    [
+      currentLayer,
+      pendingDimensionDoor,
+      showAdventureGrid,
+      guardZoneTiles,
+      pathTriggersCombat,
+      exchangeHoverHeroId,
+    ],
   );
 
   // Helper: inspect any pending level ups for current human player
@@ -518,8 +602,22 @@ export function App(): React.ReactElement {
         playSfxSafe('combat_start');
         setSelectedCombatSpellId(null);
         setCombatHoverPreview(null);
-      } else if (res.message && res.stepsMoved > 0) {
-        adventureControllerRef.current?.showFloatingText(hero.coord, res.message);
+        setPathTriggersCombat(false);
+        pendingExchangeHeroIdRef.current = null;
+      } else {
+        if (!hero.plannedPath || hero.plannedPath.length === 0) {
+          setPathTriggersCombat(false);
+        }
+        if (res.message && res.stepsMoved > 0) {
+          adventureControllerRef.current?.showFloatingText(hero.coord, res.message);
+        }
+        // Automatically open Hero Trade Modal upon arriving adjacent to target ally!
+        const targetExchangeId = pendingExchangeHeroIdRef.current;
+        if (targetExchangeId && canHeroesTrade(state, hero.id, targetExchangeId)) {
+          pendingExchangeHeroIdRef.current = null;
+          openHeroTrade(hero.id, targetExchangeId);
+          return;
+        }
       }
 
       handleAdventurePrompt(state, res.prompt);
@@ -528,7 +626,7 @@ export function App(): React.ReactElement {
     } finally {
       isMovingHeroRef.current = false;
     }
-  }, [bump, clearAdventureHover, currentLayer, handleAdventurePrompt]);
+  }, [bump, clearAdventureHover, currentLayer, handleAdventurePrompt, openHeroTrade]);
 
   // Ref for latest Adventure Map tile hover handler (220ms non-intrusive tooltip)
   const tileHoverHandlerRef = useRef<
@@ -547,6 +645,7 @@ export function App(): React.ReactElement {
       state.combat ||
       openTownId ||
       openHeroId ||
+      tradeState ||
       spellbookOpen ||
       pauseOpen ||
       kingdomOpen ||
@@ -555,18 +654,24 @@ export function App(): React.ReactElement {
       isMovingHeroRef.current
     ) {
       setAdventureHover(null);
+      setGuardZoneTiles([]);
+      setExchangeHoverHeroId(null);
       return;
     }
 
     const cp = state.players[state.currentPlayerIndex];
     if (!cp || cp.type !== 'human') {
       setAdventureHover(null);
+      setGuardZoneTiles([]);
+      setExchangeHoverHeroId(null);
       return;
     }
 
     const tile = state.map.layers[coord.layer]?.[coord.y]?.[coord.x];
     if (!tile) {
       setAdventureHover(null);
+      setGuardZoneTiles([]);
+      setExchangeHoverHeroId(null);
       return;
     }
 
@@ -574,9 +679,12 @@ export function App(): React.ReactElement {
     const fogState = cp.visibility[coord.layer]?.[fogIdx] ?? 0;
     if (fogState === 0) {
       setAdventureHover(null);
+      setGuardZoneTiles([]);
+      setExchangeHoverHeroId(null);
       return;
     }
 
+    const activeH = state.activeHeroId ? state.heroes[state.activeHeroId] ?? null : null;
     const obj = tile.objectId ? state.map.objects[tile.objectId] ?? null : null;
     const heroOnTile =
       Object.values(state.heroes).find(
@@ -599,6 +707,40 @@ export function App(): React.ReactElement {
     const ownerId = heroOnTile?.ownerId ?? townOnTile?.ownerId ?? obj?.ownerId ?? null;
     const owner = ownerId ? state.players.find((p) => p.id === ownerId) ?? null : null;
 
+    // 3x3 Monster ZoC Guard Zone highlight
+    const guardObj =
+      obj?.type === 'neutral_stack' && !obj.consumed
+        ? obj
+        : getGuardingMonsterAt(state, coord);
+    setGuardZoneTiles(guardObj ? getMonsterGuardZone(state, guardObj) : []);
+    const guardedBy: GuardedByInfo | null =
+      guardObj && guardObj.data.creatureId && obj?.id !== guardObj.id
+        ? {
+            creatureId: guardObj.data.creatureId,
+            count: guardObj.data.stackCount ?? 1,
+          }
+        : null;
+
+    // Friendly Hero Exchange hover highlight
+    const isOtherFriendlyHero = Boolean(
+      heroOnTile &&
+        heroOnTile.ownerId === cp.id &&
+        activeH &&
+        heroOnTile.id !== activeH.id,
+    );
+    setExchangeHoverHeroId(isOtherFriendlyHero && heroOnTile ? heroOnTile.id : null);
+    const exchangeHint =
+      isOtherFriendlyHero && heroOnTile && activeH
+        ? canHeroesTrade(state, activeH.id, heroOnTile.id)
+          ? `Click to trade with ${heroOnTile.name}`
+          : `Click to walk & trade with ${heroOnTile.name}`
+        : null;
+
+    const visitStatus: ObjectVisitStatusInfo | null =
+      obj && obj.type !== 'neutral_stack' && obj.type !== 'town'
+        ? getMapObjectVisitStatus(state, obj, activeH)
+        : null;
+
     adventureHoverTimerRef.current = window.setTimeout(() => {
       setAdventureHover({
         screenX,
@@ -608,6 +750,9 @@ export function App(): React.ReactElement {
         hero: heroOnTile,
         town: townOnTile,
         owner,
+        visitStatus,
+        guardedBy,
+        exchangeHint,
       });
     }, 220);
   };
@@ -650,6 +795,20 @@ export function App(): React.ReactElement {
       const ownerId = heroOnTile?.ownerId ?? townOnTile?.ownerId ?? obj?.ownerId ?? null;
       const owner = ownerId ? state.players.find((p) => p.id === ownerId) ?? null : null;
 
+      const activeH = state.activeHeroId ? state.heroes[state.activeHeroId] ?? null : null;
+      const guardObj = getGuardingMonsterAt(state, coord);
+      const guardedBy: GuardedByInfo | null =
+        guardObj && guardObj.data.creatureId && obj?.id !== guardObj.id
+          ? {
+              creatureId: guardObj.data.creatureId,
+              count: guardObj.data.stackCount ?? 1,
+            }
+          : null;
+      const visitStatus: ObjectVisitStatusInfo | null =
+        obj && obj.type !== 'neutral_stack' && obj.type !== 'town'
+          ? getMapObjectVisitStatus(state, obj, activeH)
+          : null;
+
       setInspectTooltip({
         screenX: pointerPosRef.current.x,
         screenY: pointerPosRef.current.y,
@@ -658,6 +817,8 @@ export function App(): React.ReactElement {
         hero: heroOnTile,
         town: townOnTile,
         owner,
+        visitStatus,
+        guardedBy,
         fogState,
       });
       return;
@@ -683,7 +844,7 @@ export function App(): React.ReactElement {
       return;
     }
 
-    // Clicking own hero selects it
+    // Clicking another friendly hero on the map -> Trade immediately if adjacent, or plot/walk adjacent to trade!
     const clickedFriendlyHero = Object.values(state.heroes).find(
       (h) =>
         h.alive &&
@@ -693,7 +854,39 @@ export function App(): React.ReactElement {
         h.coord.x === coord.x &&
         h.coord.y === coord.y,
     );
-    if (clickedFriendlyHero && clickedFriendlyHero.id !== state.activeHeroId) {
+    const activeH = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    if (clickedFriendlyHero && activeH && clickedFriendlyHero.id !== activeH.id) {
+      if (canHeroesTrade(state, activeH.id, clickedFriendlyHero.id)) {
+        pendingExchangeHeroIdRef.current = null;
+        openHeroTrade(activeH.id, clickedFriendlyHero.id);
+        return;
+      }
+      // If we already plotted a path to trade with this hero, walk now!
+      if (
+        pendingExchangeHeroIdRef.current === clickedFriendlyHero.id &&
+        activeH.plannedPath &&
+        activeH.plannedPath.length > 0
+      ) {
+        void handleMoveActiveHero();
+        return;
+      }
+      const res = findPath(state, activeH, clickedFriendlyHero.coord);
+      if (res.reachable && res.coords.length > 0) {
+        activeH.plannedPath = res.coords;
+        pendingExchangeHeroIdRef.current = res.exchangeWithHeroId ?? clickedFriendlyHero.id;
+        setPathTriggersCombat(Boolean(res.triggersCombat));
+        playSfxSafe('path_plot');
+        bump();
+      } else {
+        activeH.plannedPath = [];
+        pendingExchangeHeroIdRef.current = null;
+        setPathTriggersCombat(false);
+        playSfxSafe('error');
+        bump();
+      }
+      return;
+    }
+    if (clickedFriendlyHero && !activeH) {
       state.activeHeroId = clickedFriendlyHero.id;
       playSfxSafe('click');
       bump();
@@ -757,13 +950,16 @@ export function App(): React.ReactElement {
     }
 
     // Otherwise plot new A* path
+    pendingExchangeHeroIdRef.current = null;
     const result = findPath(state, hero, coord);
     if (result.reachable && result.coords.length > 0) {
       hero.plannedPath = result.coords;
+      setPathTriggersCombat(Boolean(result.triggersCombat));
       playSfxSafe('path_plot');
       bump();
     } else {
       hero.plannedPath = [];
+      setPathTriggersCombat(false);
       playSfxSafe('error');
       bump();
     }
@@ -822,11 +1018,21 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasGame, adventureHostEl]);
 
-  // Sync AdventureCanvas & Minimap on state/layer/DimensionDoor/Grid revisions
+  // Sync AdventureCanvas & Minimap on state/layer/DimensionDoor/Grid/Hover revisions
   useEffect(() => {
     if (!game) return;
     syncAdventureViews(game, currentLayer);
-  }, [game, rev, currentLayer, pendingDimensionDoor, showAdventureGrid, syncAdventureViews]);
+  }, [
+    game,
+    rev,
+    currentLayer,
+    pendingDimensionDoor,
+    showAdventureGrid,
+    guardZoneTiles,
+    pathTriggersCombat,
+    exchangeHoverHeroId,
+    syncAdventureViews,
+  ]);
 
   // Mount TownCanvasController when TownModal is open & host mounts
   useEffect(() => {
@@ -1180,6 +1386,9 @@ export function App(): React.ReactElement {
       victoryRecordedRef.current = null;
       setOpenTownId(null);
       setOpenHeroId(null);
+      setTradeState(null);
+      setPathTriggersCombat(false);
+      pendingExchangeHeroIdRef.current = null;
       setSpellbookOpen(false);
       setPauseOpen(false);
       setSaveLoadMode(null);
@@ -1252,6 +1461,8 @@ export function App(): React.ReactElement {
       const hero = state.heroes[heroId];
       if (!hero || !hero.alive) return;
       state.activeHeroId = heroId;
+      pendingExchangeHeroIdRef.current = null;
+      setPathTriggersCombat(false);
       playSfxSafe('click');
       if (hero.coord.layer !== currentLayer) {
         setCurrentLayer(hero.coord.layer);
@@ -1467,6 +1678,9 @@ export function App(): React.ReactElement {
       victoryRecordedRef.current = null;
       setOpenTownId(null);
       setOpenHeroId(null);
+      setTradeState(null);
+      setPathTriggersCombat(false);
+      pendingExchangeHeroIdRef.current = null;
       setSpellbookOpen(false);
       setPauseOpen(false);
       setSaveLoadMode(null);
@@ -1536,6 +1750,7 @@ export function App(): React.ReactElement {
 
   const hasModalOpen = Boolean(
     openHeroId ||
+      tradeState ||
       spellbookOpen ||
       pauseOpen ||
       saveLoadMode ||
@@ -1599,10 +1814,7 @@ export function App(): React.ReactElement {
       }
     },
     onToggleUnderground: handleToggleLayer,
-    onToggleGrid: () => {
-      playSfxSafe('click');
-      setShowAdventureGrid((v) => !v);
-    },
+    onToggleGrid: toggleAdventureGrid,
     onKingdomOverview: () => setKingdomOpen(true),
     onPuzzleMap: () => setPuzzleOpen(true),
     onDigGrail: handleDigGrail,
@@ -1650,6 +1862,8 @@ export function App(): React.ReactElement {
         setSelectedCombatSpellId(null);
       } else if (spellbookOpen) {
         setSpellbookOpen(false);
+      } else if (tradeState) {
+        setTradeState(null);
       } else if (openHeroId) {
         setOpenHeroId(null);
       } else if (kingdomOpen) {
@@ -1710,6 +1924,7 @@ export function App(): React.ReactElement {
           onOpenHallOfFame={() => setHofOpen(true)}
           saveCount={saveSlots.length}
           audioSettings={audioSettings}
+          assets={assets}
           onToggleMute={handleToggleMute}
           onPlayClick={() => playSfxSafe('click')}
         />
@@ -1818,9 +2033,21 @@ export function App(): React.ReactElement {
               onDigGrail={handleDigGrail}
               onToggleLayer={handleToggleLayer}
               showGrid={showAdventureGrid}
-              onToggleGrid={() => {
-                playSfxSafe('click');
-                setShowAdventureGrid((v) => !v);
+              onToggleGrid={toggleAdventureGrid}
+              onHudPointerEnter={clearAdventureHover}
+              onRailOpenChange={setRailOpen}
+              adjacentTradeHero={
+                activeHero && currentPlayer
+                  ? currentPlayer.heroIds
+                      .map((id) => game.heroes[id])
+                      .find(
+                        (h): h is HeroState =>
+                          Boolean(h && h.id !== activeHero.id && canHeroesTrade(game, activeHero.id, h.id)),
+                      ) ?? null
+                  : null
+              }
+              onOpenHeroTrade={(otherHeroId) => {
+                if (activeHero) openHeroTrade(activeHero.id, otherHeroId);
               }}
               onOpenPause={() => {
                 playSfxSafe('click');
@@ -1832,15 +2059,27 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {/* Adventure Map 220ms Debounced Hover Tooltip */}
+          {/* Adventure Map 220ms Debounced Hover Tooltip (Clamped strictly inside map viewport!) */}
           {adventureHover && !combat && !openTown && !hasModalOpen && !inspectTooltip && (
-            <FloatingTooltipCard x={adventureHover.screenX} y={adventureHover.screenY}>
+            <FloatingTooltipCard
+              x={adventureHover.screenX}
+              y={adventureHover.screenY}
+              bounds={{
+                minX: 12,
+                maxX: window.innerWidth - (railOpen ? 296 : 20),
+                minY: 62,
+                maxY: window.innerHeight - 118,
+              }}
+            >
               <AdventureHoverTooltipBody
                 tile={adventureHover.tile}
                 object={adventureHover.object}
                 hero={adventureHover.hero}
                 town={adventureHover.town}
                 owner={adventureHover.owner}
+                visitStatus={adventureHover.visitStatus}
+                guardedBy={adventureHover.guardedBy}
+                exchangeHint={adventureHover.exchangeHint}
                 creaturesById={CREATURES}
                 artifactsById={ARTIFACTS}
                 assets={assets}
@@ -2145,6 +2384,67 @@ export function App(): React.ReactElement {
             />
           )}
 
+          {/* 5b. Hero-to-Hero Exchange Modal */}
+          {tradeState &&
+            game.heroes[tradeState.heroAId] &&
+            game.heroes[tradeState.heroBId] && (
+              <HeroTradeModal
+                heroA={game.heroes[tradeState.heroAId]}
+                heroB={game.heroes[tradeState.heroBId]}
+                sharedSpells={tradeState.sharedSpells}
+                creaturesById={CREATURES}
+                artifactsById={ARTIFACTS}
+                spellsById={SPELLS}
+                assets={assets}
+                onSwapArmySlot={(fromHeroId, fromSlot, toHeroId, toSlot, split) => {
+                  const srcHero = game.heroes[fromHeroId];
+                  const dstHero = game.heroes[toHeroId];
+                  if (!srcHero || !dstHero) return;
+                  if (fromHeroId === toHeroId) {
+                    const cnt = srcHero.army[fromSlot]?.count ?? 0;
+                    const res =
+                      split && cnt > 1
+                        ? splitArmyStack(
+                            srcHero.army,
+                            fromSlot,
+                            srcHero.army,
+                            toSlot,
+                            Math.floor(cnt / 2),
+                          )
+                        : swapArmySlots(srcHero.army, fromSlot, srcHero.army, toSlot);
+                    playSfxSafe(res.sfx ?? 'click');
+                  } else {
+                    const cnt = srcHero.army[fromSlot]?.count ?? 0;
+                    const splitAmount = split && cnt > 1 ? Math.floor(cnt / 2) : undefined;
+                    const res = tradeHeroArmySlot(
+                      game,
+                      fromHeroId,
+                      fromSlot,
+                      toHeroId,
+                      toSlot,
+                      splitAmount,
+                    );
+                    playSfxSafe(res.sfx ?? 'click');
+                  }
+                  bump();
+                }}
+                onTransferAllTroops={(fromHeroId, toHeroId) => {
+                  const res = transferAllTroopsBetweenHeroes(game, fromHeroId, toHeroId);
+                  playSfxSafe(res.sfx ?? 'click');
+                  bump();
+                }}
+                onTransferArtifact={(fromHeroId, toHeroId, artifactId) => {
+                  const res = transferHeroArtifact(game, fromHeroId, toHeroId, artifactId);
+                  playSfxSafe(res.sfx ?? 'click');
+                  bump();
+                }}
+                onClose={() => {
+                  playSfxSafe('click');
+                  setTradeState(null);
+                }}
+              />
+            )}
+
           {/* 6. Dual-Page Spellbook Modal */}
           {spellbookOpen && spellbookHero && (
             <SpellbookModal
@@ -2354,6 +2654,8 @@ export function App(): React.ReactElement {
           {pauseOpen && (
             <PauseMenuModal
               audioSettings={audioSettings}
+              showGrid={showAdventureGrid}
+              onToggleGrid={toggleAdventureGrid}
               onUpdateAudio={handleUpdateAudio}
               onResume={() => {
                 playSfxSafe('click');

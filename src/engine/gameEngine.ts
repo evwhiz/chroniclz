@@ -540,6 +540,15 @@ export function endTurn(state: GameState): EndTurnResult {
   state.activeHeroId = nextPlayer.heroIds[0] ?? null;
   state.activeTownId = nextPlayer.townIds[0] ?? null;
 
+  // Reset recentTrail ONLY for the incoming player's alive heroes so rival/AI
+  // heroes' most recent turn trails stay visible during the human player's turn!
+  for (const hId of nextPlayer.heroIds) {
+    const h = state.heroes[hId];
+    if (h && h.alive) {
+      h.recentTrail = [{ ...h.coord }];
+    }
+  }
+
   const humanCount = state.players.filter((p) => p.type === 'human' && !p.eliminated).length;
   if (nextPlayer.type === 'ai') {
     state.turnPhase = 'ai_turn';

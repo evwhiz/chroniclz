@@ -66,6 +66,12 @@ export interface AdventureUpdateOptions {
   dimensionDoorTiles?: MapCoord[];
   /** Toggle subtle gilded map tile grid overlay (default false, toggled with G hotkey). */
   showGrid?: boolean;
+  /** 3x3 Monster Zone of Control tiles to highlight with a pulsing crimson/amber danger perimeter. */
+  guardZoneTiles?: MapCoord[];
+  /** When true, renders a crossed-swords combat crest on the final step of plannedPath. */
+  pathTriggersCombat?: boolean;
+  /** When hovering another friendly hero, renders a glowing gold/cyan Exchange ring + dual-arrow emblem. */
+  exchangeTargetHeroId?: string | null;
 }
 
 interface HeroAnimationOverride {
@@ -97,14 +103,25 @@ export class AdventureCanvasController {
   private readonly shoreLayer = new Container();
   private readonly roadLayer = new Container();
   private readonly gridGraphic = new Graphics();
+  private readonly ridingFogLayer = new Container();
+  private readonly guardZoneGraphic = new Graphics();
   private readonly dimensionDoorGraphic = new Graphics();
   private readonly shadowLayer = new Container();
   private readonly obstacleLayer = new Container();
   private readonly objectLayer = new Container();
   private readonly pathLayer = new Container();
   private readonly heroLayer = new Container();
+  private readonly exchangeGraphic = new Graphics();
   private readonly fogLayer = new Container();
   private readonly overlayLayer = new Container();
+
+  private readonly ridingFogWisps: Array<{
+    sprite: Sprite;
+    baseX: number;
+    baseY: number;
+    baseAlpha: number;
+    phase: number;
+  }> = [];
 
   // Pooled sprites for zero-GC viewport culling
   private readonly terrainPool: Sprite[] = [];
@@ -135,6 +152,9 @@ export class AdventureCanvasController {
   private turn1EndIndexOverride?: number;
   private dayBadgesOverride?: Record<number, number>;
   private dimensionDoorTiles: MapCoord[] = [];
+  private guardZoneTiles: MapCoord[] = [];
+  private pathTriggersCombat = false;
+  private exchangeTargetHeroId: string | null = null;
   private showGrid = false;
   private unsubscribeAssets: (() => void) | null = null;
 
@@ -239,12 +259,15 @@ export class AdventureCanvasController {
     this.worldContainer.addChild(this.shoreLayer);
     this.worldContainer.addChild(this.roadLayer);
     this.worldContainer.addChild(this.gridGraphic);
+    this.worldContainer.addChild(this.ridingFogLayer);
+    this.worldContainer.addChild(this.guardZoneGraphic);
     this.worldContainer.addChild(this.dimensionDoorGraphic);
     this.worldContainer.addChild(this.shadowLayer);
     this.worldContainer.addChild(this.obstacleLayer);
     this.worldContainer.addChild(this.objectLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.heroLayer);
+    this.worldContainer.addChild(this.exchangeGraphic);
     this.effects.attachTo(this.worldContainer, this.overlayLayer);
     this.worldContainer.addChild(this.fogLayer);
     this.worldContainer.addChild(this.hoverGraphic);
@@ -264,6 +287,7 @@ export class AdventureCanvasController {
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
     canvas.addEventListener('pointerleave', this.boundPointerLeave);
+    canvas.addEventListener('pointerout', this.boundPointerLeave);
     canvas.addEventListener('wheel', this.boundWheel, { passive: false });
     canvas.addEventListener('contextmenu', this.boundContextMenu);
 
@@ -331,6 +355,9 @@ export class AdventureCanvasController {
     this.turn1EndIndexOverride = options.turn1EndIndex;
     this.dayBadgesOverride = options.dayBadges;
     this.dimensionDoorTiles = options.dimensionDoorTiles ?? [];
+    this.guardZoneTiles = options.guardZoneTiles ?? [];
+    this.pathTriggersCombat = Boolean(options.pathTriggersCombat);
+    this.exchangeTargetHeroId = options.exchangeTargetHeroId ?? null;
     if (options.showGrid !== undefined) {
       this.showGrid = options.showGrid;
     }
@@ -626,6 +653,12 @@ export class AdventureCanvasController {
       return;
     }
 
+    // If pointer moved over a HUD panel on top of the canvas, clear map hover immediately
+    if (this.app && e.target !== this.app.canvas) {
+      this.handlePointerLeave();
+      return;
+    }
+
     const tile = this.screenToTile(e.clientX, e.clientY);
     const changed =
       tile?.x !== this.hoveredTile?.x ||
@@ -722,7 +755,7 @@ export class AdventureCanvasController {
       this.dirtyPath = false;
     }
 
-    // Subtle idle bob on active hero & pulsing Dimension Door highlights
+    // Subtle idle bob on active hero, pulsing ZoC / Exchange / Dimension Door & Riding Fog wisps
     const activeHeroId = this.gameState.activeHeroId;
     for (const [id, entry] of this.heroSprites.entries()) {
       const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 4.2);
@@ -730,6 +763,17 @@ export class AdventureCanvasController {
     }
     if (this.dimensionDoorTiles.length > 0) {
       this.dimensionDoorGraphic.alpha = 0.68 + 0.32 * Math.sin(this.animTime * 4.6);
+    }
+    if (this.guardZoneTiles.length > 0) {
+      this.guardZoneGraphic.alpha = 0.72 + 0.28 * Math.sin(this.animTime * 5.0);
+    }
+    if (this.exchangeTargetHeroId) {
+      this.exchangeGraphic.alpha = 0.78 + 0.22 * Math.sin(this.animTime * 4.8);
+    }
+    for (const w of this.ridingFogWisps) {
+      w.sprite.x = w.baseX + Math.sin(this.animTime * 1.6 + w.phase) * 4.2;
+      w.sprite.y = w.baseY + Math.cos(this.animTime * 1.3 + w.phase) * 2.8;
+      w.sprite.alpha = w.baseAlpha * (0.78 + 0.22 * Math.sin(this.animTime * 2.1 + w.phase));
     }
 
     this.updateDynamicLights();
@@ -744,8 +788,11 @@ export class AdventureCanvasController {
       this.viewH / 2 - this.camY * this.zoom,
     );
     this.syncViewportTiles();
+    this.syncRidingFogTrails();
+    this.syncGuardZoneOverlay();
     this.syncDimensionDoorOverlay();
     this.syncEntities();
+    this.syncExchangeIndicator();
     this.syncPathOverlay();
     this.renderHoverOutline();
     this.updateDynamicLights();
@@ -996,7 +1043,7 @@ export class AdventureCanvasController {
       for (let y = minY; y <= maxY + 1; y++) {
         g.moveTo(x0, y * ADVENTURE_TILE_SIZE).lineTo(x1, y * ADVENTURE_TILE_SIZE);
       }
-      g.stroke({ width: 1, color: 0xd4af37, alpha: 0.22 });
+      g.stroke({ width: 1.1, color: 0xd4af37, alpha: 0.28 });
     }
   }
 
@@ -1309,18 +1356,23 @@ export class AdventureCanvasController {
 
       const isFinal = i === this.plannedPath.length - 1;
       const isGreen = i <= turn1EndIndex;
-      const kind = isFinal
-        ? isGreen
-          ? 'target_green'
-          : 'target_red'
-        : isGreen
-          ? 'green'
-          : 'red';
+      const useCombatCrest = isFinal && this.pathTriggersCombat;
+      const tex = useCombatCrest
+        ? this.sprites.getCombatTargetTexture(isGreen)
+        : this.sprites.getHorseshoeTexture(
+            isFinal
+              ? isGreen
+                ? 'target_green'
+                : 'target_red'
+              : isGreen
+                ? 'green'
+                : 'red',
+          );
 
-      const marker = new Sprite(this.sprites.getHorseshoeTexture(kind));
+      const marker = new Sprite(tex);
       marker.anchor.set(0.5);
-      marker.width = isFinal ? 36 : 30;
-      marker.height = isFinal ? 36 : 30;
+      marker.width = useCombatCrest ? 44 : isFinal ? 36 : 30;
+      marker.height = useCombatCrest ? 44 : isFinal ? 36 : 30;
       marker.position.set(
         (coord.x + 0.5) * ADVENTURE_TILE_SIZE,
         (coord.y + 0.52) * ADVENTURE_TILE_SIZE,
@@ -1355,6 +1407,170 @@ export class AdventureCanvasController {
         this.pathLayer.addChild(label);
       }
     }
+  }
+
+  private syncRidingFogTrails(): void {
+    this.ridingFogLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.ridingFogWisps.length = 0;
+    if (!this.gameState) return;
+
+    const glowTex = this.sprites.getSoftGlowTexture('#ffffff');
+
+    for (const hero of Object.values(this.gameState.heroes)) {
+      if (!hero.alive || hero.garrisonedTownId) continue;
+      const trail = hero.recentTrail;
+      if (!trail || trail.length < 2) continue;
+
+      // Filter to active layer and non-shroud tiles (keep contiguous visible segments)
+      const visiblePts: Array<{ x: number; y: number; progress: number }> = [];
+      const total = trail.length - 1;
+      for (let i = 0; i < trail.length; i++) {
+        const c = trail[i];
+        if (c.layer !== this.activeLayer) continue;
+        if (this.getFogAt(c.x, c.y) === 0) continue;
+        visiblePts.push({
+          x: (c.x + 0.5) * ADVENTURE_TILE_SIZE,
+          y: (c.y + 0.62) * ADVENTURE_TILE_SIZE,
+          progress: total > 0 ? i / total : 1,
+        });
+      }
+      if (visiblePts.length < 2) continue;
+
+      const isNecro = hero.faction === 'necropolis';
+      const primaryMist = isNecro ? 0x34d399 : 0x60a5fa;
+      const secondaryMist = isNecro ? 0x38bdf8 : 0xfde047;
+
+      // Layered translucent mist ribbon fading smoothly from tail (0.06) to hero (0.40)
+      const ribbon = new Graphics();
+      for (let i = 0; i < visiblePts.length - 1; i++) {
+        const a = visiblePts[i];
+        const b = visiblePts[i + 1];
+        // Skip disconnected teleports / gaps > 2 tiles
+        if (Math.hypot(b.x - a.x, b.y - a.y) > ADVENTURE_TILE_SIZE * 2.4) continue;
+        const p = (a.progress + b.progress) * 0.5;
+        const alpha = 0.06 + p * 0.32;
+
+        // Outer wide mystical fog veil
+        ribbon
+          .moveTo(a.x, a.y)
+          .lineTo(b.x, b.y)
+          .stroke({ width: 20 + p * 12, color: primaryMist, alpha: alpha * 0.45, cap: 'round' });
+        // Inner luminous mist core
+        ribbon
+          .moveTo(a.x, a.y)
+          .lineTo(b.x, b.y)
+          .stroke({ width: 7 + p * 5, color: secondaryMist, alpha: alpha * 0.68, cap: 'round' });
+      }
+      this.ridingFogLayer.addChild(ribbon);
+
+      // Soft drifting mist wisp puffs along the trail
+      for (let i = 0; i < visiblePts.length; i++) {
+        const pt = visiblePts[i];
+        const baseAlpha = 0.08 + pt.progress * 0.3;
+        const wisp = new Sprite(glowTex);
+        wisp.anchor.set(0.5);
+        wisp.blendMode = 'add';
+        wisp.tint = i % 2 === 0 ? primaryMist : secondaryMist;
+        const sz = 28 + pt.progress * 26;
+        wisp.width = sz;
+        wisp.height = sz * 0.65;
+        wisp.position.set(pt.x, pt.y);
+        wisp.alpha = baseAlpha;
+        this.ridingFogLayer.addChild(wisp);
+        this.ridingFogWisps.push({
+          sprite: wisp,
+          baseX: pt.x,
+          baseY: pt.y,
+          baseAlpha,
+          phase: i * 0.85 + pt.x * 0.02,
+        });
+      }
+    }
+  }
+
+  private syncGuardZoneOverlay(): void {
+    this.guardZoneGraphic.clear();
+    if (!this.guardZoneTiles || this.guardZoneTiles.length === 0) return;
+
+    const tileSet = new Set<string>();
+    const activeTiles: MapCoord[] = [];
+    for (const c of this.guardZoneTiles) {
+      if (c.layer !== this.activeLayer) continue;
+      if (this.getFogAt(c.x, c.y) === 0) continue;
+      const k = `${c.x},${c.y}`;
+      if (!tileSet.has(k)) {
+        tileSet.add(k);
+        activeTiles.push(c);
+      }
+    }
+    if (activeTiles.length === 0) return;
+
+    const g = this.guardZoneGraphic;
+    const S = ADVENTURE_TILE_SIZE;
+
+    // Subtle crimson danger wash across the 3x3 Zone of Control
+    for (const c of activeTiles) {
+      g.rect(c.x * S + 1, c.y * S + 1, S - 2, S - 2).fill({
+        color: 0xdc2626,
+        alpha: 0.14,
+      });
+    }
+
+    // Crisp outer crimson-amber perimeter along exterior edges of the Zone of Control
+    for (const c of activeTiles) {
+      const px = c.x * S;
+      const py = c.y * S;
+      if (!tileSet.has(`${c.x},${c.y - 1}`)) {
+        g.moveTo(px + 1, py + 1.5).lineTo(px + S - 1, py + 1.5);
+      }
+      if (!tileSet.has(`${c.x + 1},${c.y}`)) {
+        g.moveTo(px + S - 1.5, py + 1).lineTo(px + S - 1.5, py + S - 1);
+      }
+      if (!tileSet.has(`${c.x},${c.y + 1}`)) {
+        g.moveTo(px + 1, py + S - 1.5).lineTo(px + S - 1, py + S - 1.5);
+      }
+      if (!tileSet.has(`${c.x - 1},${c.y}`)) {
+        g.moveTo(px + 1.5, py + 1).lineTo(px + 1.5, py + S - 1);
+      }
+    }
+    g.stroke({ width: 2.6, color: 0xf87171, alpha: 0.92 });
+  }
+
+  private syncExchangeIndicator(): void {
+    this.exchangeGraphic.clear();
+    if (!this.gameState || !this.exchangeTargetHeroId) return;
+    const targetHero = this.gameState.heroes[this.exchangeTargetHeroId];
+    if (!targetHero || !targetHero.alive || targetHero.coord.layer !== this.activeLayer) return;
+
+    const wx = (targetHero.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+    const wy = (targetHero.coord.y + 0.9) * ADVENTURE_TILE_SIZE;
+    const g = this.exchangeGraphic;
+
+    // Glowing gold/cyan Exchange halo ring around the friendly hero
+    g.ellipse(wx, wy - 8, 34, 15)
+      .fill({ color: 0x38bdf8, alpha: 0.2 })
+      .stroke({ width: 3, color: 0x67e8f9, alpha: 0.96 });
+    g.ellipse(wx, wy - 8, 28, 12).stroke({ width: 1.8, color: 0xfde047, alpha: 0.92 });
+
+    // Floating dual-arrow exchange medallion above hero
+    const badgeY = wy - 82;
+    g.circle(wx, badgeY, 15)
+      .fill({ color: 0x0b0f1c, alpha: 0.92 })
+      .stroke({ width: 2, color: 0xfde047, alpha: 0.95 });
+    // Rightward gold arrow (top)
+    g.moveTo(wx - 7, badgeY - 4)
+      .lineTo(wx + 6, badgeY - 4)
+      .lineTo(wx + 2, badgeY - 8)
+      .moveTo(wx + 6, badgeY - 4)
+      .lineTo(wx + 2, badgeY)
+      .stroke({ width: 2, color: 0xfde047, alpha: 0.98 });
+    // Leftward cyan arrow (bottom)
+    g.moveTo(wx + 7, badgeY + 4)
+      .lineTo(wx - 6, badgeY + 4)
+      .lineTo(wx - 2, badgeY)
+      .moveTo(wx - 6, badgeY + 4)
+      .lineTo(wx - 2, badgeY + 8)
+      .stroke({ width: 2, color: 0x67e8f9, alpha: 0.98 });
   }
 
   private syncDimensionDoorOverlay(): void {
@@ -1509,6 +1725,7 @@ export class AdventureCanvasController {
       window.removeEventListener('pointermove', this.boundPointerMove);
       window.removeEventListener('pointerup', this.boundPointerUp);
       canvas.removeEventListener('pointerleave', this.boundPointerLeave);
+      canvas.removeEventListener('pointerout', this.boundPointerLeave);
       canvas.removeEventListener('wheel', this.boundWheel);
       canvas.removeEventListener('contextmenu', this.boundContextMenu);
       this.app.ticker.remove(this.boundTicker);
@@ -1528,6 +1745,7 @@ export class AdventureCanvasController {
     this.objectSprites.clear();
     this.heroSprites.clear();
     this.heroAnimOverrides.clear();
+    this.ridingFogWisps.length = 0;
     this.mounted = false;
   }
 }

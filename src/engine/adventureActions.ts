@@ -40,6 +40,10 @@ import {
   updateFogOfWar,
 } from '../map';
 import {
+  getGuardingMonsterAt,
+  getMonsterGuardZone,
+} from '../map/pathfinding';
+import {
   addArmyToSlots,
   addLogEntry,
   coordsEqual,
@@ -67,6 +71,7 @@ import {
   makeArmyFromSlots,
   nextInt,
   nextRandom,
+  normalizeArmy,
   pickRandom,
   scaleResourceCost,
   spendResources,
@@ -77,7 +82,23 @@ import {
   stepAutoCombat,
   type CombatFinishResult,
 } from './combatEngine';
-import { canHeroLearnSpell, swapArmySlots, teachTownSpellsToHero } from './townEngine';
+import { canHeroLearnSpell, splitArmyStack, swapArmySlots, teachTownSpellsToHero } from './townEngine';
+
+export { getGuardingMonsterAt, getMonsterGuardZone };
+
+function appendHeroTrail(hero: HeroState, coord: MapCoord): void {
+  if (!hero.recentTrail) {
+    hero.recentTrail = [{ ...coord }];
+    return;
+  }
+  const last = hero.recentTrail[hero.recentTrail.length - 1];
+  if (!last || !coordsEqual(last, coord)) {
+    hero.recentTrail.push({ ...coord });
+    if (hero.recentTrail.length > 64) {
+      hero.recentTrail.splice(0, hero.recentTrail.length - 64);
+    }
+  }
+}
 
 // -----------------------------------------------------------------------------
 // Result & Modal Prompt Contracts
@@ -212,6 +233,7 @@ export function stepHero(
       }
       leaveCurrentTown(state, hero);
       hero.coord = { ...nextCoord };
+      appendHeroTrail(hero, hero.coord);
       hero.inBoat = true;
       hero.boatObjectId = targetObj.id;
       hero.movement = 0; // Classic HoMM III: embarking ends movement for the day
@@ -248,6 +270,7 @@ export function stepHero(
     hero.inBoat = false;
     hero.boatObjectId = undefined;
     hero.coord = { ...nextCoord };
+    appendHeroTrail(hero, hero.coord);
     hero.movement = 0; // Disembarking ends daily movement
     hero.maxMovement = getHeroMaxMovement(state, hero);
     updateFogOfWar(state, hero.ownerId);
@@ -355,6 +378,7 @@ export function stepHero(
       leaveCurrentTown(state, hero);
       hero.movement = Math.max(0, hero.movement - cost);
       hero.coord = { ...targetTown.coord };
+      appendHeroTrail(hero, hero.coord);
       hero.visitingTownId = targetTown.id;
       targetTown.visitingHeroId = hero.id;
       teachTownSpellsToHero(state, targetTown, hero);
@@ -417,6 +441,15 @@ export function stepHero(
     state.map.objects[hero.boatObjectId].coord = { ...nextCoord };
   }
 
+  // 3x3 Monster Zone of Control interception BEFORE claiming any mine/chest/object on nextCoord!
+  if (!hero.inBoat && !canFly) {
+    const guardMonster = getGuardingMonsterAt(state, nextCoord);
+    if (guardMonster) {
+      const res = interactWithObject(state, hero, guardMonster);
+      return { ...res, stepsMoved: 1 };
+    }
+  }
+
   // If stepping onto a combat-triggering object (neutral stack / creature bank / utopia / enemy garrison),
   // keep hero at previous tile until victorious
   if (
@@ -432,6 +465,7 @@ export function stepHero(
 
   leaveCurrentTown(state, hero);
   hero.coord = { ...nextCoord };
+  appendHeroTrail(hero, hero.coord);
   updateFogOfWar(state, hero.ownerId);
 
   if (targetObj && targetObj.id !== hero.boatObjectId) {
@@ -961,6 +995,7 @@ export function interactWithObject(
       }
       if (dest) {
         hero.coord = { ...dest };
+        appendHeroTrail(hero, hero.coord);
         if (hero.inBoat && hero.boatObjectId && state.map.objects[hero.boatObjectId]) {
           state.map.objects[hero.boatObjectId].coord = { ...dest };
         }
@@ -1391,7 +1426,8 @@ function recalcHeroDerivedStats(state: GameState, hero: HeroState): void {
   hero.maxMovement = getHeroMaxMovement(state, hero);
 }
 
-function shareScholarSpells(state: GameState, a: HeroState, b: HeroState): void {
+function shareScholarSpells(state: GameState, a: HeroState, b: HeroState): SpellId[] {
+  const shared: SpellId[] = [];
   const teach = (teacher: HeroState, student: HeroState) => {
     const sch = getHeroSkillLevel(teacher, 'scholar');
     if (!sch || !student.hasSpellbook) return;
@@ -1401,6 +1437,7 @@ function shareScholarSpells(state: GameState, a: HeroState, b: HeroState): void 
       const def = SPELLS[sid];
       if (def && def.tier <= maxTier && !student.spellbook.includes(sid)) {
         student.spellbook.push(sid);
+        shared.push(sid);
         count++;
       }
     }
@@ -1410,6 +1447,48 @@ function shareScholarSpells(state: GameState, a: HeroState, b: HeroState): void 
   };
   teach(a, b);
   teach(b, a);
+  return shared;
+}
+
+export function canHeroesTrade(
+  state: GameState,
+  heroAId: string,
+  heroBId: string,
+): boolean {
+  if (heroAId === heroBId) return false;
+  const a = state.heroes[heroAId];
+  const b = state.heroes[heroBId];
+  if (!a || !b || !a.alive || !b.alive) return false;
+  if (a.ownerId !== b.ownerId) return false;
+  if (a.garrisonedTownId || b.garrisonedTownId) return false;
+  if (a.coord.layer !== b.coord.layer) return false;
+  const chebyshev = Math.max(
+    Math.abs(a.coord.x - b.coord.x),
+    Math.abs(a.coord.y - b.coord.y),
+  );
+  return chebyshev <= 1;
+}
+
+export function initiateHeroExchange(
+  state: GameState,
+  heroAId: string,
+  heroBId: string,
+): { ok: boolean; sharedSpells: SpellId[]; message: string } {
+  if (!canHeroesTrade(state, heroAId, heroBId)) {
+    return {
+      ok: false,
+      sharedSpells: [],
+      message: 'Heroes must be alive, allied, and standing adjacent to exchange.',
+    };
+  }
+  const a = state.heroes[heroAId];
+  const b = state.heroes[heroBId];
+  const sharedSpells = shareScholarSpells(state, a, b);
+  const message =
+    sharedSpells.length > 0
+      ? `${a.name} and ${b.name} exchanged ${sharedSpells.length} spell(s) via Scholar!`
+      : `${a.name} and ${b.name} opened trade.`;
+  return { ok: true, sharedSpells, message };
 }
 
 export function tradeHeroArmySlot(
@@ -1418,16 +1497,84 @@ export function tradeHeroArmySlot(
   slotA: number,
   heroBId: string,
   slotB: number,
+  splitAmount?: number,
 ): AdventureActionResult {
   const a = state.heroes[heroAId];
   const b = state.heroes[heroBId];
   if (!a || !b) return { ok: false, message: 'Hero not found.', stepsMoved: 0, sfx: 'error' };
-  const res = swapArmySlots(a.army, slotA, b.army, slotB, true, true);
+  const res =
+    splitAmount !== undefined
+      ? splitArmyStack(a.army, slotA, b.army, slotB, splitAmount, true)
+      : swapArmySlots(a.army, slotA, b.army, slotB, true, true);
   if (res.ok) {
     a.maxMovement = getHeroMaxMovement(state, a);
     b.maxMovement = getHeroMaxMovement(state, b);
   }
   return { ...res, stepsMoved: 0 };
+}
+
+export function transferAllTroopsBetweenHeroes(
+  state: GameState,
+  fromHeroId: string,
+  toHeroId: string,
+): AdventureActionResult {
+  const from = state.heroes[fromHeroId];
+  const to = state.heroes[toHeroId];
+  if (!from || !to) {
+    return { ok: false, message: 'Hero not found.', stepsMoved: 0, sfx: 'error' };
+  }
+
+  // Pick the weakest stack (lowest creature aiValue) to keep 1 unit so fromHero never has 0 creatures
+  let keepSlotIdx = -1;
+  let lowestVal = Infinity;
+  for (let i = 0; i < from.army.length; i++) {
+    const s = from.army[i];
+    if (!s || s.count <= 0) continue;
+    const val = CREATURES[s.creatureId]?.aiValue ?? 100;
+    if (val < lowestVal) {
+      lowestVal = val;
+      keepSlotIdx = i;
+    }
+  }
+  if (keepSlotIdx < 0) {
+    return { ok: false, message: `${from.name} has no troops to transfer.`, stepsMoved: 0, sfx: 'error' };
+  }
+
+  let transferredStacks = 0;
+  let transferredUnits = 0;
+  for (let i = 0; i < from.army.length; i++) {
+    const s = from.army[i];
+    if (!s || s.count <= 0) continue;
+    const movable = i === keepSlotIdx ? s.count - 1 : s.count;
+    if (movable <= 0) continue;
+    if (addArmyToSlots(to.army, s.creatureId, movable)) {
+      s.count -= movable;
+      if (s.count <= 0) from.army[i] = null;
+      transferredStacks++;
+      transferredUnits += movable;
+    }
+  }
+
+  normalizeArmy(from.army);
+  normalizeArmy(to.army);
+  from.maxMovement = getHeroMaxMovement(state, from);
+  to.maxMovement = getHeroMaxMovement(state, to);
+
+  if (transferredUnits === 0) {
+    return {
+      ok: false,
+      message: `No additional troops could be transferred to ${to.name}.`,
+      stepsMoved: 0,
+      sfx: 'error',
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Transferred ${transferredUnits} troop(s) across ${transferredStacks} stack(s) to ${to.name}.`,
+    stepsMoved: 0,
+    sfx: 'click',
+  };
 }
 
 export function transferHeroArtifact(
@@ -1439,11 +1586,220 @@ export function transferHeroArtifact(
   const from = state.heroes[fromHeroId];
   const to = state.heroes[toHeroId];
   if (!from || !to) return { ok: false, message: 'Hero not found.', stepsMoved: 0, sfx: 'error' };
-  const idx = from.backpack.indexOf(artifactId);
-  if (idx < 0) return { ok: false, message: 'Artifact must be in backpack to transfer.', stepsMoved: 0, sfx: 'error' };
-  from.backpack.splice(idx, 1);
+
+  const bpIdx = from.backpack.indexOf(artifactId);
+  if (bpIdx >= 0) {
+    from.backpack.splice(bpIdx, 1);
+  } else {
+    // Also support transferring directly from an equipped paper-doll slot!
+    const eqSlot = ARTIFACT_SLOTS.find((s) => from.equipment[s] === artifactId);
+    if (!eqSlot) {
+      return { ok: false, message: `${from.name} does not carry that artifact.`, stepsMoved: 0, sfx: 'error' };
+    }
+    from.equipment[eqSlot] = null;
+  }
+
   giveArtifactToHero(state, to, artifactId);
+  recalcHeroDerivedStats(state, from);
+  recalcHeroDerivedStats(state, to);
   return { ok: true, message: `Transferred ${ARTIFACTS[artifactId]?.name ?? artifactId} to ${to.name}.`, stepsMoved: 0, sfx: 'click' };
+}
+
+// -----------------------------------------------------------------------------
+// Visited / Already-Collected Status Helper (All Map Objects)
+// -----------------------------------------------------------------------------
+
+export interface MapObjectVisitStatus {
+  status: 'available' | 'visited' | 'owned' | 'enemy' | 'neutral';
+  label: string;
+  detail?: string;
+}
+
+export function getMapObjectVisitStatus(
+  state: GameState,
+  obj: AdventureObject,
+  hero: HeroState | null,
+): MapObjectVisitStatus {
+  const heroName = hero?.name ?? 'Hero';
+  const playerId = hero?.ownerId ?? state.players[state.currentPlayerIndex]?.id ?? null;
+  const player = playerId ? getPlayerById(state, playerId) : undefined;
+
+  if (obj.consumed) {
+    return { status: 'visited', label: 'Already claimed / cleared' };
+  }
+
+  switch (obj.type) {
+    // Weekly income objects
+    case 'water_wheel':
+    case 'windmill':
+      return obj.lootedThisWeek
+        ? {
+            status: 'visited',
+            label: 'Already visited this week (Resets Day 1)',
+          }
+        : {
+            status: 'available',
+            label: '✓ Ready this week',
+          };
+
+    // Weekly hero buff objects
+    case 'stables':
+      return hero?.temporaryBonuses.visitedStablesThisWeek
+        ? {
+            status: 'visited',
+            label: `Already visited by ${heroName} this week (Resets Day 1)`,
+          }
+        : {
+            status: 'available',
+            label: '✓ Ready this week (+400 Movement)',
+          };
+
+    case 'fountain_of_youth':
+      return hero?.temporaryBonuses.visitedFountainThisWeek
+        ? {
+            status: 'visited',
+            label: `Already visited by ${heroName} this week (Resets Day 1)`,
+          }
+        : {
+            status: 'available',
+            label: '✓ Ready this week (+400 Movement, +1 Morale)',
+          };
+
+    // Battle-buff objects
+    case 'temple':
+    case 'buoy':
+      return (hero?.temporaryBonuses.moraleUntilNextBattle ?? 0) > 0
+        ? {
+            status: 'visited',
+            label: `Morale blessing already active on ${heroName}`,
+          }
+        : {
+            status: 'available',
+            label: '✓ Ready to visit (+Morale until next battle)',
+          };
+
+    case 'magic_well':
+      return hero && hero.mana >= hero.maxMana
+        ? {
+            status: 'visited',
+            label: `${heroName}'s mana is already full`,
+          }
+        : {
+            status: 'available',
+            label: '✓ Restores full Spell Points',
+          };
+
+    // Permanent once-per-hero objects
+    case 'learning_stone':
+    case 'arena':
+    case 'mercenary_camp':
+    case 'marletto_tower':
+    case 'star_axis':
+    case 'garden_of_revelation':
+    case 'observation_tower': {
+      const visited = Boolean(hero && (obj.visitedByHeroIds ?? []).includes(hero.id));
+      return visited
+        ? { status: 'visited', label: `Already visited by ${heroName}` }
+        : { status: 'available', label: `✓ Not visited by ${heroName}` };
+    }
+
+    case 'witch_hut': {
+      const skillId = obj.data.skillId;
+      const already = Boolean(hero && skillId && getHeroSkillLevel(hero, skillId));
+      return already
+        ? { status: 'visited', label: `Already known by ${heroName}` }
+        : { status: 'available', label: `✓ Not visited by ${heroName}` };
+    }
+
+    case 'shrine_1':
+    case 'shrine_2':
+    case 'shrine_3': {
+      const spellId = obj.data.spellId;
+      const spellDef = spellId ? SPELLS[spellId] : undefined;
+      if (hero && spellId && hero.spellbook.includes(spellId)) {
+        return { status: 'visited', label: `Already learned by ${heroName}` };
+      }
+      return {
+        status: 'available',
+        label: `✓ Not visited by ${heroName}`,
+        detail: spellDef ? `Teaches ${spellDef.name}` : undefined,
+      };
+    }
+
+    case 'obelisk': {
+      const visited = Boolean(
+        playerId && (obj.data.visitedByPlayerIds ?? []).includes(playerId),
+      );
+      return visited
+        ? { status: 'visited', label: 'Already visited by your kingdom' }
+        : { status: 'available', label: '✓ Not visited (Reveals Grail Puzzle)' };
+    }
+
+    case 'keymaster_tent': {
+      const color = obj.data.keyColor;
+      const held = Boolean(color && player?.visitedKeymasterColors.includes(color));
+      return held
+        ? { status: 'visited', label: `${color?.replace(/_/g, ' ') ?? ''} Key already held` }
+        : { status: 'available', label: `✓ Unclaimed ${color?.replace(/_/g, ' ') ?? ''} Keymaster Tent` };
+    }
+
+    case 'border_guard': {
+      const color = obj.data.keyColor;
+      const held = Boolean(color && player?.visitedKeymasterColors.includes(color));
+      return held
+        ? { status: 'available', label: `✓ Password held — passable` }
+        : { status: 'enemy', label: `Locked (Requires ${color?.replace(/_/g, ' ') ?? ''} Keymaster)` };
+    }
+
+    // One-time consumables & Creature Banks
+    case 'treasure_chest':
+    case 'resource_pile':
+    case 'artifact':
+    case 'campfire':
+    case 'flotsam':
+    case 'sea_chest':
+      return { status: 'available', label: '✓ Unclaimed pickup' };
+
+    case 'dragon_utopia':
+    case 'creature_bank':
+      return { status: 'available', label: '✓ Guarded treasure site (Unclaimed)' };
+
+    // Flaggable Mines, Lighthouses, Garrisons, Towns
+    case 'mine':
+    case 'lighthouse':
+    case 'garrison':
+    case 'town': {
+      if (!obj.ownerId) {
+        return { status: 'neutral', label: 'Neutral (Uncaptured)' };
+      }
+      if (playerId && obj.ownerId === playerId) {
+        return { status: 'owned', label: 'Owned by you' };
+      }
+      const owner = getPlayerById(state, obj.ownerId);
+      if (playerId && isPlayerAllied(state, playerId, obj.ownerId)) {
+        return { status: 'owned', label: `Allied (${owner?.name ?? 'Ally'})` };
+      }
+      return { status: 'enemy', label: `Enemy (${owner?.name ?? 'Rival'})` };
+    }
+
+    case 'dwelling': {
+      const avail = obj.data.availableCount ?? 0;
+      const cid = obj.data.creatureId;
+      const cName = cid ? CREATURES[cid]?.pluralName ?? cid : 'Creatures';
+      const detail = `${avail} ${cName} available`;
+      if (!obj.ownerId) {
+        return { status: 'neutral', label: 'Neutral Dwelling', detail };
+      }
+      if (playerId && obj.ownerId === playerId) {
+        return { status: 'owned', label: 'Owned by you', detail };
+      }
+      const owner = getPlayerById(state, obj.ownerId);
+      return { status: 'enemy', label: `Enemy (${owner?.name ?? 'Rival'})`, detail };
+    }
+
+    default:
+      return { status: 'available', label: 'Visitable location' };
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -1822,6 +2178,7 @@ export function castAdventureSpell(
       hero.temporaryBonuses.dimensionDoorCastsToday = castsSoFar + 1;
       leaveCurrentTown(state, hero);
       hero.coord = { ...dest };
+      appendHeroTrail(hero, hero.coord);
       updateFogOfWar(state, hero.ownerId);
       addLogEntry(state, `${hero.name} cast Dimension Door!`, 'hero', hero.ownerId);
       const landedObj = getObjectAtCoord(state, dest);
@@ -1858,6 +2215,7 @@ export function castAdventureSpell(
       hero.movement -= moveCost;
       leaveCurrentTown(state, hero);
       hero.coord = { ...targetTown.coord };
+      appendHeroTrail(hero, hero.coord);
       hero.visitingTownId = targetTown.id;
       targetTown.visitingHeroId = hero.id;
       teachTownSpellsToHero(state, targetTown, hero);
@@ -2069,6 +2427,7 @@ export function completeCombatAndAwardXp(state: GameState): {
   finish: CombatFinishResult | null;
   levelUpChoices: LevelUpChoice[];
 } {
+  const attackerHeroId = state.combat?.attackerHeroId ?? null;
   const finish = finishCombat(state);
   if (!finish) return { finish: null, levelUpChoices: [] };
 
@@ -2076,6 +2435,14 @@ export function completeCombatAndAwardXp(state: GameState): {
   for (const { heroId, xp } of finish.xpHeroIds) {
     const choices = awardHeroXp(state, heroId, xp);
     levelUpChoices.push(...choices);
+    if (heroId === attackerHeroId) {
+      const attHero = state.heroes[heroId];
+      if (attHero) {
+        finish.outcome.attackerLevelAfter = attHero.level;
+        finish.outcome.attackerLeveledUp =
+          attHero.level > (finish.outcome.attackerLevelBefore ?? attHero.level);
+      }
+    }
   }
 
   for (const p of state.players) {

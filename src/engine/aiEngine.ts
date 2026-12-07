@@ -13,7 +13,7 @@ import type {
   TownState,
 } from '../core';
 import { CREATURES } from '../data';
-import { findPath } from '../map';
+import { findPath, getGuardingMonsterAt } from '../map/pathfinding';
 import {
   addArmyToSlots,
   countTotalUnits,
@@ -264,6 +264,13 @@ function estimateGuardStrength(
     if (obj.type === 'garrison' && !isPlayerAllied(state, player.id, obj.ownerId ?? null)) {
       return obj.data.garrisonArmy ? getArmyStrength(obj.data.garrisonArmy) : 0;
     }
+  }
+
+  // Check 3x3 Zone of Control guard protecting this tile (e.g. guarded Mine or Chest)
+  const zocGuard = getGuardingMonsterAt(state, coord);
+  if (zocGuard && zocGuard.data.creatureId) {
+    const def = CREATURES[zocGuard.data.creatureId];
+    return (def?.aiValue ?? 100) * (zocGuard.data.stackCount ?? 10);
   }
 
   return 0;

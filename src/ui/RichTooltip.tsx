@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeftRight,
   Check,
   Lock,
   Shield,
@@ -53,11 +54,19 @@ import {
 // 1. Viewport-Clamped Floating Portal Card (Used by RichTooltip & Canvas Hovers)
 // -----------------------------------------------------------------------------
 
+export interface TooltipBounds {
+  minX?: number;
+  maxX?: number;
+  minY?: number;
+  maxY?: number;
+}
+
 export interface FloatingTooltipCardProps {
   x: number;
   y: number;
   offsetX?: number;
   offsetY?: number;
+  bounds?: TooltipBounds;
   children: React.ReactNode;
 }
 
@@ -66,6 +75,7 @@ export const FloatingTooltipCard: React.FC<FloatingTooltipCardProps> = ({
   y,
   offsetX = 14,
   offsetY = 14,
+  bounds,
   children,
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -78,23 +88,28 @@ export const FloatingTooltipCard: React.FC<FloatingTooltipCardProps> = ({
     const el = cardRef.current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const minX = bounds?.minX ?? 10;
+    const maxX = bounds?.maxX ?? vw - 10;
+    const minY = bounds?.minY ?? 10;
+    const maxY = bounds?.maxY ?? vh - 10;
+
     const w = el ? el.offsetWidth : 280;
     const h = el ? el.offsetHeight : 140;
 
     let left = x + offsetX;
     let top = y + offsetY;
 
-    if (left + w + 12 > vw) {
-      left = Math.max(12, x - w - offsetX);
+    if (left + w > maxX) {
+      left = x - w - offsetX;
     }
-    if (top + h + 12 > vh) {
-      top = Math.max(12, y - h - offsetY);
+    if (top + h > maxY) {
+      top = y - h - offsetY;
     }
-    left = Math.max(10, Math.min(vw - w - 10, left));
-    top = Math.max(10, Math.min(vh - h - 10, top));
+    left = Math.max(minX, Math.min(Math.max(minX, maxX - w), left));
+    top = Math.max(minY, Math.min(Math.max(minY, maxY - h), top));
 
     setPos({ left, top });
-  }, [x, y, offsetX, offsetY, children]);
+  }, [x, y, offsetX, offsetY, bounds?.minX, bounds?.maxX, bounds?.minY, bounds?.maxY, children]);
 
   if (typeof document === 'undefined') return null;
 
@@ -337,7 +352,8 @@ export const HeroTooltipBody: React.FC<{
   creaturesById: Record<CreatureId, CreatureDefinition>;
   artifactsById?: Record<ArtifactId, ArtifactDefinition>;
   assets?: UiAssetResolver;
-}> = ({ hero, creaturesById, artifactsById, assets }) => {
+  exchangeHint?: string | null;
+}> = ({ hero, creaturesById, artifactsById, assets, exchangeHint }) => {
   const factionMeta = FACTION_META[hero.faction];
   const effective = getHeroEffectiveStats(hero, artifactsById);
   const movePct = Math.max(0, Math.min(100, (hero.movement / Math.max(1, hero.maxMovement)) * 100));
@@ -345,6 +361,26 @@ export const HeroTooltipBody: React.FC<{
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, width: 296 }}>
+      {exchangeHint && (
+        <div
+          style={{
+            padding: '5px 8px',
+            borderRadius: 6,
+            background: 'rgba(56, 189, 248, 0.16)',
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            color: '#bae6fd',
+            fontSize: '0.72rem',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <ArrowLeftRight size={13} />
+          <span>{exchangeHint}</span>
+        </div>
+      )}
+
       <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
         <SafePortraitImg
           src={assets?.getHeroPortraitUrl?.(hero.templateId, hero.faction)}
@@ -875,8 +911,100 @@ export const CombatHoverTooltipBody: React.FC<{
 };
 
 // -----------------------------------------------------------------------------
-// 5. Adventure Map Tile Hover Tooltip Body
+// 5. Adventure Map Tile Hover Tooltip Body (with Visited Status, ZoC, & Trade)
 // -----------------------------------------------------------------------------
+
+export interface ObjectVisitStatusInfo {
+  status: 'available' | 'visited' | 'owned' | 'enemy' | 'neutral';
+  label: string;
+  detail?: string;
+}
+
+export interface GuardedByInfo {
+  creatureId: CreatureId;
+  count: number;
+}
+
+export const VisitStatusBadge: React.FC<{ info: ObjectVisitStatusInfo }> = ({ info }) => {
+  const palette: Record<
+    ObjectVisitStatusInfo['status'],
+    { bg: string; border: string; text: string }
+  > = {
+    available: {
+      bg: 'rgba(34, 197, 94, 0.16)',
+      border: 'rgba(74, 222, 128, 0.45)',
+      text: '#86efac',
+    },
+    visited: {
+      bg: 'rgba(148, 163, 184, 0.14)',
+      border: 'rgba(148, 163, 184, 0.35)',
+      text: '#cbd5e1',
+    },
+    owned: {
+      bg: 'rgba(59, 130, 246, 0.18)',
+      border: 'rgba(96, 165, 250, 0.45)',
+      text: '#93c5fd',
+    },
+    enemy: {
+      bg: 'rgba(239, 68, 68, 0.18)',
+      border: 'rgba(248, 113, 113, 0.45)',
+      text: '#fca5a5',
+    },
+    neutral: {
+      bg: 'rgba(212, 175, 55, 0.14)',
+      border: 'rgba(212, 175, 55, 0.38)',
+      text: '#fde68a',
+    },
+  };
+  const p = palette[info.status];
+  return (
+    <div
+      style={{
+        padding: '3px 7px',
+        borderRadius: 6,
+        background: p.bg,
+        border: `1px solid ${p.border}`,
+        color: p.text,
+        fontSize: '0.69rem',
+        fontWeight: 600,
+      }}
+    >
+      {info.label}
+      {info.detail ? (
+        <span style={{ fontWeight: 400, opacity: 0.9 }}> · {info.detail}</span>
+      ) : null}
+    </div>
+  );
+};
+
+export const GuardedByWarningBadge: React.FC<{
+  guard: GuardedByInfo;
+  creaturesById: Record<CreatureId, CreatureDefinition>;
+}> = ({ guard, creaturesById }) => {
+  const cr = creaturesById[guard.creatureId];
+  const tier = getMonsterQuantityTier(guard.count);
+  return (
+    <div
+      style={{
+        padding: '4px 8px',
+        borderRadius: 6,
+        background: 'rgba(220, 38, 38, 0.2)',
+        border: '1px solid rgba(248, 113, 113, 0.55)',
+        color: '#fecaca',
+        fontSize: '0.7rem',
+        fontWeight: 600,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 5,
+      }}
+    >
+      <Swords size={12} color="#f87171" />
+      <span>
+        Guarded by {tier.label} {cr?.pluralName ?? humanizeId(guard.creatureId)} ({tier.range})
+      </span>
+    </div>
+  );
+};
 
 export const AdventureHoverTooltipBody: React.FC<{
   tile: MapTile;
@@ -884,10 +1012,25 @@ export const AdventureHoverTooltipBody: React.FC<{
   hero?: HeroState | null;
   town?: TownState | null;
   owner?: PlayerState | null;
+  visitStatus?: ObjectVisitStatusInfo | null;
+  guardedBy?: GuardedByInfo | null;
+  exchangeHint?: string | null;
   creaturesById: Record<CreatureId, CreatureDefinition>;
   artifactsById: Record<ArtifactId, ArtifactDefinition>;
   assets?: UiAssetResolver;
-}> = ({ tile, object, hero, town, owner, creaturesById, artifactsById, assets }) => {
+}> = ({
+  tile,
+  object,
+  hero,
+  town,
+  owner,
+  visitStatus,
+  guardedBy,
+  exchangeHint,
+  creaturesById,
+  artifactsById,
+  assets,
+}) => {
   if (hero) {
     return (
       <HeroTooltipBody
@@ -895,13 +1038,14 @@ export const AdventureHoverTooltipBody: React.FC<{
         creaturesById={creaturesById}
         artifactsById={artifactsById}
         assets={assets}
+        exchangeHint={exchangeHint}
       />
     );
   }
 
   if (town) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 240 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 248 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <FactionCrestSvg faction={town.faction} size={24} />
           <div>
@@ -934,7 +1078,7 @@ export const AdventureHoverTooltipBody: React.FC<{
       const cr = creaturesById[object.data.creatureId];
       const tier = getMonsterQuantityTier(object.data.stackCount ?? 1);
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 255 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 258 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <SafePortraitImg
               src={assets?.getCreaturePortraitUrl?.(object.data.creatureId)}
@@ -967,10 +1111,12 @@ export const AdventureHoverTooltipBody: React.FC<{
     }
 
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 235 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 252 }}>
         <strong className="font-display" style={{ color: 'var(--gold-bright)', fontSize: '0.84rem' }}>
           {object.name || humanizeId(object.type)}
         </strong>
+        {visitStatus && <VisitStatusBadge info={visitStatus} />}
+        {guardedBy && <GuardedByWarningBadge guard={guardedBy} creaturesById={creaturesById} />}
         {object.type === 'mine' && object.data.resourceType && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
             <ResourceSvgIcon type={object.data.resourceType} size={13} />
@@ -1003,7 +1149,7 @@ export const AdventureHoverTooltipBody: React.FC<{
 
   const moveCost = TERRAIN_MOVEMENT_COST[tile.terrain];
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 165 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 175 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
         <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
           {humanizeId(tile.terrain)}
@@ -1017,6 +1163,7 @@ export const AdventureHoverTooltipBody: React.FC<{
           ? `Move cost: ${Number.isFinite(moveCost) ? moveCost : '—'}${tile.road !== 'none' ? ` · ${humanizeId(tile.road)} Road` : ''}`
           : `Impassable (${humanizeId(tile.obstacleKind ?? 'terrain')})`}
       </div>
+      {guardedBy && <GuardedByWarningBadge guard={guardedBy} creaturesById={creaturesById} />}
     </div>
   );
 };

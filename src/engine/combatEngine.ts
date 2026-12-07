@@ -7,6 +7,7 @@ import {
   COMBAT_GRID_ROWS,
   MAX_ARMY_SLOTS,
   SPELL_SCHOOL_META,
+  getXpForLevel,
 } from '../core';
 import type {
   ActiveStatusEffect,
@@ -23,6 +24,7 @@ import type {
   GameState,
   HeroState,
   HexCoord,
+  PartialResourceBundle,
   SiegeState,
   SkillMastery,
   SpellDefinition,
@@ -2948,6 +2950,53 @@ function finalizeOutcome(
     }
   }
 
+  // Creature Bank / Dragon Utopia looted resources & artifacts preview
+  let lootedResources: PartialResourceBundle | undefined;
+  if (winner === 'attacker' && reason === 'victory' && combat.neutralObjectId) {
+    const obj = state.map.objects[combat.neutralObjectId];
+    if (obj && (obj.type === 'dragon_utopia' || obj.type === 'creature_bank')) {
+      const res: PartialResourceBundle = {};
+      if (obj.data.rewardGold) res.gold = obj.data.rewardGold;
+      if (obj.data.rewardResources) {
+        for (const [k, v] of Object.entries(obj.data.rewardResources)) {
+          if (v) res[k as keyof PartialResourceBundle] = (res[k as keyof PartialResourceBundle] ?? 0) + v;
+        }
+      }
+      if (Object.keys(res).length > 0) lootedResources = res;
+      if (obj.data.rewardArtifacts) {
+        for (const artId of obj.data.rewardArtifacts) {
+          if (ARTIFACTS[artId] && !artifactsCaptured.includes(artId)) {
+            artifactsCaptured.push(artId);
+          }
+        }
+      }
+    }
+  }
+
+  // Surviving stacks snapshot for the Chronicle Battle Outcome modal
+  const attackerSurviving: ArmySlot[] = combat.units
+    .filter((u) => u.side === 'attacker' && !u.isClone && !u.isSummoned && u.count > 0)
+    .map((u) => ({ creatureId: u.creatureId, count: u.count }));
+  const defenderSurviving: ArmySlot[] = combat.units
+    .filter((u) => u.side === 'defender' && !u.isClone && !u.isSummoned && u.count > 0)
+    .map((u) => ({ creatureId: u.creatureId, count: u.count }));
+
+  // Level-up prediction for attacker hero (Learning skill included)
+  const attackerLevelBefore = attHero?.level;
+  let attackerLevelAfter = attHero?.level;
+  let attackerLeveledUp = false;
+  if (attHero && attackerXpGained > 0) {
+    const learningVal = getHeroSkillValue(attHero, 'learning');
+    const learningFrac = learningVal > 2 ? learningVal / 100 : learningVal;
+    const projectedXp = attHero.xp + Math.round(attackerXpGained * (1 + learningFrac));
+    let lvl = attHero.level;
+    while (projectedXp >= getXpForLevel(lvl + 1)) {
+      lvl += 1;
+    }
+    attackerLevelAfter = lvl;
+    attackerLeveledUp = lvl > attHero.level;
+  }
+
   combat.phase = 'ended';
   combat.activeUnitId = null;
   combat.outcome = {
@@ -2955,11 +3004,17 @@ function finalizeOutcome(
     reason,
     attackerLosses,
     defenderLosses,
+    attackerSurviving,
+    defenderSurviving,
     attackerXpGained,
     defenderXpGained,
+    attackerLeveledUp,
+    attackerLevelBefore,
+    attackerLevelAfter,
     raisedUndead,
     ransomPaid,
     artifactsCaptured,
+    lootedResources,
   };
 }
 
@@ -3121,6 +3176,8 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
         }
         if (attHero && obj.data.rewardArtifacts) {
           for (const artId of obj.data.rewardArtifacts) {
+            // Avoid double-granting artifacts already in outcome.artifactsCaptured
+            if (outcome.artifactsCaptured.includes(artId)) continue;
             const slot = findOpenArtifactSlot(attHero, artId);
             if (slot) attHero.equipment[slot] = artId;
             else attHero.backpack.push(artId);

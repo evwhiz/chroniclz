@@ -59,6 +59,12 @@ export interface PathResult {
   totalCost: number;
   /** 0 if already at goal or unreachable; 1 if reachable this turn, etc. */
   turnsRequired: number;
+  /** Neutral monster object ID guarding the path's terminal ZoC tile, if any. */
+  guardedByObjectId?: string;
+  /** True if stepping to the end of this path initiates combat (monster, ZoC, enemy hero/town/bank). */
+  triggersCombat?: boolean;
+  /** Friendly hero ID when clicking an allied hero to initiate Hero-to-Hero Exchange. */
+  exchangeWithHeroId?: string;
 }
 
 export interface PathfindingContext {
@@ -502,6 +508,113 @@ function isGameState(input: AdventureMap | GameState): input is GameState {
 }
 
 /**
+ * Returns the alive neutral monster guarding `coord` via its 3×3 Zone of Control
+ * (the monster's own tile or any of the 8 adjacent tiles on the same layer).
+ * Town entrances, impassable terrain, and water tiles are never guarded by land monsters.
+ */
+export function getGuardingMonsterAt(
+  mapOrState: AdventureMap | GameState,
+  coord: MapCoord,
+): AdventureObject | null {
+  const map = isGameState(mapOrState) ? mapOrState.map : mapOrState;
+  const layerTiles = map.layers[coord.layer];
+  if (!layerTiles) return null;
+  const centerTile = layerTiles[coord.y]?.[coord.x];
+  if (!centerTile || !centerTile.passable || centerTile.terrain === 'water' || centerTile.terrain === 'rock') {
+    return null;
+  }
+
+  // Town entrances are safe zones and never intercepted by adjacent neutral ZoC
+  const centerObj = centerTile.objectId ? map.objects[centerTile.objectId] : undefined;
+  if (centerObj && !centerObj.consumed) {
+    if (centerObj.type === 'town') return null;
+    if (centerObj.type === 'neutral_stack' && (centerObj.data.stackCount ?? 1) > 0) {
+      return centerObj;
+    }
+  }
+
+  // Check all 8 surrounding tiles on the same layer for an alive neutral monster
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = coord.x + dx;
+      const ny = coord.y + dy;
+      const adjTile = layerTiles[ny]?.[nx];
+      if (!adjTile || !adjTile.objectId) continue;
+      const adjObj = map.objects[adjTile.objectId];
+      if (
+        adjObj &&
+        !adjObj.consumed &&
+        adjObj.type === 'neutral_stack' &&
+        (adjObj.data.stackCount ?? 1) > 0
+      ) {
+        return adjObj;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns all passable land tiles in a neutral monster's 3×3 Zone of Control
+ * (used for crimson/amber ZoC perimeter hover highlights).
+ */
+export function getMonsterGuardZone(
+  mapOrState: AdventureMap | GameState,
+  monster: AdventureObject,
+): MapCoord[] {
+  if (
+    !monster ||
+    monster.consumed ||
+    monster.type !== 'neutral_stack' ||
+    (monster.data.stackCount ?? 1) <= 0
+  ) {
+    return [];
+  }
+  const map = isGameState(mapOrState) ? mapOrState.map : mapOrState;
+  const layerTiles = map.layers[monster.coord.layer];
+  if (!layerTiles) return [];
+
+  const zone: MapCoord[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = monster.coord.x + dx;
+      const ny = monster.coord.y + dy;
+      const tile = layerTiles[ny]?.[nx];
+      if (!tile || !tile.passable || tile.terrain === 'water' || tile.terrain === 'rock') {
+        continue;
+      }
+      const obj = tile.objectId ? map.objects[tile.objectId] : undefined;
+      if (obj && !obj.consumed && obj.type === 'town') continue;
+      zone.push({ x: nx, y: ny, layer: monster.coord.layer });
+    }
+  }
+  return zone;
+}
+
+function buildZocMap(map: AdventureMap): Map<number, string> {
+  const { width, height } = map;
+  const layerSize = width * height;
+  const zocMap = new Map<number, string>();
+
+  for (const obj of Object.values(map.objects)) {
+    if (obj.consumed || obj.type !== 'neutral_stack' || (obj.data.stackCount ?? 1) <= 0) {
+      continue;
+    }
+    const zone = getMonsterGuardZone(map, obj);
+    for (const c of zone) {
+      const k = c.layer * layerSize + c.y * width + c.x;
+      // Prefer the monster standing directly on the tile if multiple overlap
+      if (!zocMap.has(k) || (c.x === obj.coord.x && c.y === obj.coord.y)) {
+        zocMap.set(k, obj.id);
+      }
+    }
+  }
+  return zocMap;
+}
+
+/**
  * Find the optimal HoMM III adventure map path for `hero` to `goal`.
  * Accepts either `(map, hero, goal, context?)` or `(gameState, hero, goal, context?)`.
  */
@@ -514,10 +627,6 @@ export function findPath(
   const map = isGameState(mapOrState) ? mapOrState.map : mapOrState;
   const heroes =
     context?.heroes ?? (isGameState(mapOrState) ? mapOrState.heroes : undefined);
-  const players =
-    context?.players ?? (isGameState(mapOrState) ? mapOrState.players : undefined);
-  const towns =
-    context?.towns ?? (isGameState(mapOrState) ? mapOrState.towns : undefined);
 
   const start: MapCoord = context?.start ?? hero.coord;
   const { width, height } = map;
@@ -557,6 +666,110 @@ export function findPath(
     return emptyResult;
   }
 
+  // Friendly Hero-to-Hero Exchange: clicking another alive same-owner hero
+  // paths to the closest adjacent passable tile (or 0-step path if already adjacent)
+  if (heroes) {
+    const targetFriendly = Object.values(heroes).find(
+      (other) =>
+        other.alive &&
+        other.id !== hero.id &&
+        other.ownerId === hero.ownerId &&
+        !other.garrisonedTownId &&
+        other.coord.x === goal.x &&
+        other.coord.y === goal.y &&
+        other.coord.layer === goal.layer,
+    );
+    if (targetFriendly) {
+      const chebyshev = Math.max(
+        Math.abs(start.x - goal.x),
+        Math.abs(start.y - goal.y),
+      );
+      if (start.layer === goal.layer && chebyshev <= 1) {
+        return {
+          reachable: true,
+          steps: [],
+          coords: [],
+          totalCost: 0,
+          turnsRequired: 0,
+          exchangeWithHeroId: targetFriendly.id,
+        };
+      }
+      // Find lowest-cost reachable adjacent passable tile next to targetFriendly
+      let bestAdj: PathResult | null = null;
+      const layerTiles = map.layers[goal.layer];
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const ax = goal.x + dx;
+          const ay = goal.y + dy;
+          const adjTile = layerTiles?.[ay]?.[ax];
+          if (!adjTile || !adjTile.passable || adjTile.terrain === 'water' || adjTile.terrain === 'rock') {
+            continue;
+          }
+          const adjCoord: MapCoord = { x: ax, y: ay, layer: goal.layer };
+          const occupiedByOther = Object.values(heroes).some(
+            (h) =>
+              h.alive &&
+              h.id !== hero.id &&
+              !h.garrisonedTownId &&
+              h.coord.x === ax &&
+              h.coord.y === ay &&
+              h.coord.layer === goal.layer,
+          );
+          if (occupiedByOther) continue;
+          const res = findPathInternal(mapOrState, hero, adjCoord, context, true);
+          if (res.reachable && !res.triggersCombat) {
+            if (!bestAdj || res.totalCost < bestAdj.totalCost) {
+              bestAdj = res;
+            }
+          }
+        }
+      }
+      if (bestAdj) {
+        return {
+          ...bestAdj,
+          exchangeWithHeroId: targetFriendly.id,
+        };
+      }
+      return emptyResult;
+    }
+  }
+
+  // Pass 1: Strict ZoC avoidance on intermediate steps (allows entering ZoC only on the goal tile)
+  const strictRes = findPathInternal(mapOrState, hero, goal, context, true);
+  if (strictRes.reachable) return strictRes;
+
+  // Pass 2: If no unguarded detour exists (choke-point monster), allow entering ZoC with penalty
+  // and truncate the path at the first ZoC tile so the hero engages the blocking guard!
+  return findPathInternal(mapOrState, hero, goal, context, false);
+}
+
+function findPathInternal(
+  mapOrState: AdventureMap | GameState,
+  hero: HeroState,
+  goal: MapCoord,
+  context: PathfindingContext | undefined,
+  avoidIntermediateZoc: boolean,
+): PathResult {
+  const map = isGameState(mapOrState) ? mapOrState.map : mapOrState;
+  const heroes =
+    context?.heroes ?? (isGameState(mapOrState) ? mapOrState.heroes : undefined);
+  const players =
+    context?.players ?? (isGameState(mapOrState) ? mapOrState.players : undefined);
+  const towns =
+    context?.towns ?? (isGameState(mapOrState) ? mapOrState.towns : undefined);
+
+  const start: MapCoord = context?.start ?? hero.coord;
+  const { width, height } = map;
+
+  const emptyResult: PathResult = {
+    reachable: false,
+    steps: [],
+    coords: [],
+    totalCost: 0,
+    turnsRequired: 0,
+  };
+
   // Determine allied owners and visited keymaster colors.
   const allyOwnerIds = new Set<string>([hero.ownerId]);
   const visitedKeyColors = new Set<BorderGuardColor>(
@@ -587,6 +800,7 @@ export function findPath(
     }
   }
 
+  const zocMap = buildZocMap(map);
   const portalEdges = buildPortalGraph(map);
   const hasPortals = portalEdges.size > 0;
 
@@ -760,6 +974,13 @@ export function findPath(
       // Cannot pass through another hero; can only end path on them (interact / battle).
       if (otherHero && !isGoalTile) continue;
 
+      // 3x3 Monster Zone of Control: avoid intermediate ZoC tiles on pass 1 so unguarded
+      // detours are always preferred; on pass 2 allow with heavy penalty (truncated at first ZoC).
+      const nextZocGuardId = !allowFly ? zocMap.get(nextKey) : undefined;
+      if (nextZocGuardId && !isGoalTile && !zocMap.has(curTileKey)) {
+        if (avoidIntermediateZoc) continue;
+      }
+
       let nextInBoat = cInBoat;
       let actionCode = cInBoat ? ACTION_SAIL : ACTION_WALK;
       let stepCost = 0;
@@ -837,10 +1058,11 @@ export function findPath(
 
       if (!Number.isFinite(stepCost)) continue;
 
+      const zocPenalty = nextZocGuardId && !isGoalTile ? 5000 : 0;
       const nextState = encodeState(nx, ny, cLayer, nextInBoat);
       if (closed[nextState]) continue;
 
-      const tentativeG = curG + stepCost;
+      const tentativeG = curG + stepCost + zocPenalty;
       if (tentativeG < gScores[nextState]) {
         gScores[nextState] = tentativeG;
         fScores[nextState] = tentativeG + heuristic(nx, ny, cLayer);
@@ -878,6 +1100,9 @@ export function findPath(
 
   const steps: PathStep[] = [];
   const coords: MapCoord[] = [];
+
+  let guardedByObjectId: string | undefined;
+  let triggersCombat = false;
 
   for (let i = 0; i < stateChain.length; i++) {
     const s = stateChain[i];
@@ -930,6 +1155,41 @@ export function findPath(
 
     steps.push(step);
     coords.push(coord);
+
+    // If stepping into a monster's 3x3 ZoC, stop the path here (combat triggers on entry!)
+    if (!allowFly) {
+      const guardId = zocMap.get(tileKey(x, y, layer));
+      if (guardId) {
+        guardedByObjectId = guardId;
+        triggersCombat = true;
+        break;
+      }
+    }
+  }
+
+  // Check whether the final tile itself triggers non-ZoC combat (enemy hero, enemy/neutral town, bank, garrison)
+  if (!triggersCombat && coords.length > 0) {
+    const endCoord = coords[coords.length - 1];
+    const endKey = tileKey(endCoord.x, endCoord.y, endCoord.layer);
+    const endHero = heroAtTile.get(endKey);
+    if (endHero && !allyOwnerIds.has(endHero.ownerId)) {
+      triggersCombat = true;
+    } else {
+      const endTile = map.layers[endCoord.layer]?.[endCoord.y]?.[endCoord.x];
+      const endObj = endTile?.objectId ? map.objects[endTile.objectId] : undefined;
+      if (endObj && !endObj.consumed) {
+        if (
+          endObj.type === 'neutral_stack' ||
+          endObj.type === 'creature_bank' ||
+          endObj.type === 'dragon_utopia' ||
+          (endObj.type === 'garrison' && (!endObj.ownerId || !allyOwnerIds.has(endObj.ownerId))) ||
+          (endObj.type === 'town' && (!endObj.ownerId || !allyOwnerIds.has(endObj.ownerId)))
+        ) {
+          triggersCombat = true;
+          if (endObj.type === 'neutral_stack') guardedByObjectId = endObj.id;
+        }
+      }
+    }
   }
 
   return {
@@ -938,5 +1198,7 @@ export function findPath(
     coords,
     totalCost: cumulativeCost,
     turnsRequired: steps.length > 0 ? steps[steps.length - 1].turnIndex + 1 : 0,
+    guardedByObjectId,
+    triggersCombat,
   };
 }

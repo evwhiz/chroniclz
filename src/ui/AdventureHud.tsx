@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeftRight,
   BookOpen,
   Calendar,
   ChevronLeft,
@@ -71,6 +72,10 @@ export interface AdventureHudProps {
   onToggleGrid?: () => void;
   onOpenPause: () => void;
   onUpdateAudio: (partial: Partial<AudioSettings>) => void;
+  onHudPointerEnter?: () => void;
+  onRailOpenChange?: (open: boolean) => void;
+  adjacentTradeHero?: HeroState | null;
+  onOpenHeroTrade?: (otherHeroId: string) => void;
   artifactsById?: Record<string, ArtifactDefinition>;
 }
 
@@ -98,6 +103,10 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   onToggleGrid,
   onOpenPause,
   onUpdateAudio,
+  onHudPointerEnter,
+  onRailOpenChange,
+  adjacentTradeHero,
+  onOpenHeroTrade,
   artifactsById,
 }) => {
   const [railOpen, setRailOpen] = useState(true);
@@ -154,7 +163,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
       }}
     >
       {/* Top Illuminated Royal Obsidian Resource & Calendar Bar */}
-      <header className="hud-top-bar hud-glass">
+      <header className="hud-top-bar hud-glass" onPointerEnter={onHudPointerEnter}>
         {/* Left: 7 Resources + Daily Income */}
         <div className="hud-resource-strip">
           {RESOURCE_TYPES.map((res) => {
@@ -270,11 +279,9 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             </RichTooltip>
           )}
 
-          {/* Subtle Map Grid Overlay Toggle (G) */}
+          {/* Unmistakable Labeled Smooth / Grid Toggle (G) */}
           {onToggleGrid && (
-            <RichTooltip
-              content={`${showGrid ? 'Hide' : 'Show'} subtle Adventure Map tile grid (Hotkey: G)`}
-            >
+            <RichTooltip content="Toggle Adventure Map Grid / Smooth Surface (Hotkey: G)">
               <button
                 type="button"
                 className={`hud-icon-btn ${showGrid ? 'active' : ''}`}
@@ -282,6 +289,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 aria-label="Toggle Map Grid"
               >
                 <Grid3X3 size={14} />
+                <span>{showGrid ? 'Grid' : 'Smooth'}</span>
               </button>
             </RichTooltip>
           )}
@@ -410,14 +418,24 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         type="button"
         className={`hud-rail-toggle hud-glass ${railOpen ? 'open' : ''}`}
         style={{ pointerEvents: 'auto' }}
-        onClick={() => setRailOpen((v) => !v)}
+        onPointerEnter={onHudPointerEnter}
+        onClick={() => {
+          setRailOpen((prev) => {
+            const next = !prev;
+            onRailOpenChange?.(next);
+            return next;
+          });
+        }}
         aria-label={railOpen ? 'Collapse Command Rail' : 'Expand Command Rail'}
       >
         {railOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
       </button>
 
       {/* Collapsible Right Rail */}
-      <aside className={`hud-right-rail hud-glass ${railOpen ? '' : 'collapsed'}`}>
+      <aside
+        className={`hud-right-rail hud-glass ${railOpen ? '' : 'collapsed'}`}
+        onPointerEnter={onHudPointerEnter}
+      >
         {/* Interactive Minimap */}
         <div className="hud-minimap-frame">
           <canvas
@@ -780,7 +798,10 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
 
       {/* Bottom-Center Selected Hero Command Dock (Portrait + Stats + Gauges + All 7 Army Slots!) */}
       {activeHero && activeHeroEffective && !isAiTurn && (
-        <section className="hud-hero-dock hud-glass-strong">
+        <section
+          className="hud-hero-dock hud-glass-strong"
+          onPointerEnter={onHudPointerEnter}
+        >
           {/* Portrait & Quick Open Hero Sheet */}
           <RichTooltip
             content={
@@ -984,11 +1005,34 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               </span>
             </button>
           </RichTooltip>
+
+          {/* Glowing Adjacent Ally Hero Exchange Button */}
+          {adjacentTradeHero && onOpenHeroTrade && (
+            <RichTooltip
+              content={`Exchange armies, artifacts & Scholar spells with adjacent hero ${adjacentTradeHero.name}`}
+            >
+              <button
+                type="button"
+                className="homm-btn homm-btn-primary"
+                style={{
+                  height: 44,
+                  padding: '0 10px',
+                  fontSize: '0.7rem',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+                onClick={() => onOpenHeroTrade(adjacentTradeHero.id)}
+              >
+                <ArrowLeftRight size={14} />
+                <span>Trade · {adjacentTradeHero.name}</span>
+              </button>
+            </RichTooltip>
+          )}
         </section>
       )}
 
       {/* Bottom-Left Compact Event Feed */}
-      <div className="hud-event-feed">
+      <div className="hud-event-feed" onPointerEnter={onHudPointerEnter}>
         {state.currentWeekEvent && state.date.day === 1 && (
           <div
             className="hud-event-item"

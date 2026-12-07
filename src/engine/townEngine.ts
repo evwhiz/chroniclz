@@ -911,6 +911,7 @@ export function spawnHeroFromTemplate(
     temporaryBonuses: createDefaultTemporaryBonuses(),
     plannedPath: [],
     pendingLevelUps: [],
+    recentTrail: [{ ...coord }],
   };
 
   hero.maxMana = getHeroMaxMana(hero);

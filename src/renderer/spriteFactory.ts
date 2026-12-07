@@ -4194,7 +4194,8 @@ function renderBiomeEdgeBlend(
 
 /**
  * Organic feathered dirt paths & weathered cobblestone trails (replaces brown
- * capsule roads completely!). Uses loaded painted road pattern when available.
+ * capsule roads and isolated circular disks completely!). Uses loaded painted
+ * road pattern when available and softly feathers isolated tiles & endpoints.
  */
 function renderOrganicRoadTile(
   road: RoadType,
@@ -4210,17 +4211,68 @@ function renderOrganicRoadTile(
   const hasE = (mask & 2) !== 0;
   const hasS = (mask & 4) !== 0;
   const hasW = (mask & 8) !== 0;
-  const rng = makeRng(hashString(`org_road_${road}_${mask}`));
+  const neighborCount = (hasN ? 1 : 0) + (hasE ? 1 : 0) + (hasS ? 1 : 0) + (hasW ? 1 : 0);
+  const rng = makeRng(hashString(`org_road_v3_${road}_${mask}`));
   const isCobble = road === 'cobblestone';
   const baseWidth = isCobble ? 20 : road === 'gravel' ? 18 : 17;
 
-  // Build organic irregular spline stroke helper
+  let strokeFill: string | CanvasPattern = isCobble
+    ? '#87909e'
+    : road === 'gravel'
+      ? '#8a8478'
+      : '#8f7252';
+  if (patternImg) {
+    const pat = ctx.createPattern(patternImg, 'repeat');
+    if (pat) strokeFill = pat;
+  }
+
+  // Isolated single road tile (mask === 0): render a softly feathered irregular
+  // earthen/cobbled stepping patch — NEVER a hard circular gray disk!
+  if (neighborCount === 0) {
+    ctx.save();
+    ctx.fillStyle = strokeFill;
+    ctx.beginPath();
+    ctx.moveTo(C - 13, C - 4);
+    ctx.quadraticCurveTo(C - 6, C - 14, C + 5, C - 11);
+    ctx.quadraticCurveTo(C + 15, C - 5, C + 12, C + 6);
+    ctx.quadraticCurveTo(C + 4, C + 14, C - 8, C + 10);
+    ctx.quadraticCurveTo(C - 16, C + 4, C - 13, C - 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft radial feather fade so edges melt smoothly into surrounding grass/earth
+    ctx.globalCompositeOperation = 'destination-in';
+    const maskGrad = ctx.createRadialGradient(C, C, 4, C, C, 20);
+    maskGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+    maskGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.45)');
+    maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = maskGrad;
+    ctx.fillRect(0, 0, S, S);
+    ctx.restore();
+
+    // A few delicate scattered pebbles so it reads as a natural trail marker
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI * 2 * i) / 6 + rng() * 0.5;
+      const dist = 4 + rng() * 10;
+      ctx.fillStyle = isCobble ? 'rgba(186, 196, 212, 0.32)' : 'rgba(138, 108, 76, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(
+        C + Math.cos(ang) * dist,
+        C + Math.sin(ang) * dist,
+        2.2 + rng() * 1.4,
+        1.4 + rng() * 1.0,
+        rng() * Math.PI,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    return canvas;
+  }
+
+  // Build organic irregular spline stroke helper for connected road segments
   const traceOrganicRoad = (jitterAmp: number) => {
     ctx.beginPath();
-    if (!hasN && !hasE && !hasS && !hasW) {
-      ctx.arc(C, C, baseWidth * 0.55, 0, Math.PI * 2);
-      return;
-    }
     const j = () => (rng() - 0.5) * jitterAmp;
     if (hasN) {
       ctx.moveTo(C, C);
@@ -4240,76 +4292,132 @@ function renderOrganicRoadTile(
     }
   };
 
-  // 1. Soft earthy feathered shoulder blend (blends gently into surrounding grass/earth)
+  // 1. Soft translucent earthy shoulder blend (no harsh dark outline)
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.shadowColor = isCobble ? 'rgba(20, 24, 34, 0.55)' : 'rgba(38, 26, 15, 0.52)';
-  ctx.shadowBlur = 6;
-  traceOrganicRoad(3.2);
-  ctx.strokeStyle = isCobble ? 'rgba(58, 64, 76, 0.65)' : 'rgba(92, 68, 45, 0.62)';
-  ctx.lineWidth = baseWidth + 4;
+  traceOrganicRoad(2.8);
+  ctx.strokeStyle = isCobble ? 'rgba(68, 76, 90, 0.34)' : 'rgba(92, 68, 45, 0.36)';
+  ctx.lineWidth = baseWidth + 6;
   ctx.stroke();
   ctx.restore();
 
-  // 2. Main organic road body — filled with painted raster texture if loaded!
+  // 2. Main organic road body — filled with painted raster texture if loaded
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  let strokeFill: string | CanvasPattern = isCobble
-    ? '#87909e'
-    : road === 'gravel'
-      ? '#8a8478'
-      : '#8f7252';
-  if (patternImg) {
-    const pat = ctx.createPattern(patternImg, 'repeat');
-    if (pat) strokeFill = pat;
-  }
-  traceOrganicRoad(2.6);
+  traceOrganicRoad(2.4);
   ctx.strokeStyle = strokeFill;
   ctx.lineWidth = baseWidth;
   ctx.stroke();
 
-  // Fill center hub organically
-  ctx.fillStyle = strokeFill;
-  ctx.beginPath();
-  ctx.arc(C, C, baseWidth * 0.5, 0, Math.PI * 2);
-  ctx.fill();
+  if (neighborCount >= 2) {
+    ctx.fillStyle = strokeFill;
+    ctx.beginPath();
+    ctx.arc(C, C, baseWidth * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 
   // 3. Subtle worn tracks / weathered cobblestone crevices & loose border pebbles
   if (isCobble) {
-    ctx.strokeStyle = 'rgba(24, 28, 38, 0.48)';
-    ctx.lineWidth = 0.9;
-    for (let i = 0; i < 22; i++) {
+    ctx.strokeStyle = 'rgba(24, 28, 38, 0.42)';
+    ctx.lineWidth = 0.85;
+    for (let i = 0; i < 20; i++) {
       const bx = C + (rng() - 0.5) * (hasE || hasW ? 56 : 15);
       const by = C + (rng() - 0.5) * (hasN || hasS ? 56 : 15);
       const onVert = Math.abs(bx - C) < 9 && ((by < C && hasN) || (by > C && hasS));
       const onHoriz = Math.abs(by - C) < 9 && ((bx < C && hasW) || (bx > C && hasE));
-      if (onVert || onHoriz || (Math.abs(bx - C) < 8 && Math.abs(by - C) < 8)) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+      if (onVert || onHoriz || (neighborCount >= 2 && Math.abs(bx - C) < 8 && Math.abs(by - C) < 8)) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.15)' : 'rgba(15, 23, 42, 0.13)';
         drawRoundedRectPath(ctx, bx - 3.2, by - 2.3, 6.4, 4.6, 1.5);
         ctx.fill();
         ctx.stroke();
       }
     }
   } else {
-    // Organic subtle wheel ruts & scattered roadside pebbles
-    ctx.strokeStyle = 'rgba(214, 185, 146, 0.24)';
-    ctx.lineWidth = 2.2;
-    traceOrganicRoad(1.8);
+    ctx.strokeStyle = 'rgba(214, 185, 146, 0.22)';
+    ctx.lineWidth = 2.1;
+    traceOrganicRoad(1.6);
     ctx.stroke();
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 12; i++) {
       const px = 8 + rng() * 48;
       const py = 8 + rng() * 48;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 52, 38, 0.45)' : 'rgba(180, 162, 134, 0.38)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 52, 38, 0.36)' : 'rgba(180, 162, 134, 0.32)';
       ctx.beginPath();
       ctx.ellipse(px, py, 1.4 + rng() * 1.4, 1 + rng() * 0.9, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
+  return canvas;
+}
+
+/**
+ * Hand-inked crossed-swords combat target crest rendered on the final step of
+ * a plotted Adventure Map path whenever that move triggers combat!
+ */
+function renderCombatTargetCanvas(isGreen: boolean): HTMLCanvasElement {
+  const S = 52;
+  const C = S / 2;
+  const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
+  const auraCol = isGreen ? '#4ade80' : '#f87171';
+  const rimCol = isGreen ? '#fde047' : '#fca5a5';
+
+  // Glowing combat halo
+  const glow = ctx.createRadialGradient(C, C, 3, C, C, 24);
+  glow.addColorStop(0, `${auraCol}cc`);
+  glow.addColorStop(0.55, `${auraCol}44`);
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(C, C, 24, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawSword = (angle: number) => {
+    ctx.save();
+    ctx.translate(C, C);
+    ctx.rotate(angle);
+
+    // Steel blade with crisp dark ink outline
+    const bladeGrad = ctx.createLinearGradient(-3, -20, 3, 8);
+    bladeGrad.addColorStop(0, '#ffffff');
+    bladeGrad.addColorStop(0.5, '#cbd5e1');
+    bladeGrad.addColorStop(1, '#64748b');
+    ctx.fillStyle = bladeGrad;
+    ctx.strokeStyle = '#0c0912';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -21);
+    ctx.lineTo(3.6, -13);
+    ctx.lineTo(2.8, 7);
+    ctx.lineTo(-2.8, 7);
+    ctx.lineTo(-3.6, -13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Burnished gold crossguard & pommel
+    ctx.fillStyle = rimCol;
+    drawRoundedRectPath(ctx, -8.5, 6, 17, 3.6, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(-1.8, 9.5, 3.6, 7);
+    ctx.strokeRect(-1.8, 9.5, 3.6, 7);
+
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, 18, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawSword(-Math.PI / 4);
+  drawSword(Math.PI / 4);
   return canvas;
 }
 
@@ -4783,6 +4891,11 @@ export class SpriteFactory {
   ): Texture {
     const key = `horseshoe:${kind}`;
     return this.getOrCreateTexture(key, () => renderHorseshoeCanvas(kind));
+  }
+
+  public getCombatTargetTexture(isGreen: boolean): Texture {
+    const key = `combat_target:${isGreen ? 'green' : 'red'}`;
+    return this.getOrCreateTexture(key, () => renderCombatTargetCanvas(isGreen));
   }
 
   public getSoftGlowTexture(colorHex = '#ffffff'): Texture {

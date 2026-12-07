@@ -2,6 +2,7 @@ export { StartScreen, type StartScreenProps } from './StartScreen';
 export { AdventureHud, type AdventureHudProps } from './AdventureHud';
 export { TownModal, type TownModalProps, type TownTabId } from './TownModal';
 export { HeroModal, type HeroModalProps } from './HeroModal';
+export { HeroTradeModal, type HeroTradeModalProps } from './HeroTradeModal';
 export {
   CombatOverlay,
   type CombatOverlayProps,
@@ -17,9 +18,14 @@ export {
   BuildingTooltipBody,
   CombatHoverTooltipBody,
   AdventureHoverTooltipBody,
+  VisitStatusBadge,
+  GuardedByWarningBadge,
   type RichTooltipProps,
   type FloatingTooltipCardProps,
+  type TooltipBounds,
   type CombatAttackPreviewData,
+  type ObjectVisitStatusInfo,
+  type GuardedByInfo,
 } from './RichTooltip';
 export {
   PauseMenuModal,

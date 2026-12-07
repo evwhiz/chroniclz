@@ -1356,5 +1356,21 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
     report = verifyMapFairness(map, playerCount);
   }
 
+  // Guarantee no neutral monster's 3x3 Zone of Control overlaps any player's starting town entrance
+  for (const obj of Object.values(map.objects)) {
+    if (obj.consumed || obj.type !== 'neutral_stack' || obj.coord.layer !== 0) continue;
+    const tooCloseToStartTown = homeCenters.some(
+      (hc) =>
+        Math.max(Math.abs(obj.coord.x - hc.x), Math.abs(obj.coord.y - hc.y)) <= 2,
+    );
+    if (tooCloseToStartTown) {
+      const t = map.layers[0]?.[obj.coord.y]?.[obj.coord.x];
+      if (t && t.objectId === obj.id) {
+        t.objectId = undefined;
+      }
+      delete map.objects[obj.id];
+    }
+  }
+
   return map;
 }

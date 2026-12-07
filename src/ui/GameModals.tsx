@@ -5,6 +5,7 @@ import {
   Crown,
   Download,
   FolderOpen,
+  Grid3X3,
   Keyboard,
   LogOut,
   Map as MapIcon,
@@ -58,6 +59,12 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import {
+  GuardedByWarningBadge,
+  VisitStatusBadge,
+  type GuardedByInfo,
+  type ObjectVisitStatusInfo,
+} from './RichTooltip';
 
 // -----------------------------------------------------------------------------
 // 1. Pause Menu Modal
@@ -65,6 +72,8 @@ import {
 
 export interface PauseMenuModalProps {
   audioSettings: AudioSettings;
+  showGrid?: boolean;
+  onToggleGrid?: () => void;
   onUpdateAudio: (partial: Partial<AudioSettings>) => void;
   onResume: () => void;
   onOpenSave: () => void;
@@ -94,6 +103,8 @@ const HOTKEY_REFERENCE: Array<[string, string]> = [
 
 export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   audioSettings,
+  showGrid = false,
+  onToggleGrid,
   onUpdateAudio,
   onResume,
   onOpenSave,
@@ -156,6 +167,33 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     Hall of Fame
                   </button>
                 </div>
+                {onToggleGrid && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 11px',
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.03)',
+                      border: '1px solid rgba(212, 175, 55, 0.2)',
+                      fontSize: '0.78rem',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}>
+                      <Grid3X3 size={14} color="#f7dc84" />
+                      Adventure Map Surface (G)
+                    </span>
+                    <button
+                      type="button"
+                      className={`hud-icon-btn ${showGrid ? 'active' : ''}`}
+                      style={{ height: 26, padding: '0 10px', fontSize: '0.73rem' }}
+                      onClick={onToggleGrid}
+                    >
+                      {showGrid ? 'Grid Overlay' : 'Smooth Terrain'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Audio Mixer */}
@@ -1442,6 +1480,8 @@ export interface InspectTooltipData {
   hero?: HeroState | null;
   town?: TownState | null;
   owner?: PlayerState | null;
+  visitStatus?: ObjectVisitStatusInfo | null;
+  guardedBy?: GuardedByInfo | null;
   fogState: 0 | 1 | 2;
 }
 
@@ -1545,6 +1585,10 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
             {data.object.name || humanizeId(data.object.type)}
           </strong>
+          {data.visitStatus && <VisitStatusBadge info={data.visitStatus} />}
+          {data.guardedBy && (
+            <GuardedByWarningBadge guard={data.guardedBy} creaturesById={creaturesById} />
+          )}
 
           {data.object.type === 'neutral_stack' && data.object.data.creatureId && (
             <>
@@ -1630,6 +1674,9 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
             <div style={{ fontSize: '0.71rem', color: '#f59e0b' }}>
               Already excavated for the Grail.
             </div>
+          )}
+          {data.guardedBy && (
+            <GuardedByWarningBadge guard={data.guardedBy} creaturesById={creaturesById} />
           )}
         </div>
       )}

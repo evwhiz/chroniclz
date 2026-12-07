@@ -646,6 +646,8 @@ export interface HeroState {
   plannedPath?: MapCoord[];
   /** Pending level-up choices waiting for player selection. */
   pendingLevelUps?: LevelUpChoice[];
+  /** Hero's recent tile coordinates for the mystical translucent "riding fog" trail. */
+  recentTrail?: MapCoord[];
 }
 
 // -----------------------------------------------------------------------------
@@ -1021,11 +1023,17 @@ export interface CombatOutcome {
   reason: 'victory' | 'retreat' | 'surrender';
   attackerLosses: ArmySlot[];
   defenderLosses: ArmySlot[];
+  attackerSurviving?: ArmySlot[];
+  defenderSurviving?: ArmySlot[];
   attackerXpGained: number;
   defenderXpGained: number;
+  attackerLeveledUp?: boolean;
+  attackerLevelBefore?: number;
+  attackerLevelAfter?: number;
   raisedUndead?: ArmySlot;
   ransomPaid?: number;
   artifactsCaptured: ArtifactId[];
+  lootedResources?: PartialResourceBundle;
 }
 
 export interface CombatState {

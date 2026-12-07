@@ -18,6 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ARTIFACT_SLOTS,
+  FACTION_META,
+  type ArmySlot,
   type ArtifactDefinition,
   type ArtifactId,
   type CombatState,
@@ -25,12 +28,16 @@ import {
   type CreatureDefinition,
   type CreatureId,
   type HeroState,
+  type PartialResourceBundle,
   type SpellDefinition,
   type SpellId,
 } from '../core';
 import {
+  ResourceSvgIcon,
   SafePortraitImg,
   formatNumber,
+  getCostEntries,
+  getHeroXpProgress,
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
@@ -624,208 +631,434 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         </div>
       </div>
 
-      {/* Combat Outcome Summary Modal */}
-      {combat.phase === 'ended' && combat.outcome && (
-        <div className="homm-modal-backdrop" style={{ zIndex: 60 }}>
-          <div
-            className="homm-modal-window hud-glass-strong"
-            style={{ width: 580, maxWidth: '94vw' }}
-          >
-            <div className="homm-modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {combat.outcome.winner === 'attacker' ? (
-                  <Trophy size={22} color="#f7dc84" />
-                ) : (
-                  <Skull size={22} color="#f87171" />
-                )}
-                <div>
-                  <h2 style={{ fontSize: '1.15rem' }}>
-                    {combat.outcome.winner === 'attacker'
-                      ? 'Glorious Victory!'
-                      : combat.outcome.winner === 'defender'
-                        ? 'Defeat on the Field'
-                        : 'Battle Concluded'}
-                  </h2>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                    Outcome: {humanizeId(combat.outcome.reason)} · {combat.round} Rounds
-                  </div>
-                </div>
-              </div>
-            </div>
+      {/* Full HD Chronicle Battle Outcome Modal */}
+      {combat.phase === 'ended' && combat.outcome && (() => {
+        const outcome = combat.outcome;
+        const outcomeExt = outcome as typeof outcome & {
+          attackerSurviving?: ArmySlot[];
+          defenderSurviving?: ArmySlot[];
+          attackerLeveledUp?: boolean;
+          attackerLevelBefore?: number;
+          attackerLevelAfter?: number;
+          lootedResources?: PartialResourceBundle;
+        };
 
+        // Compute surviving armies from live combat units if engine didn't populate explicitly
+        const deriveSurviving = (side: 'attacker' | 'defender'): ArmySlot[] => {
+          const totals = new Map<CreatureId, number>();
+          for (const u of combat.units) {
+            if (u.side === side && u.count > 0 && !u.isClone && !u.isSummoned) {
+              totals.set(u.creatureId, (totals.get(u.creatureId) ?? 0) + u.count);
+            }
+          }
+          return Array.from(totals.entries()).map(([creatureId, count]) => ({
+            creatureId,
+            count,
+          }));
+        };
+
+        const attackerSurviving = outcomeExt.attackerSurviving ?? deriveSurviving('attacker');
+        const defenderSurviving = outcomeExt.defenderSurviving ?? deriveSurviving('defender');
+        const lootedResourceEntries = getCostEntries(outcomeExt.lootedResources);
+        const attackerXpInfo = attackerHero ? getHeroXpProgress(attackerHero) : null;
+        const attackerLeveled = Boolean(
+          outcomeExt.attackerLeveledUp ||
+            (attackerHero?.pendingLevelUps && attackerHero.pendingLevelUps.length > 0),
+        );
+
+        const renderMonsterRow = (
+          items: ArmySlot[],
+          prefix: string,
+          badgeColor: string,
+          emptyText: string,
+        ) =>
+          items.length === 0 ? (
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>{emptyText}</div>
+          ) : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {items.map((slot, idx) => {
+                const cr = creaturesById[slot.creatureId];
+                return (
+                  <RichTooltip
+                    key={`${slot.creatureId}-${idx}`}
+                    content={
+                      cr ? (
+                        <CreatureTooltipBody creature={cr} count={slot.count} assets={assets} />
+                      ) : null
+                    }
+                  >
+                    <div
+                      style={{
+                        position: 'relative',
+                        width: 48,
+                        height: 48,
+                        borderRadius: 7,
+                        border: `1px solid ${badgeColor}66`,
+                        overflow: 'hidden',
+                        background: '#0b0e18',
+                      }}
+                    >
+                      <SafePortraitImg
+                        src={assets?.getCreaturePortraitUrl?.(slot.creatureId)}
+                        fallbackSrc={assets?.getCreatureFallbackUrl?.(slot.creatureId)}
+                        alt={cr?.name ?? slot.creatureId}
+                        size={46}
+                        accent={badgeColor}
+                        rounded={6}
+                      />
+                      <span
+                        className="army-slot-count"
+                        style={{
+                          top: 2,
+                          right: 2,
+                          fontSize: '0.62rem',
+                          color: badgeColor,
+                          padding: '0 4px',
+                        }}
+                      >
+                        {prefix}
+                        {slot.count}
+                      </span>
+                    </div>
+                  </RichTooltip>
+                );
+              })}
+            </div>
+          );
+
+        const renderHeroChronicleCard = (
+          side: 'attacker' | 'defender',
+          hero: HeroState | null,
+          xpGained: number,
+          losses: ArmySlot[],
+          surviving: ArmySlot[],
+        ) => {
+          const isAtk = side === 'attacker';
+          const borderCol = isAtk ? 'rgba(59, 130, 246, 0.45)' : 'rgba(239, 68, 68, 0.45)';
+          const bgCol = isAtk ? 'rgba(59, 130, 246, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+          const equippedArts = hero
+            ? ARTIFACT_SLOTS.map((s) => hero.equipment[s]).filter(
+                (id): id is ArtifactId => Boolean(id),
+              )
+            : [];
+
+          return (
             <div
-              className="homm-modal-body"
-              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                background: bgCol,
+                border: `1px solid ${borderCol}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 9,
+              }}
             >
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  gap: 10,
-                }}
-              >
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(59, 130, 246, 0.1)',
-                    border: '1px solid rgba(59, 130, 246, 0.35)',
-                  }}
-                >
-                  <div className="hud-section-header">
-                    <span>Attacker Casualties</span>
-                    <span style={{ color: '#93c5fd' }}>
-                      +{formatNumber(combat.outcome.attackerXpGained)} XP
-                    </span>
+              {/* Hero Header */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <SafePortraitImg
+                  src={
+                    hero
+                      ? assets?.getHeroPortraitUrl?.(hero.templateId, hero.faction)
+                      : undefined
+                  }
+                  fallbackSrc={
+                    hero
+                      ? assets?.getHeroFallbackUrl?.(hero.templateId, hero.faction)
+                      : undefined
+                  }
+                  alt={hero?.name ?? (isAtk ? 'Attacker' : 'Defender')}
+                  size={54}
+                  accent={hero ? FACTION_META[hero.faction].accentHex : isAtk ? '#3b82f6' : '#ef4444'}
+                  rounded={9}
+                />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <strong className="font-display" style={{ fontSize: '0.94rem', color: 'var(--gold-bright)' }}>
+                      {hero?.name ?? (isAtk ? 'Attacking Force' : combat.townId ? 'Town Garrison' : 'Neutral Host')}
+                    </strong>
+                    {xpGained > 0 && (
+                      <span
+                        className="pill-badge"
+                        style={{ background: 'rgba(56, 189, 248, 0.18)', color: '#93c5fd' }}
+                      >
+                        +{formatNumber(xpGained)} XP
+                      </span>
+                    )}
                   </div>
-                  {combat.outcome.attackerLosses.length === 0 ? (
-                    <div style={{ fontSize: '0.78rem', color: '#86efac' }}>
-                      No losses sustained!
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {combat.outcome.attackerLosses.map((loss) => (
-                        <div
-                          key={loss.creatureId}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            fontSize: '0.78rem',
-                          }}
-                        >
-                          <span>{creaturesById[loss.creatureId]?.name ?? loss.creatureId}</span>
-                          <strong style={{ color: '#fca5a5' }}>-{loss.count}</strong>
+                  {hero ? (
+                    <>
+                      <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
+                        Lv.{hero.level} {humanizeId(hero.heroClass)} · A:{hero.stats.attack} D:
+                        {hero.stats.defense} P:{hero.stats.power} K:{hero.stats.knowledge}
+                      </div>
+                      {isAtk && attackerXpInfo && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                          <div className="homm-bar-track" style={{ flex: 1, height: 6 }}>
+                            <div
+                              className="homm-bar-fill"
+                              style={{
+                                width: `${attackerXpInfo.pct}%`,
+                                background: 'linear-gradient(90deg, #d4af37, #fef08a)',
+                              }}
+                            />
+                          </div>
+                          {attackerLeveled && (
+                            <span
+                              className="pill-badge"
+                              style={{
+                                background: 'rgba(247, 220, 132, 0.25)',
+                                border: '1px solid #f7dc84',
+                                color: '#fef08a',
+                                fontWeight: 700,
+                              }}
+                            >
+                              ★ LEVEL UP!
+                            </span>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(239, 68, 68, 0.1)',
-                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                  }}
-                >
-                  <div className="hud-section-header">
-                    <span>Defender Casualties</span>
-                    <span style={{ color: '#fca5a5' }}>
-                      +{formatNumber(combat.outcome.defenderXpGained)} XP
-                    </span>
-                  </div>
-                  {combat.outcome.defenderLosses.length === 0 ? (
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                      None
-                    </div>
+                      )}
+                    </>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {combat.outcome.defenderLosses.map((loss) => (
-                        <div
-                          key={loss.creatureId}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            fontSize: '0.78rem',
-                          }}
-                        >
-                          <span>{creaturesById[loss.creatureId]?.name ?? loss.creatureId}</span>
-                          <strong style={{ color: '#fca5a5' }}>-{loss.count}</strong>
-                        </div>
-                      ))}
+                    <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
+                      {combat.siege ? 'Fortified Defenders' : 'Wandering Guardians'}
                     </div>
                   )}
                 </div>
               </div>
 
-              {combat.outcome.raisedUndead && combat.outcome.raisedUndead.count > 0 && (
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 9,
-                    background: 'rgba(74, 222, 128, 0.1)',
-                    border: '1px solid rgba(74, 222, 128, 0.38)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <Skull size={18} color="#4ade80" />
-                  <div style={{ fontSize: '0.82rem' }}>
-                    <strong style={{ color: '#86efac' }}>Necromancy:</strong> Raised{' '}
-                    <strong>
-                      {combat.outcome.raisedUndead.count}{' '}
-                      {creaturesById[combat.outcome.raisedUndead.creatureId]?.pluralName ??
-                        'Skeletons'}
-                    </strong>{' '}
-                    from the fallen!
-                  </div>
+              {/* Equipped Artifacts Strip */}
+              {equippedArts.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                    Gear:
+                  </span>
+                  {equippedArts.map((artId, idx) => {
+                    const art = artifactsById[artId];
+                    return (
+                      <RichTooltip
+                        key={`${artId}-${idx}`}
+                        content={
+                          art ? (
+                            <div style={{ width: 210 }}>
+                              <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                                {art.name}
+                              </strong>
+                              <div style={{ fontSize: '0.72rem', marginTop: 3 }}>
+                                {art.description}
+                              </div>
+                            </div>
+                          ) : null
+                        }
+                      >
+                        <div>
+                          <SafePortraitImg
+                            src={assets?.getArtifactIconUrl?.(artId)}
+                            alt={art?.name ?? artId}
+                            size={24}
+                            rounded={4}
+                          />
+                        </div>
+                      </RichTooltip>
+                    );
+                  })}
                 </div>
               )}
 
-              {combat.outcome.artifactsCaptured.length > 0 && (
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 9,
-                    background: 'rgba(212, 175, 55, 0.1)',
-                    border: '1px solid rgba(212, 175, 55, 0.35)',
-                  }}
-                >
-                  <div className="hud-section-header">
-                    <span>Artifacts Captured</span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {combat.outcome.artifactsCaptured.map((artId) => {
-                      const artDef = artifactsById[artId];
-                      return (
-                        <RichTooltip
-                          key={artId}
-                          content={artDef?.description ?? 'Captured artifact'}
-                        >
-                          <span
-                            className="pill-badge"
-                            style={{
-                              background: 'rgba(247, 220, 132, 0.18)',
-                              color: 'var(--gold-bright)',
-                              padding: '3px 8px 3px 4px',
-                            }}
-                          >
-                            <SafePortraitImg
-                              src={assets?.getArtifactIconUrl?.(artId)}
-                              alt={artDef?.name ?? artId}
-                              size={20}
-                              rounded={4}
-                            />
-                            <span>{artDef?.name ?? humanizeId(artId)}</span>
-                          </span>
-                        </RichTooltip>
-                      );
-                    })}
-                  </div>
+              {/* Casualties */}
+              <div>
+                <div className="hud-section-header" style={{ marginBottom: 4 }}>
+                  <span>Casualties</span>
                 </div>
-              )}
+                {renderMonsterRow(losses, '-', '#f87171', 'No losses sustained!')}
+              </div>
 
-              {combat.outcome.ransomPaid && combat.outcome.ransomPaid > 0 && (
-                <div style={{ fontSize: '0.8rem', color: 'var(--gold-bright)' }}>
-                  Surrender ransom paid: {formatNumber(combat.outcome.ransomPaid)} Gold.
+              {/* Surviving Army */}
+              <div>
+                <div className="hud-section-header" style={{ marginBottom: 4 }}>
+                  <span>Surviving Army</span>
                 </div>
-              )}
+                {renderMonsterRow(surviving, '×', '#4ade80', 'Army vanquished')}
+              </div>
             </div>
+          );
+        };
 
-            <div className="homm-modal-footer">
-              <button
-                type="button"
-                className="homm-btn homm-btn-primary"
-                onClick={onContinueAfterCombat}
+        return (
+          <div className="homm-modal-backdrop" style={{ zIndex: 60 }}>
+            <div
+              className="homm-modal-window hud-glass-strong"
+              style={{ width: 780, maxWidth: '96vw' }}
+            >
+              <div className="homm-modal-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {outcome.winner === 'attacker' ? (
+                    <Trophy size={24} color="#f7dc84" />
+                  ) : (
+                    <Skull size={24} color="#f87171" />
+                  )}
+                  <div>
+                    <h2 style={{ fontSize: '1.18rem' }}>
+                      {outcome.winner === 'attacker'
+                        ? 'Glorious Victory!'
+                        : outcome.winner === 'defender'
+                          ? 'Defeat on the Field'
+                          : 'Battle Concluded'}
+                    </h2>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                      Battle Chronicle · {humanizeId(outcome.reason)} · {combat.round} Rounds
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="homm-modal-body"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
               >
-                Return to Adventure Map
-              </button>
+                {/* Side-by-Side Attacker vs Defender Chronicle */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                    gap: 12,
+                  }}
+                >
+                  {renderHeroChronicleCard(
+                    'attacker',
+                    attackerHero,
+                    outcome.attackerXpGained,
+                    outcome.attackerLosses,
+                    attackerSurviving,
+                  )}
+                  {renderHeroChronicleCard(
+                    'defender',
+                    defenderHero,
+                    outcome.defenderXpGained,
+                    outcome.defenderLosses,
+                    defenderSurviving,
+                  )}
+                </div>
+
+                {/* Necromancy Raised Undead */}
+                {outcome.raisedUndead && outcome.raisedUndead.count > 0 && (
+                  <div
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 9,
+                      background: 'rgba(74, 222, 128, 0.1)',
+                      border: '1px solid rgba(74, 222, 128, 0.42)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <SafePortraitImg
+                      src={assets?.getCreaturePortraitUrl?.(outcome.raisedUndead.creatureId)}
+                      fallbackSrc={assets?.getCreatureFallbackUrl?.(
+                        outcome.raisedUndead.creatureId,
+                      )}
+                      alt={outcome.raisedUndead.creatureId}
+                      size={40}
+                      accent="#4ade80"
+                      rounded={6}
+                    />
+                    <div style={{ fontSize: '0.82rem' }}>
+                      <strong style={{ color: '#86efac' }}>Necromancy Raised:</strong>{' '}
+                      <strong style={{ color: '#fef08a' }}>
+                        +{outcome.raisedUndead.count}{' '}
+                        {creaturesById[outcome.raisedUndead.creatureId]?.pluralName ??
+                          'Skeletons'}
+                      </strong>{' '}
+                      joined your army from the fallen!
+                    </div>
+                  </div>
+                )}
+
+                {/* Spoils & Rewards (Artifacts + Resources) */}
+                {(outcome.artifactsCaptured.length > 0 ||
+                  lootedResourceEntries.length > 0 ||
+                  (outcome.ransomPaid && outcome.ransomPaid > 0)) && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 9,
+                      background: 'rgba(212, 175, 55, 0.1)',
+                      border: '1px solid rgba(212, 175, 55, 0.38)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div className="hud-section-header" style={{ marginBottom: 0 }}>
+                      <span>Spoils &amp; Rewards</span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+                      {lootedResourceEntries.map(({ resource, amount }) => (
+                        <span
+                          key={resource}
+                          className="pill-badge"
+                          style={{
+                            background: 'rgba(15, 23, 42, 0.8)',
+                            border: '1px solid rgba(212, 175, 55, 0.35)',
+                            color: '#fde68a',
+                            padding: '3px 8px 3px 5px',
+                          }}
+                        >
+                          <ResourceSvgIcon type={resource} size={15} />
+                          <span>+{formatNumber(amount)}</span>
+                        </span>
+                      ))}
+                      {outcome.artifactsCaptured.map((artId) => {
+                        const artDef = artifactsById[artId];
+                        return (
+                          <RichTooltip
+                            key={artId}
+                            content={artDef?.description ?? 'Captured artifact'}
+                          >
+                            <span
+                              className="pill-badge"
+                              style={{
+                                background: 'rgba(247, 220, 132, 0.18)',
+                                border: '1px solid rgba(247, 220, 132, 0.45)',
+                                color: 'var(--gold-bright)',
+                                padding: '3px 8px 3px 4px',
+                              }}
+                            >
+                              <SafePortraitImg
+                                src={assets?.getArtifactIconUrl?.(artId)}
+                                alt={artDef?.name ?? artId}
+                                size={22}
+                                rounded={4}
+                              />
+                              <span>{artDef?.name ?? humanizeId(artId)}</span>
+                            </span>
+                          </RichTooltip>
+                        );
+                      })}
+                      {outcome.ransomPaid && outcome.ransomPaid > 0 && (
+                        <span style={{ fontSize: '0.78rem', color: 'var(--gold-bright)' }}>
+                          Surrender ransom paid: {formatNumber(outcome.ransomPaid)} Gold
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="homm-modal-footer">
+                <button
+                  type="button"
+                  className="homm-btn homm-btn-primary"
+                  onClick={onContinueAfterCombat}
+                >
+                  Return to Adventure Map
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
