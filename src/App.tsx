@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './ui/ui.css';
 import {
   DIFFICULTY_CONFIGS,
+  PLAYER_COLOR_HEX,
   RESOURCE_SCARCITY_CONFIGS,
   type AdventureObject,
   type ArtifactSlot,
@@ -61,6 +62,7 @@ import {
   getMarketplaceRate,
   getMonsterGuardZone,
   getReachableHexes,
+  getTavernHeroPreview,
   getValidCombatSpellTargets,
   hireHeroAtTavern,
   importSaveJson,
@@ -137,10 +139,13 @@ import {
   VictoryDefeatModal,
   getSpellMasteryForHero,
   useHotkeys,
+  type AiTurnBannerStatus,
   type CombatHoverPreviewState,
   type GuardedByInfo,
   type InspectTooltipData,
   type ObjectVisitStatusInfo,
+  type OvernightReportData,
+  type OvernightReportItem,
   type TownTabId,
   type UiAssetResolver,
 } from './ui';
@@ -326,6 +331,36 @@ export function App(): React.ReactElement {
   const combatControllerRef = useRef<CombatCanvasController | null>(null);
 
   const isMovingHeroRef = useRef(false);
+  const isRunningAiTurnRef = useRef(false);
+  const skipAiAnimRef = useRef(false);
+  const [aiTurnStatus, setAiTurnStatus] = useState<AiTurnBannerStatus | null>(null);
+  const [overnightReport, setOvernightReport] = useState<OvernightReportData | null>(null);
+  const overnightTimerRef = useRef<number | null>(null);
+  const pendingOvernightItemsRef = useRef<OvernightReportItem[]>([]);
+
+  const showOvernightReport = useCallback((report: OvernightReportData) => {
+    setOvernightReport(report);
+    if (overnightTimerRef.current !== null) {
+      window.clearTimeout(overnightTimerRef.current);
+    }
+    overnightTimerRef.current = window.setTimeout(() => {
+      setOvernightReport(null);
+      overnightTimerRef.current = null;
+    }, 9000);
+  }, []);
+
+  const dismissOvernightReport = useCallback(() => {
+    if (overnightTimerRef.current !== null) {
+      window.clearTimeout(overnightTimerRef.current);
+      overnightTimerRef.current = null;
+    }
+    setOvernightReport(null);
+  }, []);
+
+  const handleSkipAiTurn = useCallback(() => {
+    skipAiAnimRef.current = true;
+    setAiTurnStatus((prev) => (prev ? { ...prev, isSkipping: true } : null));
+  }, []);
 
   // Memoized HD Illustrated + Procedural Fallback Asset URL Resolver
   const assets: UiAssetResolver = useMemo(
@@ -395,6 +430,9 @@ export function App(): React.ReactElement {
       if (townNoticeTimerRef.current !== null) {
         window.clearTimeout(townNoticeTimerRef.current);
       }
+      if (overnightTimerRef.current !== null) {
+        window.clearTimeout(overnightTimerRef.current);
+      }
     };
   }, []);
 
@@ -461,7 +499,11 @@ export function App(): React.ReactElement {
   const syncAdventureViews = useCallback(
     (state: GameState, layerOverride?: MapLayer) => {
       const layer = layerOverride ?? currentLayer;
-      const viewer = state.players[state.currentPlayerIndex] ?? state.players[0];
+      const activeP = state.players[state.currentPlayerIndex] ?? state.players[0];
+      const viewer =
+        activeP?.type === 'ai'
+          ? state.players.find((p) => p.type === 'human' && !p.eliminated) ?? activeP
+          : activeP;
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
       const plannedPath =
         hero && hero.alive && hero.ownerId === viewer?.id ? hero.plannedPath ?? [] : [];
@@ -1344,36 +1386,200 @@ export function App(): React.ReactElement {
     return () => window.clearTimeout(timer);
   }, [game, combat, isHumanCombatTurn, rev, bump]);
 
-  // AI Turn Runner on Adventure Map
+  // AI Turn Runner on Adventure Map (with Visible Step Replay & Overnight Report)
   useEffect(() => {
-    if (!game || game.combat || game.victory || game.turnPhase !== 'ai_turn') return;
+    if (
+      !game ||
+      game.combat ||
+      game.victory ||
+      game.turnPhase !== 'ai_turn' ||
+      isRunningAiTurnRef.current
+    ) {
+      return;
+    }
 
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       const st = gameRef.current;
-      if (!st || st.combat || st.victory || st.turnPhase !== 'ai_turn') return;
-      runAiTurn(st);
-      const endRes = endTurn(st);
-      if (endRes.dayAdvanced) {
-        playSfxSafe(st.date.day === 1 ? 'new_week' : 'new_day');
-        void saveAutosave(st).then(() => refreshPersistence());
+      if (
+        cancelled ||
+        !st ||
+        st.combat ||
+        st.victory ||
+        st.turnPhase !== 'ai_turn' ||
+        isRunningAiTurnRef.current
+      ) {
+        return;
       }
-      if (endRes.victory) {
-        playSfxSafe('combat_win');
-      }
-      const nextP = st.players[st.currentPlayerIndex];
-      if (nextP?.type === 'human') {
-        const h = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
-        if (h) {
-          setCurrentLayer(h.coord.layer);
-          adventureControllerRef.current?.setLayer(h.coord.layer);
-          adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, false);
-        }
-      }
-      bump();
-    }, 280);
 
-    return () => window.clearTimeout(timer);
-  }, [game, game?.turnPhase, game?.combat, game?.victory, rev, bump, refreshPersistence]);
+      isRunningAiTurnRef.current = true;
+      skipAiAnimRef.current = false;
+
+      void (async () => {
+        try {
+          const aiPlayer = st.players[st.currentPlayerIndex];
+          if (!aiPlayer) return;
+
+          const aiColorHex = PLAYER_COLOR_HEX[aiPlayer.color].light;
+          setAiTurnStatus({
+            playerName: aiPlayer.name,
+            playerColor: aiPlayer.color,
+            faction: aiPlayer.faction,
+            actionText: 'Plotting strategy…',
+            isSkipping: false,
+          });
+
+          const res = runAiTurn(st);
+
+          // Record notable visible enemy actions for the Overnight Report
+          const visibleSteps = (res.steps ?? []).filter((step) => step.visibleToHuman);
+          for (const step of visibleSteps) {
+            if (
+              step.kind === 'move' ||
+              step.kind === 'capture_mine' ||
+              step.kind === 'capture_town' ||
+              step.kind === 'combat_human'
+            ) {
+              pendingOvernightItemsRef.current.push({
+                kind: step.kind,
+                text: step.summary,
+                colorHex: aiColorHex,
+              });
+            }
+          }
+
+          // Animate visible enemy steps unless skipped or interrupted
+          for (const step of visibleSteps) {
+            if (skipAiAnimRef.current || gameRef.current !== st) break;
+
+            setAiTurnStatus({
+              playerName: aiPlayer.name,
+              playerColor: aiPlayer.color,
+              faction: aiPlayer.faction,
+              actionText: step.summary,
+              isSkipping: skipAiAnimRef.current,
+            });
+
+            const focusCoord = step.path?.[0] ?? step.coord;
+            if (focusCoord) {
+              setCurrentLayer(focusCoord.layer);
+              adventureControllerRef.current?.setLayer(focusCoord.layer);
+              adventureControllerRef.current?.centerOnTile(focusCoord.x, focusCoord.y, false);
+              syncAdventureViews(st, focusCoord.layer);
+            }
+
+            if (step.kind === 'move' && step.heroId && step.path && step.path.length > 0) {
+              playSfxSafe('horse_step');
+              await adventureControllerRef.current?.animateHeroMove(step.heroId, step.path, 85);
+              if (gameRef.current === st) {
+                syncAdventureViews(st, step.path[step.path.length - 1].layer);
+              }
+            } else if (
+              step.coord &&
+              (step.kind === 'capture_mine' ||
+                step.kind === 'capture_town' ||
+                step.kind === 'combat_human')
+            ) {
+              const floatLabel =
+                step.kind === 'capture_town'
+                  ? 'Town Captured!'
+                  : step.kind === 'capture_mine'
+                    ? 'Mine Claimed!'
+                    : 'Under Attack!';
+              adventureControllerRef.current?.showFloatingText(step.coord, floatLabel, aiColorHex);
+              await new Promise<void>((resolve) => {
+                window.setTimeout(resolve, skipAiAnimRef.current ? 0 : 420);
+              });
+            }
+          }
+
+          if (gameRef.current !== st) return;
+
+          // If AI attacked a human player, stop immediately so human defends interactively!
+          if (res.pausedForHumanCombat || st.combat) {
+            playSfxSafe('combat_start');
+            setAiTurnStatus(null);
+            isRunningAiTurnRef.current = false;
+            bump();
+            return;
+          }
+
+          const endRes = endTurn(st);
+          if (endRes.dayAdvanced) {
+            playSfxSafe(st.date.day === 1 ? 'new_week' : 'new_day');
+            void saveAutosave(st).then(() => refreshPersistence());
+          }
+          if (endRes.victory) {
+            playSfxSafe('combat_win');
+          }
+
+          const nextP = st.players[st.currentPlayerIndex];
+          if (nextP?.type === 'human') {
+            const h = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
+            const t = !h && st.activeTownId ? st.towns[st.activeTownId] : null;
+            const focus = h?.coord ?? t?.coord;
+            if (focus) {
+              setCurrentLayer(focus.layer);
+              adventureControllerRef.current?.setLayer(focus.layer);
+              adventureControllerRef.current?.centerOnTile(focus.x, focus.y, false);
+            }
+
+            // Show Overnight Report toast if anything visible happened or a new day/week dawned
+            const collected = pendingOvernightItemsRef.current.slice(-6);
+            pendingOvernightItemsRef.current = [];
+            if (collected.length > 0 || endRes.dayAdvanced) {
+              const dayLabel = `M${st.date.month} · W${st.date.week} · D${st.date.day}`;
+              const items: OvernightReportItem[] =
+                collected.length > 0
+                  ? collected
+                  : [
+                      {
+                        kind: 'day',
+                        text: 'No enemy forces were sighted within your borders overnight.',
+                      },
+                    ];
+              showOvernightReport({
+                dayLabel,
+                weekEventTitle:
+                  endRes.dayAdvanced && st.date.day === 1
+                    ? st.currentWeekEvent.name
+                    : undefined,
+                weekEventDesc:
+                  endRes.dayAdvanced && st.date.day === 1
+                    ? st.currentWeekEvent.description
+                    : undefined,
+                items,
+              });
+            }
+          }
+
+          setAiTurnStatus(null);
+          isRunningAiTurnRef.current = false;
+          bump();
+        } catch (err) {
+          console.error('[AI Turn] error:', err);
+          setAiTurnStatus(null);
+          isRunningAiTurnRef.current = false;
+          bump();
+        }
+      })();
+    }, 240);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    game,
+    game?.turnPhase,
+    game?.combat,
+    game?.victory,
+    rev,
+    bump,
+    refreshPersistence,
+    syncAdventureViews,
+    showOvernightReport,
+  ]);
 
   // ---------------------------------------------------------------------------
   // Game Lifecycle Handlers
@@ -1401,6 +1607,11 @@ export function App(): React.ReactElement {
       setCombatHoverPreview(null);
       setCombatToast(null);
       setPendingDimensionDoor(false);
+      setAiTurnStatus(null);
+      dismissOvernightReport();
+      pendingOvernightItemsRef.current = [];
+      isRunningAiTurnRef.current = false;
+      skipAiAnimRef.current = false;
       clearAdventureHover();
       setCurrentLayer(0);
       playSfxSafe('new_day');
@@ -1435,6 +1646,8 @@ export function App(): React.ReactElement {
     setInspectTooltip(null);
     clearAdventureHover();
     setPendingDimensionDoor(false);
+    dismissOvernightReport();
+    pendingOvernightItemsRef.current = [];
     const res = endTurn(state);
     if (res.dayAdvanced) {
       playSfxSafe(state.date.day === 1 ? 'new_week' : 'new_day');
@@ -1504,22 +1717,51 @@ export function App(): React.ReactElement {
     [bump, currentLayer],
   );
 
+  const handleSwitchTown = useCallback(
+    (townId: string) => {
+      const state = gameRef.current;
+      if (!state || !state.towns[townId]) return;
+      state.activeTownId = townId;
+      setTownNotice(null);
+      townControllerRef.current?.setPreviewBuilding(null);
+      if (openTownId) {
+        setOpenTownId(townId);
+        playSfxSafe('click');
+        bump();
+      } else {
+        handleSelectTown(townId);
+      }
+    },
+    [bump, handleSelectTown, openTownId],
+  );
+
+  const handlePrevTown = useCallback(() => {
+    const state = gameRef.current;
+    if (!state) return;
+    const cp = state.players[state.currentPlayerIndex];
+    if (!cp || cp.townIds.length === 0) return;
+    const currIdx = openTownId
+      ? cp.townIds.indexOf(openTownId)
+      : state.activeTownId
+        ? cp.townIds.indexOf(state.activeTownId)
+        : 0;
+    const prevId = cp.townIds[(currIdx - 1 + cp.townIds.length) % cp.townIds.length];
+    handleSwitchTown(prevId);
+  }, [handleSwitchTown, openTownId]);
+
   const handleNextTown = useCallback(() => {
     const state = gameRef.current;
     if (!state) return;
     const cp = state.players[state.currentPlayerIndex];
     if (!cp || cp.townIds.length === 0) return;
-    const currIdx = state.activeTownId ? cp.townIds.indexOf(state.activeTownId) : -1;
+    const currIdx = openTownId
+      ? cp.townIds.indexOf(openTownId)
+      : state.activeTownId
+        ? cp.townIds.indexOf(state.activeTownId)
+        : -1;
     const nextId = cp.townIds[(currIdx + 1) % cp.townIds.length];
-    if (openTownId) {
-      state.activeTownId = nextId;
-      setOpenTownId(nextId);
-      playSfxSafe('click');
-      bump();
-    } else {
-      handleSelectTown(nextId);
-    }
-  }, [bump, handleSelectTown, openTownId]);
+    handleSwitchTown(nextId);
+  }, [handleSwitchTown, openTownId]);
 
   const handleToggleLayer = useCallback(() => {
     const state = gameRef.current;
@@ -1778,6 +2020,7 @@ export function App(): React.ReactElement {
     mode: hotkeyMode,
     onEndTurn: handleEndTurn,
     onNextHero: handleNextHero,
+    onPrevTown: handlePrevTown,
     onNextTown: handleNextTown,
     onMoveHero: () => void handleMoveActiveHero(),
     onSpellbook: () => {
@@ -2056,6 +2299,10 @@ export function App(): React.ReactElement {
               }}
               onUpdateAudio={handleUpdateAudio}
               artifactsById={ARTIFACTS}
+              aiTurnStatus={aiTurnStatus}
+              onSkipAiTurn={handleSkipAiTurn}
+              overnightReport={overnightReport}
+              onDismissOvernightReport={dismissOvernightReport}
             />
           )}
 
@@ -2109,6 +2356,15 @@ export function App(): React.ReactElement {
               creaturesById={CREATURES}
               spellsById={SPELLS}
               heroTemplatesById={HEROES}
+              skillsById={SECONDARY_SKILLS}
+              artifactsById={ARTIFACTS}
+              getTavernPreview={(tid) => getTavernHeroPreview(game, tid)}
+              ownedTowns={currentPlayer.townIds
+                .map((id) => game.towns[id])
+                .filter((t): t is TownState => Boolean(t))}
+              onSwitchTown={handleSwitchTown}
+              onPrevTown={handlePrevTown}
+              onNextTown={handleNextTown}
               marketplaceCount={countPlayerMarketplaces(game, currentPlayer.id)}
               getMarketRate={(sell, buy) =>
                 getMarketplaceRate(

@@ -43,6 +43,7 @@ import {
   verifyMapFairness,
 } from './mapHelpers';
 import { SeededRng } from './rng';
+import { polishMapBiomeAndRoads } from './starterMap';
 
 const SECONDARY_BIOMES: readonly TerrainType[] = [
   'rough',
@@ -1372,5 +1373,6 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
     }
   }
 
+  polishMapBiomeAndRoads(map);
   return map;
 }

@@ -1182,6 +1182,18 @@ export interface GameVictoryState {
   totalDays: number;
 }
 
+export interface AiTurnStep {
+  kind: 'move' | 'capture_mine' | 'capture_town' | 'combat_human' | 'build' | 'hire';
+  playerId: string;
+  heroId?: string;
+  heroName?: string;
+  path?: MapCoord[];
+  coord?: MapCoord;
+  layer?: MapLayer;
+  summary: string;
+  visibleToHuman: boolean;
+}
+
 export interface GameState {
   schemaVersion: number;
   id: string;
@@ -1195,6 +1207,8 @@ export interface GameState {
   towns: Record<string, TownState>;
   /** Unrecruited hero template IDs remaining in the global pool. */
   heroPoolTemplateIds: string[];
+  /** Preserved HeroState snapshots for retreated heroes (keyed by templateId) ready for Tavern re-hire. */
+  retreatedHeroes?: Record<string, HeroState>;
   activeHeroId: string | null;
   activeTownId: string | null;
   combat: CombatState | null;

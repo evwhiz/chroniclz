@@ -4,6 +4,7 @@
 
 import { DIFFICULTY_CONFIGS, MAX_ARMY_SLOTS } from '../core';
 import type {
+  AiTurnStep,
   BuildingId,
   GameState,
   HeroState,
@@ -13,6 +14,7 @@ import type {
   TownState,
 } from '../core';
 import { CREATURES } from '../data';
+import { getFogAt } from '../map';
 import { findPath, getGuardingMonsterAt } from '../map/pathfinding';
 import {
   addArmyToSlots,
@@ -37,6 +39,8 @@ import {
 } from './adventureActions';
 import { evaluateVictory } from './gameEngine';
 
+export type { AiTurnStep };
+
 export interface AiTurnSummary {
   playerId: string;
   buildingsConstructed: number;
@@ -45,6 +49,20 @@ export interface AiTurnSummary {
   battlesFought: number;
   stepsMoved: number;
   dugForGrail: boolean;
+  steps: AiTurnStep[];
+  pausedForHumanCombat?: boolean;
+}
+
+export type AiTurnResult = AiTurnSummary;
+
+function isCoordVisibleToAnyHuman(state: GameState, coord: MapCoord): boolean {
+  for (const p of state.players) {
+    if (p.type !== 'human' || p.eliminated) continue;
+    if (getFogAt(p.visibility, state.map.width, coord) >= 1) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const MAP_SIZE_HERO_CAP: Record<MapSizeId, number> = {
@@ -117,6 +135,14 @@ function runAiTownManagement(
     if (canBuildStructure(state, town.id, 'grail_building').ok) {
       if (buildStructure(state, town.id, 'grail_building').ok) {
         summary.buildingsConstructed++;
+        summary.steps.push({
+          kind: 'build',
+          playerId: player.id,
+          coord: { ...town.coord },
+          layer: town.coord.layer,
+          summary: `${player.name} constructed the Grail Monument in ${town.name}!`,
+          visibleToHuman: true,
+        });
         continue;
       }
     }
@@ -126,6 +152,14 @@ function runAiTownManagement(
         if (canBuildStructure(state, town.id, bId).ok) {
           if (buildStructure(state, town.id, bId).ok) {
             summary.buildingsConstructed++;
+            summary.steps.push({
+              kind: 'build',
+              playerId: player.id,
+              coord: { ...town.coord },
+              layer: town.coord.layer,
+              summary: `${player.name} expanded ${town.name}.`,
+              visibleToHuman: isCoordVisibleToAnyHuman(state, town.coord),
+            });
             break;
           }
         }
@@ -202,6 +236,18 @@ function runAiTownManagement(
         const res = hireHeroAtTavern(state, town.id, town.tavernHeroTemplateIds[0]);
         if (res.ok) {
           summary.heroesHired++;
+          const hiredHeroId = player.heroIds[player.heroIds.length - 1];
+          const hiredHero = hiredHeroId ? state.heroes[hiredHeroId] : undefined;
+          summary.steps.push({
+            kind: 'hire',
+            playerId: player.id,
+            heroId: hiredHero?.id,
+            heroName: hiredHero?.name,
+            coord: { ...town.coord },
+            layer: town.coord.layer,
+            summary: `${player.name} hired ${hiredHero?.name ?? 'a hero'} at ${town.name}.`,
+            visibleToHuman: isCoordVisibleToAnyHuman(state, town.coord),
+          });
           break;
         }
       }
@@ -468,6 +514,8 @@ export function runAiTurn(
     battlesFought: 0,
     stepsMoved: 0,
     dugForGrail: false,
+    steps: [],
+    pausedForHumanCombat: false,
   };
 
   if (!player || player.eliminated) return summary;
@@ -481,7 +529,8 @@ export function runAiTurn(
     .filter((h): h is HeroState => Boolean(h && h.alive))
     .sort((a, b) => getArmyStrength(b.army, b) - getArmyStrength(a.army, a));
 
-  heroes.forEach((hero, heroIdx) => {
+  for (let heroIdx = 0; heroIdx < heroes.length; heroIdx++) {
+    const hero = heroes[heroIdx];
     const isPrimary = heroIdx === 0;
     let actionLoopGuard = 0;
 
@@ -519,12 +568,109 @@ export function runAiTurn(
         const pathRes = findPath(state, hero, cand.coord);
         if (!pathRes.reachable || pathRes.coords.length === 0) continue;
 
+        const prevCoord: MapCoord = { ...hero.coord };
+        const trailLenBefore = hero.recentTrail?.length ?? 0;
+        const minesBefore = new Set(player.mineIds);
+        const townsBefore = new Set(player.townIds);
+
         const moveRes = moveHeroAlongPath(state, hero.id, pathRes.coords);
         summary.stepsMoved += moveRes.stepsMoved;
 
+        // Capture actual traversed path for animated AI turn playback
+        const traversed: MapCoord[] =
+          hero.recentTrail && hero.recentTrail.length > trailLenBefore
+            ? [prevCoord, ...hero.recentTrail.slice(trailLenBefore).map((c) => ({ ...c }))]
+            : prevCoord.x !== hero.coord.x || prevCoord.y !== hero.coord.y || prevCoord.layer !== hero.coord.layer
+              ? [prevCoord, { ...hero.coord }]
+              : [];
+
+        if (traversed.length >= 2) {
+          const visible = traversed.some((c) => isCoordVisibleToAnyHuman(state, c));
+          summary.steps.push({
+            kind: 'move',
+            playerId: player.id,
+            heroId: hero.id,
+            heroName: hero.name,
+            path: traversed,
+            coord: { ...traversed[traversed.length - 1] },
+            layer: traversed[traversed.length - 1].layer,
+            summary: `${hero.name} marched across the realm.`,
+            visibleToHuman: visible,
+          });
+        }
+
+        // Record newly captured mines
+        for (const mineId of player.mineIds) {
+          if (!minesBefore.has(mineId)) {
+            const mineObj = state.map.objects[mineId];
+            if (mineObj) {
+              summary.steps.push({
+                kind: 'capture_mine',
+                playerId: player.id,
+                heroId: hero.id,
+                heroName: hero.name,
+                coord: { ...mineObj.coord },
+                layer: mineObj.coord.layer,
+                summary: `${hero.name} captured ${mineObj.name}!`,
+                visibleToHuman: isCoordVisibleToAnyHuman(state, mineObj.coord),
+              });
+            }
+          }
+        }
+
+        // Record newly captured towns (peaceful capture)
+        for (const townId of player.townIds) {
+          if (!townsBefore.has(townId)) {
+            const t = state.towns[townId];
+            if (t) {
+              summary.steps.push({
+                kind: 'capture_town',
+                playerId: player.id,
+                heroId: hero.id,
+                heroName: hero.name,
+                coord: { ...t.coord },
+                layer: t.coord.layer,
+                summary: `${hero.name} captured ${t.name}!`,
+                visibleToHuman: true,
+              });
+            }
+          }
+        }
+
         if (moveRes.combatStarted && state.combat) {
           summary.battlesFought++;
-          resolveActiveCombatAutomatically(state);
+          const defPlayer = state.combat.defenderPlayerId
+            ? getPlayerById(state, state.combat.defenderPlayerId)
+            : null;
+          if (defPlayer?.type === 'human') {
+            // Pause AI turn immediately so the human player defends interactively!
+            summary.pausedForHumanCombat = true;
+            summary.steps.push({
+              kind: 'combat_human',
+              playerId: player.id,
+              heroId: hero.id,
+              heroName: hero.name,
+              coord: { ...cand.coord },
+              layer: cand.coord.layer,
+              summary: `${hero.name} attacked ${defPlayer.name}!`,
+              visibleToHuman: true,
+            });
+            return summary;
+          }
+          const finish = resolveActiveCombatAutomatically(state);
+          if (finish?.capturedTownId && state.towns[finish.capturedTownId]) {
+            const ct = state.towns[finish.capturedTownId];
+            summary.steps.push({
+              kind: 'capture_town',
+              playerId: player.id,
+              heroId: hero.id,
+              heroName: hero.name,
+              coord: { ...ct.coord },
+              layer: ct.coord.layer,
+              summary: `${hero.name} conquered ${ct.name}!`,
+              visibleToHuman: true,
+            });
+          }
         }
 
         // If AI returned to town with the Grail, build it immediately!
@@ -542,7 +688,7 @@ export function runAiTurn(
 
       if (!moved) break;
     }
-  });
+  }
 
   // Final town check (e.g., if AI captured a new town or gathered gold/resources)
   runAiTownManagement(state, player, summary);

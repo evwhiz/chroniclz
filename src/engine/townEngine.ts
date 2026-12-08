@@ -948,6 +948,25 @@ export function refreshTavernForTown(state: GameState, town: TownState): void {
   town.tavernHeroTemplateIds = chosen;
 }
 
+export interface TavernHeroPreview {
+  template: HeroTemplate;
+  retainedHero: HeroState | null;
+  isRetreated: boolean;
+}
+
+export function getTavernHeroPreview(
+  state: GameState,
+  templateId: string,
+): TavernHeroPreview {
+  const template = findHeroTemplate(templateId) ?? getAllHeroTemplates()[0];
+  const retained = state.retreatedHeroes?.[templateId] ?? null;
+  return {
+    template,
+    retainedHero: retained,
+    isRetreated: retained !== null,
+  };
+}
+
 export function hireHeroAtTavern(
   state: GameState,
   townId: string,
@@ -983,9 +1002,11 @@ export function hireHeroAtTavern(
     return { ok: false, message: `Need ${TAVERN_HERO_COST} gold to hire a hero.`, sfx: 'error' };
   }
 
-  // Remove from global pool and town tavern
+  // Remove from global pool and all towns' taverns so hero cannot be hired twice
   state.heroPoolTemplateIds = state.heroPoolTemplateIds.filter((id) => id !== templateId);
-  town.tavernHeroTemplateIds = town.tavernHeroTemplateIds.filter((id) => id !== templateId);
+  for (const t of Object.values(state.towns)) {
+    t.tavernHeroTemplateIds = t.tavernHeroTemplateIds.filter((id) => id !== templateId);
+  }
 
   // Refill vacant tavern slot if pool has more heroes
   const nextPool = state.heroPoolTemplateIds.filter(
@@ -996,7 +1017,46 @@ export function hireHeroAtTavern(
     town.tavernHeroTemplateIds.push(replacement);
   }
 
-  const hero = spawnHeroFromTemplate(state, templateId, player.id, town.coord);
+  const retained = state.retreatedHeroes?.[templateId];
+  let hero: HeroState;
+
+  if (retained) {
+    // Restore full retreated HeroState (level, XP, stats, skills, spellbook, spells, artifacts, war machines)
+    const tpl = findHeroTemplate(templateId) ?? getAllHeroTemplates()[0];
+    const starterSlot = tpl.startingArmy[0] ?? {
+      creatureId: getDwellingCreatureForTown(tpl.faction, 1, false),
+      count: 8,
+    };
+    const freshCount = Math.min(10, Math.max(5, starterSlot.count));
+
+    hero = {
+      ...retained,
+      ownerId: player.id,
+      alive: true,
+      coord: { ...town.coord },
+      facing: 'right',
+      army: makeArmyFromSlots([{ creatureId: starterSlot.creatureId, count: freshCount }]),
+      inBoat: false,
+      boatObjectId: undefined,
+      garrisonedTownId: null,
+      visitingTownId: null,
+      plannedPath: [],
+      recentTrail: [{ ...town.coord }],
+    };
+    hero.maxMana = getHeroMaxMana(hero);
+    hero.mana = hero.maxMana;
+    hero.maxMovement = getHeroMaxMovement(state, hero);
+    hero.movement = hero.maxMovement;
+
+    state.heroes[hero.id] = hero;
+    if (!player.heroIds.includes(hero.id)) {
+      player.heroIds.push(hero.id);
+    }
+    delete state.retreatedHeroes![templateId];
+  } else {
+    hero = spawnHeroFromTemplate(state, templateId, player.id, town.coord);
+  }
+
   if (!town.visitingHeroId) {
     town.visitingHeroId = hero.id;
     hero.visitingTownId = town.id;
@@ -1010,14 +1070,16 @@ export function hireHeroAtTavern(
 
   addLogEntry(
     state,
-    `${player.name} hired ${hero.name} (${hero.title}) at ${town.name}'s Tavern.`,
+    retained
+      ? `${player.name} re-hired retreated hero ${hero.name} (Lv.${hero.level}) at ${town.name}'s Tavern!`
+      : `${player.name} hired ${hero.name} (${hero.title}) at ${town.name}'s Tavern.`,
     'hero',
     player.id,
   );
 
   return {
     ok: true,
-    message: `Hired ${hero.name}!`,
+    message: retained ? `Re-hired ${hero.name} (Lv.${hero.level})!` : `Hired ${hero.name}!`,
     sfx: 'recruit_unit',
   };
 }

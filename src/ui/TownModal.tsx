@@ -6,6 +6,9 @@ import {
   BookOpen,
   Building2,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   Hammer,
   Lock,
@@ -27,6 +30,8 @@ import {
   TAVERN_HERO_COST,
   WAR_MACHINE_COSTS,
   heroMeetsWisdomForSpell,
+  type ArtifactDefinition,
+  type ArtifactId,
   type BuildingDefinition,
   type BuildingId,
   type CreatureDefinition,
@@ -35,6 +40,8 @@ import {
   type HeroTemplate,
   type PlayerState,
   type ResourceType,
+  type SecondarySkillDefinition,
+  type SecondarySkillId,
   type SpellDefinition,
   type SpellId,
   type TownState,
@@ -48,6 +55,7 @@ import {
   formatNumber,
   formatWisdomShortBadge,
   getCostEntries,
+  getHeroEffectiveStats,
   getSpellMasteryForHero,
   humanizeId,
   type UiAssetResolver,
@@ -70,6 +78,12 @@ export type TownTabId =
   | 'shipyard'
   | 'transformer';
 
+export interface TavernHeroPreview {
+  template: HeroTemplate;
+  retainedHero: HeroState | null;
+  isRetreated: boolean;
+}
+
 export interface TownModalProps {
   town: TownState;
   player: PlayerState;
@@ -82,6 +96,9 @@ export interface TownModalProps {
   creaturesById: Record<CreatureId, CreatureDefinition>;
   spellsById: Record<SpellId, SpellDefinition>;
   heroTemplatesById: Record<string, HeroTemplate>;
+  skillsById?: Record<SecondarySkillId, SecondarySkillDefinition>;
+  artifactsById?: Record<ArtifactId, ArtifactDefinition>;
+  getTavernPreview?: (templateId: string) => TavernHeroPreview | null;
   marketplaceCount: number;
   getMarketRate?: (
     sell: ResourceType,
@@ -108,6 +125,10 @@ export interface TownModalProps {
   onBuildBoat: () => void;
   onTransformSkeletons: (location: 'garrison' | 'visiting', slotIndex: number) => void;
   onOpenVisitingHeroSheet?: () => void;
+  ownedTowns?: TownState[];
+  onSwitchTown?: (townId: string) => void;
+  onPrevTown?: () => void;
+  onNextTown?: () => void;
   onClose: () => void;
 }
 
@@ -145,6 +166,9 @@ export const TownModal: React.FC<TownModalProps> = ({
   creaturesById,
   spellsById,
   heroTemplatesById,
+  skillsById,
+  artifactsById,
+  getTavernPreview,
   marketplaceCount,
   getMarketRate,
   canBuildGrail,
@@ -164,6 +188,10 @@ export const TownModal: React.FC<TownModalProps> = ({
   onBuildBoat,
   onTransformSkeletons,
   onOpenVisitingHeroSheet,
+  ownedTowns,
+  onSwitchTown,
+  onPrevTown,
+  onNextTown,
   onClose,
 }) => {
   const [selectedArmyRef, setSelectedArmyRef] = useState<{
@@ -174,6 +202,10 @@ export const TownModal: React.FC<TownModalProps> = ({
   const [marketSell, setMarketSell] = useState<ResourceType>('gold');
   const [marketBuy, setMarketBuy] = useState<ResourceType>('wood');
   const [marketQty, setMarketQty] = useState<number>(1);
+  const [selectedTavernTplId, setSelectedTavernTplId] = useState<string | null>(
+    town.tavernHeroTemplateIds[0] ?? null,
+  );
+  const [townSwitcherOpen, setTownSwitcherOpen] = useState(false);
 
   const factionMeta = FACTION_META[town.faction];
   const builtSet = new Set(town.buildings);
@@ -327,6 +359,158 @@ export const TownModal: React.FC<TownModalProps> = ({
                 >
                   {town.name}
                 </h2>
+                {ownedTowns && ownedTowns.length > 1 && onSwitchTown && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <RichTooltip content="Previous Town (Hotkey: [ or ←)">
+                      <button
+                        type="button"
+                        className="hud-icon-btn"
+                        style={{ width: 22, height: 22, padding: 0 }}
+                        aria-label="Previous Town"
+                        onClick={() => {
+                          setTownSwitcherOpen(false);
+                          if (onPrevTown) {
+                            onPrevTown();
+                          } else {
+                            const idx = ownedTowns.findIndex((t) => t.id === town.id);
+                            const prev =
+                              ownedTowns[(idx - 1 + ownedTowns.length) % ownedTowns.length];
+                            if (prev) onSwitchTown(prev.id);
+                          }
+                        }}
+                      >
+                        <ChevronLeft size={13} />
+                      </button>
+                    </RichTooltip>
+                    <button
+                      type="button"
+                      className={`hud-icon-btn ${townSwitcherOpen ? 'active' : ''}`}
+                      style={{
+                        height: 22,
+                        padding: '0 6px',
+                        fontSize: '0.67rem',
+                        fontWeight: 700,
+                        gap: 3,
+                        color: 'var(--gold-bright)',
+                      }}
+                      aria-label="Switch Town"
+                      onClick={() => setTownSwitcherOpen((v) => !v)}
+                    >
+                      <span>
+                        {Math.max(1, ownedTowns.findIndex((t) => t.id === town.id) + 1)}/
+                        {ownedTowns.length}
+                      </span>
+                      <ChevronDown size={11} />
+                    </button>
+                    <RichTooltip content="Next Town (Hotkey: ] or → or T)">
+                      <button
+                        type="button"
+                        className="hud-icon-btn"
+                        style={{ width: 22, height: 22, padding: 0 }}
+                        aria-label="Next Town"
+                        onClick={() => {
+                          setTownSwitcherOpen(false);
+                          if (onNextTown) {
+                            onNextTown();
+                          } else {
+                            const idx = ownedTowns.findIndex((t) => t.id === town.id);
+                            const next = ownedTowns[(idx + 1) % ownedTowns.length];
+                            if (next) onSwitchTown(next.id);
+                          }
+                        }}
+                      >
+                        <ChevronRight size={13} />
+                      </button>
+                    </RichTooltip>
+
+                    {townSwitcherOpen && (
+                      <div
+                        className="hud-glass-strong"
+                        style={{
+                          position: 'absolute',
+                          top: 28,
+                          left: 0,
+                          minWidth: 218,
+                          padding: 6,
+                          borderRadius: 9,
+                          zIndex: 50,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 3,
+                          boxShadow: '0 12px 30px rgba(0,0,0,0.8)',
+                        }}
+                      >
+                        {ownedTowns.map((t) => {
+                          const isCurrent = t.id === town.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                setTownSwitcherOpen(false);
+                                if (!isCurrent) onSwitchTown(t.id);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                width: '100%',
+                                padding: '5px 8px',
+                                borderRadius: 6,
+                                border: isCurrent
+                                  ? '1px solid rgba(247, 220, 132, 0.55)'
+                                  : '1px solid transparent',
+                                background: isCurrent
+                                  ? 'rgba(212, 175, 55, 0.16)'
+                                  : 'transparent',
+                                color: isCurrent
+                                  ? 'var(--gold-bright)'
+                                  : 'var(--text-parchment)',
+                                fontSize: '0.74rem',
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <FactionCrestSvg faction={t.faction} size={18} />
+                              <span
+                                style={{
+                                  flex: 1,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  fontWeight: isCurrent ? 700 : 500,
+                                }}
+                              >
+                                {t.name}
+                              </span>
+                              <span
+                                title={t.builtToday ? 'Built today (1/1)' : 'Ready to build (0/1)'}
+                                style={{
+                                  width: 8,
+                                  height: 8,
+                                  borderRadius: '50%',
+                                  flexShrink: 0,
+                                  background: t.builtToday ? '#ef4444' : '#22c55e',
+                                  boxShadow: t.builtToday
+                                    ? '0 0 5px rgba(239,68,68,0.65)'
+                                    : '0 0 6px rgba(34,197,94,0.8)',
+                                }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <span
                   className="pill-badge"
                   style={{
@@ -1282,85 +1466,820 @@ export const TownModal: React.FC<TownModalProps> = ({
             </div>
           )}
 
-          {/* 6. TAVERN */}
+          {/* 6. TAVERN (Full Hero Dossier & Retreated Hero Showcase) */}
           {activeTab === 'tavern' && (
             <div>
               {!hasTavern ? (
                 <div style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 24 }}>
                   Construct a Tavern in the Build Tree to recruit Heroes.
                 </div>
+              ) : town.tavernHeroTemplateIds.length === 0 ? (
+                <div style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 24 }}>
+                  No heroes available in the Tavern this week.
+                </div>
               ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                    gap: 12,
-                  }}
-                >
-                  {town.tavernHeroTemplateIds.length === 0 ? (
-                    <div style={{ color: 'var(--text-muted)' }}>
-                      No heroes available in the Tavern this week.
-                    </div>
-                  ) : (
-                    town.tavernHeroTemplateIds.map((tplId) => {
+                (() => {
+                  const previews: TavernHeroPreview[] = town.tavernHeroTemplateIds
+                    .map((tplId) => {
+                      if (getTavernPreview) {
+                        const p = getTavernPreview(tplId);
+                        if (p) return p;
+                      }
                       const tpl = heroTemplatesById[tplId];
                       if (!tpl) return null;
-                      const blocked = Boolean(visitingHero && garrisonHero);
-                      const affordable = player.resources.gold >= TAVERN_HERO_COST;
-                      return (
-                        <div
-                          key={tplId}
-                          style={{
-                            padding: 12,
-                            borderRadius: 10,
-                            background: 'rgba(255,255,255,0.035)',
-                            border: '1px solid rgba(212, 175, 55, 0.24)',
-                            display: 'flex',
-                            gap: 12,
-                            alignItems: 'center',
-                          }}
-                        >
-                          <SafePortraitImg
-                            src={assets?.getHeroPortraitUrl?.(tpl.id, tpl.faction)}
-                            fallbackSrc={assets?.getHeroFallbackUrl?.(tpl.id, tpl.faction)}
-                            alt={tpl.name}
-                            size={54}
-                            accent={FACTION_META[tpl.faction].accentHex}
-                            rounded={8}
-                          />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <strong style={{ color: 'var(--text-parchment)' }}>
-                              {tpl.name}
-                            </strong>
-                            <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
-                              {humanizeId(tpl.heroClass)} · {tpl.specialty.label}
-                            </div>
-                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                              A:{tpl.startingStats.attack} D:{tpl.startingStats.defense} P:
-                              {tpl.startingStats.power} K:{tpl.startingStats.knowledge}
-                            </div>
-                          </div>
-                          <RichTooltip
-                            content={
-                              blocked
-                                ? 'Both town gate and garrison are occupied by heroes'
-                                : `Recruit ${tpl.name} for ${formatNumber(TAVERN_HERO_COST)} Gold`
-                            }
-                          >
-                            <button
-                              type="button"
-                              className="homm-btn homm-btn-primary"
-                              disabled={blocked || !affordable}
-                              onClick={() => onHireHero(tpl.id)}
-                            >
-                              Hire ({formatNumber(TAVERN_HERO_COST)}g)
-                            </button>
-                          </RichTooltip>
-                        </div>
-                      );
+                      return { template: tpl, retainedHero: null, isRetreated: false };
                     })
-                  )}
-                </div>
+                    .filter((p): p is TavernHeroPreview => Boolean(p));
+
+                  const activePreview =
+                    previews.find((p) => p.template.id === selectedTavernTplId) ??
+                    previews[0] ??
+                    null;
+                  const blocked = Boolean(visitingHero && garrisonHero);
+                  const affordable = player.resources.gold >= TAVERN_HERO_COST;
+
+                  return (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(280px, 340px) minmax(0, 1fr)',
+                        gap: 12,
+                        alignItems: 'start',
+                      }}
+                    >
+                      {/* Left Column: Selectable Tavern Hero Cards */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="hud-section-header" style={{ marginBottom: 0 }}>
+                          <span>Available Heroes ({previews.length})</span>
+                          <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                            Click to inspect
+                          </span>
+                        </div>
+                        {previews.map((preview) => {
+                          const { template: tpl, retainedHero, isRetreated } = preview;
+                          const isSelected = activePreview?.template.id === tpl.id;
+                          const accent = FACTION_META[tpl.faction].accentHex;
+                          const level = retainedHero?.level ?? 1;
+                          const stats = retainedHero
+                            ? getHeroEffectiveStats(retainedHero, artifactsById).total
+                            : tpl.startingStats;
+                          const skills = retainedHero?.secondarySkills ?? tpl.startingSkills;
+                          const hasSpellbook = retainedHero
+                            ? retainedHero.hasSpellbook
+                            : tpl.startingSpells.length > 0;
+                          const spellCount = retainedHero
+                            ? retainedHero.spellbook.length
+                            : tpl.startingSpells.length;
+
+                          return (
+                            <div
+                              key={tpl.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setSelectedTavernTplId(tpl.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedTavernTplId(tpl.id);
+                                }
+                              }}
+                              style={{
+                                padding: '10px 11px',
+                                borderRadius: 10,
+                                cursor: 'pointer',
+                                background: isSelected
+                                  ? 'linear-gradient(135deg, rgba(212, 175, 55, 0.16), rgba(15, 23, 42, 0.72))'
+                                  : isRetreated
+                                    ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.11), rgba(255,255,255,0.03))'
+                                    : 'rgba(255,255,255,0.035)',
+                                border: `1px solid ${
+                                  isSelected
+                                    ? 'rgba(247, 220, 132, 0.75)'
+                                    : isRetreated
+                                      ? 'rgba(251, 191, 36, 0.45)'
+                                      : 'rgba(212, 175, 55, 0.22)'
+                                }`,
+                                boxShadow: isSelected
+                                  ? '0 0 14px rgba(212, 175, 55, 0.18)'
+                                  : 'none',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 8,
+                              }}
+                            >
+                              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                                <SafePortraitImg
+                                  src={assets?.getHeroPortraitUrl?.(tpl.id, tpl.faction)}
+                                  fallbackSrc={assets?.getHeroFallbackUrl?.(tpl.id, tpl.faction)}
+                                  alt={tpl.name}
+                                  size={54}
+                                  accent={isRetreated ? '#fbbf24' : accent}
+                                  rounded={8}
+                                />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <strong
+                                      className="font-display"
+                                      style={{ color: 'var(--gold-bright)', fontSize: '0.88rem' }}
+                                    >
+                                      {tpl.name}
+                                    </strong>
+                                    <span
+                                      className="pill-badge"
+                                      style={{
+                                        background: 'rgba(255,255,255,0.08)',
+                                        color: 'var(--text-parchment)',
+                                      }}
+                                    >
+                                      Lv.{level}
+                                    </span>
+                                    {isRetreated && (
+                                      <span
+                                        className="pill-badge"
+                                        style={{
+                                          background: 'rgba(245, 158, 11, 0.24)',
+                                          border: '1px solid rgba(251, 191, 36, 0.65)',
+                                          color: '#fde68a',
+                                          boxShadow: '0 0 8px rgba(245, 158, 11, 0.35)',
+                                        }}
+                                      >
+                                        ★ Retreated Hero
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '0.71rem',
+                                      color: 'var(--text-secondary)',
+                                      marginTop: 1,
+                                    }}
+                                  >
+                                    {tpl.title} · {humanizeId(tpl.heroClass)}
+                                  </div>
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 8,
+                                      fontSize: '0.7rem',
+                                      color: 'var(--text-primary)',
+                                      marginTop: 3,
+                                    }}
+                                  >
+                                    <span>A:{stats.attack}</span>
+                                    <span>D:{stats.defense}</span>
+                                    <span>P:{stats.power}</span>
+                                    <span>K:{stats.knowledge}</span>
+                                    <span style={{ color: hasSpellbook ? '#93c5fd' : 'var(--text-muted)' }}>
+                                      · {hasSpellbook ? `${spellCount} Spells` : 'No Book'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    flexWrap: 'wrap',
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  {skills.slice(0, 3).map((sk) => (
+                                    <span
+                                      key={sk.skillId}
+                                      className="pill-badge"
+                                      style={{
+                                        background:
+                                          sk.skillId === 'wisdom'
+                                            ? 'rgba(59, 130, 246, 0.18)'
+                                            : 'rgba(255,255,255,0.06)',
+                                        border:
+                                          sk.skillId === 'wisdom'
+                                            ? '1px solid rgba(96, 165, 250, 0.45)'
+                                            : '1px solid rgba(255,255,255,0.1)',
+                                        color:
+                                          sk.skillId === 'wisdom'
+                                            ? '#bfdbfe'
+                                            : 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      {humanizeId(sk.level).slice(0, 3)}.{' '}
+                                      {skillsById?.[sk.skillId]?.name ?? humanizeId(sk.skillId)}
+                                    </span>
+                                  ))}
+                                  {skills.length > 3 && (
+                                    <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
+                                      +{skills.length - 3}
+                                    </span>
+                                  )}
+                                </div>
+                                <RichTooltip
+                                  content={
+                                    blocked
+                                      ? 'Both town gate and garrison are occupied by heroes'
+                                      : !affordable
+                                        ? `Requires ${formatNumber(TAVERN_HERO_COST)} Gold`
+                                        : isRetreated
+                                          ? `Re-hire returning hero ${tpl.name} (keeps Level, Skills, Spells & Artifacts) for ${formatNumber(TAVERN_HERO_COST)} Gold`
+                                          : `Recruit ${tpl.name} for ${formatNumber(TAVERN_HERO_COST)} Gold`
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    className="homm-btn homm-btn-primary"
+                                    style={{ padding: '5px 11px', fontSize: '0.72rem', flexShrink: 0 }}
+                                    disabled={blocked || !affordable}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onHireHero(tpl.id);
+                                    }}
+                                  >
+                                    {isRetreated ? 'Re-Hire' : 'Hire'} ({formatNumber(TAVERN_HERO_COST)}g)
+                                  </button>
+                                </RichTooltip>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Right Column: Live Hero Dossier & Retreated Showcase */}
+                      {activePreview &&
+                        (() => {
+                          const { template: tpl, retainedHero, isRetreated } = activePreview;
+                          const accent = FACTION_META[tpl.faction].accentHex;
+                          const level = retainedHero?.level ?? 1;
+                          const effective = retainedHero
+                            ? getHeroEffectiveStats(retainedHero, artifactsById)
+                            : null;
+                          const stats = effective ? effective.total : tpl.startingStats;
+                          const skills = retainedHero?.secondarySkills ?? tpl.startingSkills;
+                          const hasSpellbook = retainedHero
+                            ? retainedHero.hasSpellbook
+                            : tpl.startingSpells.length > 0;
+                          const knownSpells = retainedHero
+                            ? retainedHero.spellbook
+                            : tpl.startingSpells;
+                          const armySlots = tpl.startingArmy;
+                          const retainedArtifactIds: ArtifactId[] = retainedHero
+                            ? [
+                                ...Object.values(retainedHero.equipment).filter(
+                                  (id): id is ArtifactId => Boolean(id),
+                                ),
+                                ...retainedHero.backpack,
+                              ]
+                            : [];
+
+                          return (
+                            <div
+                              style={{
+                                padding: '12px 14px',
+                                borderRadius: 10,
+                                background:
+                                  'linear-gradient(180deg, rgba(16, 20, 34, 0.88), rgba(10, 13, 24, 0.94))',
+                                border: `1px solid ${
+                                  isRetreated
+                                    ? 'rgba(251, 191, 36, 0.5)'
+                                    : 'rgba(212, 175, 55, 0.3)'
+                                }`,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
+                              }}
+                            >
+                              {/* Dossier Header */}
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  justifyContent: 'space-between',
+                                  gap: 12,
+                                }}
+                              >
+                                <div style={{ display: 'flex', gap: 11, alignItems: 'center', minWidth: 0 }}>
+                                  <SafePortraitImg
+                                    src={assets?.getHeroPortraitUrl?.(tpl.id, tpl.faction)}
+                                    fallbackSrc={assets?.getHeroFallbackUrl?.(tpl.id, tpl.faction)}
+                                    alt={tpl.name}
+                                    size={64}
+                                    accent={isRetreated ? '#fbbf24' : accent}
+                                    rounded={9}
+                                  />
+                                  <div style={{ minWidth: 0 }}>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 7,
+                                        flexWrap: 'wrap',
+                                      }}
+                                    >
+                                      <h3
+                                        className="font-display"
+                                        style={{
+                                          margin: 0,
+                                          fontSize: '1.02rem',
+                                          color: 'var(--gold-bright)',
+                                        }}
+                                      >
+                                        {tpl.name}
+                                      </h3>
+                                      <span
+                                        className="pill-badge"
+                                        style={{
+                                          background: 'rgba(212, 175, 55, 0.16)',
+                                          color: 'var(--gold-bright)',
+                                        }}
+                                      >
+                                        Lv.{level} {humanizeId(tpl.heroClass)}
+                                      </span>
+                                      {isRetreated && (
+                                        <span
+                                          className="pill-badge"
+                                          style={{
+                                            background: 'rgba(245, 158, 11, 0.24)',
+                                            border: '1px solid rgba(251, 191, 36, 0.7)',
+                                            color: '#fde68a',
+                                            boxShadow: '0 0 10px rgba(245, 158, 11, 0.38)',
+                                          }}
+                                        >
+                                          ★ Retreated Hero · Retained Progress
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: '0.74rem',
+                                        color: 'var(--text-secondary)',
+                                        marginTop: 2,
+                                      }}
+                                    >
+                                      {tpl.title} · {FACTION_META[tpl.faction].name}
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: '0.72rem',
+                                        color: '#fde68a',
+                                        marginTop: 3,
+                                      }}
+                                    >
+                                      <strong>Specialty — {tpl.specialty.label}:</strong>{' '}
+                                      <span style={{ color: 'var(--text-parchment)' }}>
+                                        {tpl.specialty.description}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Primary Stats 4-Pill Strip */}
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(4, 46px)',
+                                    gap: 5,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {(
+                                    [
+                                      ['ATK', stats.attack, '#fca5a5'],
+                                      ['DEF', stats.defense, '#93c5fd'],
+                                      ['POW', stats.power, '#d8b4fe'],
+                                      ['KNW', stats.knowledge, '#86efac'],
+                                    ] as const
+                                  ).map(([lbl, val, col]) => (
+                                    <div
+                                      key={lbl}
+                                      style={{
+                                        padding: '5px 4px',
+                                        borderRadius: 7,
+                                        background: 'rgba(255,255,255,0.04)',
+                                        border: '1px solid rgba(212, 175, 55, 0.2)',
+                                        textAlign: 'center',
+                                      }}
+                                    >
+                                      <div style={{ fontSize: '0.58rem', color: 'var(--text-muted)' }}>
+                                        {lbl}
+                                      </div>
+                                      <div
+                                        className="font-display"
+                                        style={{ fontSize: '0.92rem', fontWeight: 700, color: col }}
+                                      >
+                                        {val}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Skills + Spellbook Row */}
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: '1.25fr 1fr',
+                                  gap: 10,
+                                }}
+                              >
+                                {/* Secondary Skills with Illustrated Icons */}
+                                <div
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    background: 'rgba(255,255,255,0.03)',
+                                    border: '1px solid rgba(255,255,255,0.08)',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: '0.66rem',
+                                      textTransform: 'uppercase',
+                                      letterSpacing: '0.07em',
+                                      color: 'var(--gold-primary)',
+                                      marginBottom: 6,
+                                    }}
+                                  >
+                                    {isRetreated ? 'Retained Secondary Skills' : 'Starting Secondary Skills'} ({skills.length})
+                                  </div>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                    {skills.map((sk) => {
+                                      const def = skillsById?.[sk.skillId];
+                                      return (
+                                        <RichTooltip
+                                          key={sk.skillId}
+                                          content={
+                                            <div style={{ maxWidth: 230 }}>
+                                              <strong style={{ color: 'var(--gold-bright)' }}>
+                                                {humanizeId(sk.level)} {def?.name ?? humanizeId(sk.skillId)}
+                                              </strong>
+                                              {def?.descriptions?.[sk.level] && (
+                                                <div
+                                                  style={{
+                                                    fontSize: '0.72rem',
+                                                    color: 'var(--text-secondary)',
+                                                    marginTop: 3,
+                                                  }}
+                                                >
+                                                  {def.descriptions[sk.level]}
+                                                </div>
+                                              )}
+                                            </div>
+                                          }
+                                        >
+                                          <div
+                                            style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: 6,
+                                              padding: '4px 7px',
+                                              borderRadius: 7,
+                                              background:
+                                                sk.skillId === 'wisdom'
+                                                  ? 'rgba(59, 130, 246, 0.14)'
+                                                  : 'rgba(255,255,255,0.04)',
+                                              border:
+                                                sk.skillId === 'wisdom'
+                                                  ? '1px solid rgba(96, 165, 250, 0.45)'
+                                                  : '1px solid rgba(212, 175, 55, 0.2)',
+                                            }}
+                                          >
+                                            <SafePortraitImg
+                                              src={assets?.getSecondarySkillIconUrl?.(sk.skillId, sk.level)}
+                                              alt={def?.name ?? sk.skillId}
+                                              size={28}
+                                              accent={sk.skillId === 'wisdom' ? '#60a5fa' : '#d4af37'}
+                                              rounded={5}
+                                            />
+                                            <div style={{ lineHeight: 1.15 }}>
+                                              <div
+                                                style={{
+                                                  fontSize: '0.71rem',
+                                                  fontWeight: 600,
+                                                  color: 'var(--text-parchment)',
+                                                }}
+                                              >
+                                                {def?.name ?? humanizeId(sk.skillId)}
+                                              </div>
+                                              <div style={{ fontSize: '0.62rem', color: 'var(--gold-primary)' }}>
+                                                {humanizeId(sk.level)}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        </RichTooltip>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Spellbook & Known Spells */}
+                                <div
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    background: 'rgba(255,255,255,0.03)',
+                                    border: '1px solid rgba(255,255,255,0.08)',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      marginBottom: 6,
+                                    }}
+                                  >
+                                    <span
+                                      style={{
+                                        fontSize: '0.66rem',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.07em',
+                                        color: 'var(--gold-primary)',
+                                      }}
+                                    >
+                                      Spellbook &amp; Spells
+                                    </span>
+                                    <span
+                                      className="pill-badge"
+                                      style={{
+                                        background: hasSpellbook
+                                          ? 'rgba(59, 130, 246, 0.18)'
+                                          : 'rgba(148, 163, 184, 0.14)',
+                                        color: hasSpellbook ? '#93c5fd' : 'var(--text-muted)',
+                                      }}
+                                    >
+                                      <BookOpen size={10} />
+                                      {hasSpellbook
+                                        ? `${knownSpells.length} Known`
+                                        : 'No Spellbook'}
+                                    </span>
+                                  </div>
+                                  {knownSpells.length === 0 ? (
+                                    <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                                      {hasSpellbook
+                                        ? 'Carries an empty Spellbook ready to copy Mage Guild spells.'
+                                        : 'Begins without a Spellbook (can buy one for 500g at a Mage Guild).'}
+                                    </div>
+                                  ) : (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                      {knownSpells.slice(0, 8).map((spId) => {
+                                        const sp = spellsById[spId];
+                                        if (!sp) return null;
+                                        return (
+                                          <RichTooltip
+                                            key={spId}
+                                            content={
+                                              <SpellTooltipBody
+                                                spell={sp}
+                                                hero={retainedHero}
+                                                assets={assets}
+                                              />
+                                            }
+                                          >
+                                            <div
+                                              style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 4,
+                                                padding: '2px 6px',
+                                                borderRadius: 6,
+                                                background: 'rgba(59, 130, 246, 0.12)',
+                                                border: '1px solid rgba(96, 165, 250, 0.3)',
+                                                fontSize: '0.68rem',
+                                                color: '#dbeafe',
+                                              }}
+                                            >
+                                              <SafePortraitImg
+                                                src={assets?.getSpellIconUrl?.(sp.id)}
+                                                alt={sp.name}
+                                                size={18}
+                                                accent={SPELL_SCHOOL_META[sp.school].color}
+                                                rounded={3}
+                                              />
+                                              <span>{sp.name}</span>
+                                            </div>
+                                          </RichTooltip>
+                                        );
+                                      })}
+                                      {knownSpells.length > 8 && (
+                                        <span
+                                          style={{
+                                            fontSize: '0.68rem',
+                                            color: '#93c5fd',
+                                            alignSelf: 'center',
+                                          }}
+                                        >
+                                          +{knownSpells.length - 8} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Starting / Fresh Army & Retained Artifacts Row */}
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns:
+                                    retainedArtifactIds.length > 0 ? '1fr 1fr' : '1fr',
+                                  gap: 10,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    background: 'rgba(255,255,255,0.03)',
+                                    border: '1px solid rgba(255,255,255,0.08)',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: '0.66rem',
+                                      textTransform: 'uppercase',
+                                      letterSpacing: '0.07em',
+                                      color: 'var(--gold-primary)',
+                                      marginBottom: 6,
+                                    }}
+                                  >
+                                    {isRetreated ? 'Fresh Recruiting Army' : 'Starting Army'}
+                                  </div>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                                    {armySlots.map((slot, idx) => {
+                                      const cr = creaturesById[slot.creatureId];
+                                      if (!cr) return null;
+                                      return (
+                                        <RichTooltip
+                                          key={`${slot.creatureId}-${idx}`}
+                                          content={
+                                            <CreatureTooltipBody
+                                              creature={cr}
+                                              count={slot.count}
+                                              assets={assets}
+                                            />
+                                          }
+                                        >
+                                          <div
+                                            style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: 7,
+                                              padding: '4px 8px',
+                                              borderRadius: 7,
+                                              background: 'rgba(255,255,255,0.04)',
+                                              border: '1px solid rgba(212, 175, 55, 0.22)',
+                                            }}
+                                          >
+                                            <SafePortraitImg
+                                              src={assets?.getCreaturePortraitUrl?.(cr.id)}
+                                              fallbackSrc={assets?.getCreatureFallbackUrl?.(cr.id)}
+                                              alt={cr.name}
+                                              size={32}
+                                              accent={accent}
+                                              rounded={6}
+                                            />
+                                            <div>
+                                              <div
+                                                style={{
+                                                  fontSize: '0.72rem',
+                                                  fontWeight: 600,
+                                                  color: 'var(--text-parchment)',
+                                                }}
+                                              >
+                                                {cr.name}
+                                              </div>
+                                              <div
+                                                style={{
+                                                  fontSize: '0.67rem',
+                                                  color: 'var(--gold-bright)',
+                                                  fontWeight: 700,
+                                                }}
+                                              >
+                                                ×{slot.count}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        </RichTooltip>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {retainedArtifactIds.length > 0 && (
+                                  <div
+                                    style={{
+                                      padding: '8px 10px',
+                                      borderRadius: 8,
+                                      background: 'rgba(245, 158, 11, 0.06)',
+                                      border: '1px solid rgba(251, 191, 36, 0.28)',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        fontSize: '0.66rem',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.07em',
+                                        color: '#fde68a',
+                                        marginBottom: 6,
+                                      }}
+                                    >
+                                      Retained Artifacts ({retainedArtifactIds.length})
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                      {retainedArtifactIds.map((artId, idx) => {
+                                        const art = artifactsById?.[artId];
+                                        return (
+                                          <RichTooltip
+                                            key={`${artId}-${idx}`}
+                                            content={
+                                              <div style={{ maxWidth: 235 }}>
+                                                <strong style={{ color: 'var(--gold-bright)' }}>
+                                                  {art?.name ?? humanizeId(artId)}
+                                                </strong>
+                                                {art && (
+                                                  <>
+                                                    <div
+                                                      style={{
+                                                        fontSize: '0.67rem',
+                                                        color: '#fde68a',
+                                                        textTransform: 'uppercase',
+                                                        marginTop: 1,
+                                                      }}
+                                                    >
+                                                      {art.rarity} · {humanizeId(art.slotType)}
+                                                    </div>
+                                                    <div
+                                                      style={{
+                                                        fontSize: '0.72rem',
+                                                        color: 'var(--text-secondary)',
+                                                        marginTop: 3,
+                                                      }}
+                                                    >
+                                                      {art.description}
+                                                    </div>
+                                                  </>
+                                                )}
+                                              </div>
+                                            }
+                                          >
+                                            <span
+                                              className="pill-badge"
+                                              style={{
+                                                background: 'rgba(245, 158, 11, 0.16)',
+                                                border: '1px solid rgba(251, 191, 36, 0.45)',
+                                                color: '#fef3c7',
+                                                fontSize: '0.68rem',
+                                              }}
+                                            >
+                                              <Sparkles size={10} color="#fbbf24" />
+                                              {art?.name ?? humanizeId(artId)}
+                                            </span>
+                                          </RichTooltip>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Hero Biography */}
+                              <div
+                                className="font-serif"
+                                style={{
+                                  fontSize: '0.78rem',
+                                  lineHeight: 1.45,
+                                  color: 'var(--text-secondary)',
+                                  padding: '6px 10px',
+                                  borderRadius: 7,
+                                  background: 'rgba(0,0,0,0.22)',
+                                  borderLeft: `2px solid ${accent}`,
+                                  fontStyle: 'italic',
+                                }}
+                              >
+                                &ldquo;{tpl.biography}&rdquo;
+                              </div>
+                            </div>
+                          );
+                        })()}
+                    </div>
+                  );
+                })()
               )}
             </div>
           )}

@@ -134,7 +134,7 @@ export class AdventureCanvasController {
   private readonly fogPool: Sprite[] = [];
   private readonly objectSprites = new Map<
     string,
-    { sprite: Sprite; shadow: Sprite; flag?: Sprite }
+    { sprite: Sprite; shadow: Sprite; flag?: Sprite; fortGraphic?: Graphics }
   >();
   private readonly heroSprites = new Map<
     string,
@@ -1047,8 +1047,121 @@ export class AdventureCanvasController {
     }
   }
 
-  private getObjectVisualSize(type: string, isIllustrated: boolean): { w: number; h: number } {
-    if (type === 'town') return isIllustrated ? { w: 164, h: 164 } : { w: 156, h: 124 };
+  private getTownProgressionTier(town: GameState['towns'][string]): 0 | 1 | 2 | 3 {
+    const b = new Set(town.buildings);
+    if (b.has('capitol') || b.has('castle') || town.hasGrail) return 3;
+    if (b.has('city_hall') || b.has('citadel')) return 2;
+    if (b.has('town_hall') || b.has('fort')) return 1;
+    return 0;
+  }
+
+  private drawTownFortificationOverlay(
+    g: Graphics,
+    town: GameState['towns'][string],
+    tier: 0 | 1 | 2 | 3,
+    wx: number,
+    wy: number,
+    w: number,
+    h: number,
+  ): void {
+    g.clear();
+    const isNecro = town.faction === 'necropolis';
+    const wallFill = isNecro ? 0x262133 : 0xd6cfc0;
+    const wallDark = isNecro ? 0x161221 : 0x8f8574;
+    const ink = 0x0c0912;
+    const accent = isNecro ? 0x34d399 : 0xfacc15;
+    const spire = isNecro ? 0x581c87 : 0x1d4ed8;
+
+    // Tier 0: Village Hall — subtle warm/spectral hearth glow only
+    if (tier === 0) {
+      g.ellipse(wx, wy - h * 0.12, w * 0.36, 12).fill({ color: accent, alpha: 0.14 });
+      return;
+    }
+
+    const wallHalfW = tier === 3 ? 66 : tier === 2 ? 56 : 46;
+    const wallY = wy - 10;
+    const wallH = tier === 3 ? 20 : tier === 2 ? 16 : 13;
+
+    // Tier 1+: Hand-inked outer curtain wall + 2 front corner watchtowers
+    g.roundRect(wx - wallHalfW, wallY - wallH, wallHalfW * 2, wallH, 3)
+      .fill({ color: wallFill })
+      .stroke({ width: 1.8, color: ink });
+
+    // Gatehouse arch in center of front wall
+    g.roundRect(wx - 11, wallY - wallH + 2, 22, wallH - 2, 6)
+      .fill({ color: 0x0e0b16 })
+      .stroke({ width: 1.5, color: accent });
+
+    // Front corner watchtowers
+    for (const dir of [-1, 1]) {
+      const tx = wx + dir * wallHalfW;
+      const th = tier === 3 ? 34 : tier === 2 ? 28 : 22;
+      g.rect(tx - 8, wallY - th, 16, th)
+        .fill({ color: wallDark })
+        .stroke({ width: 1.8, color: ink });
+      g.poly([tx - 10, wallY - th, tx, wallY - th - 12, tx + 10, wallY - th])
+        .fill({ color: spire })
+        .stroke({ width: 1.6, color: ink });
+      g.circle(tx, wallY - th + 8, 2.3).fill({ color: accent });
+    }
+
+    // Tier 2+: Inner battlements, taller flanking keep towers & glowing braziers
+    if (tier >= 2) {
+      for (let bx = -wallHalfW + 12; bx <= wallHalfW - 16; bx += 14) {
+        if (Math.abs(bx) < 12) continue;
+        g.rect(wx + bx, wallY - wallH - 5, 7, 5)
+          .fill({ color: wallFill })
+          .stroke({ width: 1.2, color: ink });
+      }
+      for (const dir of [-1, 1]) {
+        const kx = wx + dir * (wallHalfW * 0.56);
+        const kh = tier === 3 ? 48 : 38;
+        g.rect(kx - 7, wallY - kh, 14, kh - wallH + 4)
+          .fill({ color: wallFill })
+          .stroke({ width: 1.6, color: ink });
+        g.poly([kx - 9, wallY - kh, kx, wallY - kh - 14, kx + 9, wallY - kh])
+          .fill({ color: spire })
+          .stroke({ width: 1.5, color: ink });
+        // Glowing flank brazier
+        g.circle(wx + dir * 18, wallY - wallH - 2, 3.6).fill({ color: accent, alpha: 0.92 });
+      }
+    }
+
+    // Tier 3: Monumental Capitol / Castle gilded spires + radiant aura (+ Grail beacon!)
+    if (tier >= 3) {
+      g.ellipse(wx, wy - h * 0.35, wallHalfW * 1.15, 28).fill({
+        color: accent,
+        alpha: town.hasGrail ? 0.24 : 0.14,
+      });
+      // Grand rear gilded/spectral cathedral spire tips
+      for (const dir of [-1, 1]) {
+        const sx = wx + dir * 24;
+        g.poly([sx - 6, wy - h * 0.62, sx, wy - h * 0.86, sx + 6, wy - h * 0.62])
+          .fill({ color: accent })
+          .stroke({ width: 1.4, color: ink });
+      }
+      if (town.hasGrail) {
+        // Shimmering Grail beacon rising above the citadel
+        g.poly([wx - 6, wy - h * 0.72, wx, wy - h * 1.04, wx + 6, wy - h * 0.72])
+          .fill({ color: 0xffffff, alpha: 0.88 })
+          .stroke({ width: 1.8, color: accent });
+        g.circle(wx, wy - h * 0.92, 10).fill({ color: accent, alpha: 0.5 });
+      }
+    }
+  }
+
+  private getObjectVisualSize(
+    type: string,
+    isIllustrated: boolean,
+    town?: GameState['towns'][string],
+  ): { w: number; h: number } {
+    if (type === 'town') {
+      const tier = town ? this.getTownProgressionTier(town) : 1;
+      const scaleMult = tier === 3 ? 1.95 : tier === 2 ? 1.68 : tier === 1 ? 1.42 : 1.15;
+      const base = isIllustrated ? 104 : 100;
+      const dim = Math.round(base * scaleMult);
+      return isIllustrated ? { w: dim, h: dim } : { w: dim, h: Math.round(dim * 0.8) };
+    }
     if (type === 'dragon_utopia' || type === 'creature_bank' || type === 'shipyard') {
       return { w: 112, h: 112 };
     }
@@ -1131,7 +1244,7 @@ export class AdventureCanvasController {
         entry.sprite.texture = tex;
       }
 
-      const { w, h } = this.getObjectVisualSize(obj.type, isIllustrated);
+      const { w, h } = this.getObjectVisualSize(obj.type, isIllustrated, town);
       const wx = (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
       const wy = (obj.coord.y + 0.92) * ADVENTURE_TILE_SIZE;
 
@@ -1146,6 +1259,21 @@ export class AdventureCanvasController {
       entry.shadow.height = h * 0.24;
       entry.shadow.alpha = fog === 1 ? 0.35 : 0.62;
 
+      // Progressive Town Fortifications (Village -> Town/Fort -> City/Citadel -> Capitol/Castle + Grail)
+      if (obj.type === 'town' && town) {
+        const tier = this.getTownProgressionTier(town);
+        if (!entry.fortGraphic) {
+          entry.fortGraphic = new Graphics();
+          this.objectLayer.addChild(entry.fortGraphic);
+        }
+        entry.fortGraphic.visible = true;
+        entry.fortGraphic.zIndex = entry.sprite.zIndex + 1;
+        entry.fortGraphic.alpha = entry.sprite.alpha;
+        this.drawTownFortificationOverlay(entry.fortGraphic, town, tier, wx, wy, w, h);
+      } else if (entry.fortGraphic) {
+        entry.fortGraphic.visible = false;
+      }
+
       // Waving player pennant flag on owned illustrated landmarks (towns, mines, dwellings, shipyards)
       const showFlag = Boolean(ownerColor && isIllustrated);
       if (showFlag && ownerColor) {
@@ -1157,9 +1285,10 @@ export class AdventureCanvasController {
         } else {
           entry.flag.texture = flagTex;
         }
+        const townTier = town ? this.getTownProgressionTier(town) : 1;
         entry.flag.visible = true;
-        entry.flag.width = obj.type === 'town' ? 32 : 24;
-        entry.flag.height = obj.type === 'town' ? 36 : 28;
+        entry.flag.width = obj.type === 'town' ? 28 + townTier * 4 : 24;
+        entry.flag.height = obj.type === 'town' ? 32 + townTier * 5 : 28;
         entry.flag.position.set(
           wx + w * 0.24,
           wy - (obj.type === 'town' ? h * 0.62 : h * 0.54),
@@ -1176,6 +1305,7 @@ export class AdventureCanvasController {
         entry.sprite.destroy();
         entry.shadow.destroy();
         entry.flag?.destroy();
+        entry.fortGraphic?.destroy();
         this.objectSprites.delete(id);
       }
     }
@@ -1436,9 +1566,11 @@ export class AdventureCanvasController {
       }
       if (visiblePts.length < 2) continue;
 
-      const isNecro = hero.faction === 'necropolis';
-      const primaryMist = isNecro ? 0x34d399 : 0x60a5fa;
-      const secondaryMist = isNecro ? 0x38bdf8 : 0xfde047;
+      // Player-colored mystical riding fog mist (Red/Blue/Tan/Green/Orange/Purple/Teal/Pink)
+      const ownerColor = this.getPlayerColor(hero.ownerId) ?? 'blue';
+      const playerPalette = PLAYER_COLOR_HEX[ownerColor] ?? PLAYER_COLOR_HEX.blue;
+      const primaryMist = playerPalette.num;
+      const secondaryMist = parseInt(playerPalette.light.replace('#', ''), 16) || primaryMist;
 
       // Layered translucent mist ribbon fading smoothly from tail (0.06) to hero (0.40)
       const ribbon = new Graphics();

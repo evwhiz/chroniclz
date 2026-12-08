@@ -56,6 +56,7 @@ import {
   computePlayerDailyIncome,
   formatNumber,
   getMonsterQuantityTier,
+  getTownTierSummary,
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
@@ -1556,30 +1557,51 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           </div>
         </div>
       ) : data.town ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FactionCrestSvg faction={data.town.faction} size={22} />
-            <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-              {data.town.name}
-            </strong>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-            {FACTION_META[data.town.faction].name} Town · Owner:{' '}
-            <strong style={{ color: data.owner ? PLAYER_COLOR_HEX[data.owner.color].light : '#cbd5e1' }}>
-              {data.owner?.name ?? 'Neutral'}
-            </strong>
-          </div>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-primary)' }}>
-            Fortification:{' '}
-            {data.town.buildings.includes('castle')
-              ? 'Castle'
-              : data.town.buildings.includes('citadel')
-                ? 'Citadel'
-                : data.town.buildings.includes('fort')
-                  ? 'Fort'
-                  : 'Unfortified'}
-          </div>
-        </div>
+        (() => {
+          const tier = getTownTierSummary(data.town);
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FactionCrestSvg faction={data.town.faction} size={22} />
+                <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                  {data.town.name}
+                </strong>
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                {FACTION_META[data.town.faction].name} Town · Owner:{' '}
+                <strong style={{ color: data.owner ? PLAYER_COLOR_HEX[data.owner.color].light : '#cbd5e1' }}>
+                  {data.owner?.name ?? 'Neutral'}
+                </strong>
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                  fontSize: '0.73rem',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span>
+                  {tier.hallLabel} · {tier.fortLabel}
+                </span>
+                {tier.hasGrail && (
+                  <span
+                    className="pill-badge"
+                    style={{
+                      background: 'rgba(247, 220, 132, 0.18)',
+                      border: '1px solid rgba(247, 220, 132, 0.5)',
+                      color: '#fde68a',
+                    }}
+                  >
+                    ★ Grail Monument
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })()
       ) : data.object ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
           <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>

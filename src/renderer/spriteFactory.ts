@@ -4271,34 +4271,35 @@ function renderOrganicRoadTile(
   }
 
   // Build organic irregular spline stroke helper for connected road segments
+  // Extend 8px beyond connected tile edges so round caps never pinch at tile seams!
   const traceOrganicRoad = (jitterAmp: number) => {
     ctx.beginPath();
     const j = () => (rng() - 0.5) * jitterAmp;
     if (hasN) {
       ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C * 0.5, C, 0);
+      ctx.quadraticCurveTo(C + j(), C * 0.5, C, -8);
     }
     if (hasE) {
       ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + C * 0.5, C + j(), S, C);
+      ctx.quadraticCurveTo(C + C * 0.5, C + j(), S + 8, C);
     }
     if (hasS) {
       ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C + C * 0.5, C, S);
+      ctx.quadraticCurveTo(C + j(), C + C * 0.5, C, S + 8);
     }
     if (hasW) {
       ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C * 0.5, C + j(), 0, C);
+      ctx.quadraticCurveTo(C * 0.5, C + j(), -8, C);
     }
   };
 
-  // 1. Soft translucent earthy shoulder blend (no harsh dark outline)
+  // 1. Soft neutral warm-stone/earth feathered shoulder (natural on BOTH green grass & dark cursed earth)
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  traceOrganicRoad(2.8);
-  ctx.strokeStyle = isCobble ? 'rgba(68, 76, 90, 0.34)' : 'rgba(92, 68, 45, 0.36)';
-  ctx.lineWidth = baseWidth + 6;
+  traceOrganicRoad(2.6);
+  ctx.strokeStyle = isCobble ? 'rgba(72, 68, 66, 0.28)' : 'rgba(84, 66, 48, 0.30)';
+  ctx.lineWidth = baseWidth + 7;
   ctx.stroke();
   ctx.restore();
 
@@ -4306,7 +4307,7 @@ function renderOrganicRoadTile(
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  traceOrganicRoad(2.4);
+  traceOrganicRoad(2.2);
   ctx.strokeStyle = strokeFill;
   ctx.lineWidth = baseWidth;
   ctx.stroke();
@@ -4317,6 +4318,12 @@ function renderOrganicRoadTile(
     ctx.arc(C, C, baseWidth * 0.48, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // Neutral stone/earth glaze over pattern to eliminate any bright green grass tint on cobblestone slabs
+  traceOrganicRoad(2.2);
+  ctx.strokeStyle = isCobble ? 'rgba(98, 96, 94, 0.24)' : 'rgba(116, 92, 68, 0.16)';
+  ctx.lineWidth = baseWidth;
+  ctx.stroke();
   ctx.restore();
 
   // 3. Subtle worn tracks / weathered cobblestone crevices & loose border pebbles

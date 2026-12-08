@@ -45,6 +45,7 @@ import {
   getHeroEffectiveStats,
   getMonsterQuantityTier,
   getSpellMasteryForHero,
+  getTownTierSummary,
   heroMeetsWisdomTier,
   humanizeId,
   type UiAssetResolver,
@@ -1044,8 +1045,9 @@ export const AdventureHoverTooltipBody: React.FC<{
   }
 
   if (town) {
+    const tier = getTownTierSummary(town);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 248 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 262 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <FactionCrestSvg faction={town.faction} size={24} />
           <div>
@@ -1060,14 +1062,31 @@ export const AdventureHoverTooltipBody: React.FC<{
             </div>
           </div>
         </div>
-        <div style={{ fontSize: '0.71rem', color: 'var(--text-primary)' }}>
-          {town.buildings.includes('castle')
-            ? 'Castle Fortification'
-            : town.buildings.includes('citadel')
-              ? 'Citadel Fortification'
-              : town.buildings.includes('fort')
-                ? 'Fortified'
-                : 'Unfortified Village'}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 5,
+            fontSize: '0.71rem',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span>
+            {tier.hallLabel} · {tier.fortLabel}
+          </span>
+          {tier.hasGrail && (
+            <span
+              className="pill-badge"
+              style={{
+                background: 'rgba(247, 220, 132, 0.18)',
+                border: '1px solid rgba(247, 220, 132, 0.5)',
+                color: '#fde68a',
+              }}
+            >
+              ★ Grail Monument
+            </span>
+          )}
         </div>
       </div>
     );

@@ -136,34 +136,107 @@ export function hexDistance(a: HexCoord, b: HexCoord): number {
   return Math.max(Math.abs(ax - bx), Math.abs(ay - by), Math.abs(az - bz));
 }
 
+export interface TwoHexApproachOptions {
+  facing: 'right' | 'left';
+  currentHead: HexCoord;
+  currentTail?: HexCoord;
+}
+
+export interface AttackApproachResolution {
+  /** Destination head hex the attacking unit will stand on (passed to combatEngine). */
+  headHex: HexCoord;
+  /** Optional tail hex for 2-hex creatures (for landing ghost highlight). */
+  tailHex?: HexCoord;
+  /** The specific adjacent hex touching targetHex (used to orient the compass sword). */
+  contactHex: HexCoord;
+}
+
+/**
+ * Resolves the best reachable melee landing placement for 1-hex OR 2-hex units
+ * across all 6 compass directions around `targetHex`.
+ */
+export function resolveAttackApproach(
+  targetHex: HexCoord,
+  mouseSceneX: number,
+  mouseSceneY: number,
+  validHeadSet: Set<string>,
+  twoHex?: TwoHexApproachOptions,
+): AttackApproachResolution | null {
+  const center = hexToPixel(targetHex);
+  const mouseAngle = Math.atan2(mouseSceneY - center.y, mouseSceneX - center.x);
+  const dir = twoHex ? (twoHex.facing === 'right' ? 1 : -1) : 0;
+
+  let best: AttackApproachResolution | null = null;
+  let bestAngleDiff = Number.POSITIVE_INFINITY;
+
+  const consider = (contact: HexCoord, head: HexCoord, tail?: HexCoord) => {
+    const nc = hexToPixel(contact);
+    const nAngle = Math.atan2(nc.y - center.y, nc.x - center.x);
+    let diff = Math.abs(mouseAngle - nAngle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff < bestAngleDiff) {
+      bestAngleDiff = diff;
+      best = { headHex: head, tailHex: tail, contactHex: contact };
+    }
+  };
+
+  for (const neighbor of getHexNeighbors(targetHex)) {
+    if (!twoHex) {
+      if (validHeadSet.has(hexKey(neighbor))) {
+        consider(neighbor, neighbor);
+      }
+      continue;
+    }
+
+    // 1. Already adjacent stay-in-place (via current head or current tail)
+    if (
+      (neighbor.col === twoHex.currentHead.col && neighbor.row === twoHex.currentHead.row) ||
+      (twoHex.currentTail &&
+        neighbor.col === twoHex.currentTail.col &&
+        neighbor.row === twoHex.currentTail.row)
+    ) {
+      consider(neighbor, twoHex.currentHead, twoHex.currentTail);
+      continue;
+    }
+
+    // 2. Land with HEAD on neighbor (tail behind at neighbor.col - dir)
+    if (validHeadSet.has(hexKey(neighbor))) {
+      const tail = { col: neighbor.col - dir, row: neighbor.row };
+      if (isValidHex(tail)) {
+        consider(neighbor, neighbor, tail);
+      }
+    }
+
+    // 3. Land with TAIL on neighbor (head shifted forward at neighbor.col + dir)
+    const shiftedHead = { col: neighbor.col + dir, row: neighbor.row };
+    if (isValidHex(shiftedHead) && validHeadSet.has(hexKey(shiftedHead))) {
+      consider(neighbor, shiftedHead, neighbor);
+    }
+  }
+
+  return best;
+}
+
 /**
  * Given mouse position around an enemy hex, picks the reachable adjacent hex
  * closest to the mouse compass angle (authentic HoMM III sword-angle cursor).
+ * Supports both 1-hex and 2-hex creatures across all 6 directions.
  */
 export function computeAttackApproachHex(
   targetHex: HexCoord,
   mouseSceneX: number,
   mouseSceneY: number,
   validApproachSet: Set<string>,
+  twoHex?: TwoHexApproachOptions,
 ): HexCoord | null {
-  const center = hexToPixel(targetHex);
-  const mouseAngle = Math.atan2(mouseSceneY - center.y, mouseSceneX - center.x);
-
-  let bestHex: HexCoord | null = null;
-  let bestAngleDiff = Number.POSITIVE_INFINITY;
-
-  for (const neighbor of getHexNeighbors(targetHex)) {
-    if (!validApproachSet.has(hexKey(neighbor))) continue;
-    const nc = hexToPixel(neighbor);
-    const nAngle = Math.atan2(nc.y - center.y, nc.x - center.x);
-    let diff = Math.abs(mouseAngle - nAngle);
-    if (diff > Math.PI) diff = Math.PI * 2 - diff;
-    if (diff < bestAngleDiff) {
-      bestAngleDiff = diff;
-      bestHex = neighbor;
-    }
-  }
-  return bestHex;
+  const res = resolveAttackApproach(
+    targetHex,
+    mouseSceneX,
+    mouseSceneY,
+    validApproachSet,
+    twoHex,
+  );
+  return res ? res.headHex : null;
 }
 
 // -----------------------------------------------------------------------------
@@ -496,6 +569,8 @@ export class CombatCanvasController {
 
   private hoveredHex: HexCoord | null = null;
   private hoveredApproachHex: HexCoord | undefined = undefined;
+  private hoveredContactHex: HexCoord | undefined = undefined;
+  private hoveredLandingHexes: HexCoord[] = [];
   private hoveredTargetUnitId: string | undefined = undefined;
 
   private sceneScale = 1;
@@ -1453,13 +1528,21 @@ export class CombatCanvasController {
       }
     }
 
-    // 3. Hovered hex / melee approach hex highlight
+    // 3. Hovered hex & 1-hex / 2-hex landing ghost highlight
     if (this.hoveredHex) {
       const p = hexToPixel(this.hoveredHex);
       this.drawHexPolygon(this.overlayGraphic, p.x, p.y, HEX_RADIUS - 1.5);
       this.overlayGraphic.stroke({ width: 2.4, color: 0xfef08a, alpha: 0.86 });
     }
-    if (this.hoveredApproachHex) {
+    if (this.hoveredLandingHexes.length > 0) {
+      for (const lh of this.hoveredLandingHexes) {
+        const lp = hexToPixel(lh);
+        this.drawHexPolygon(this.overlayGraphic, lp.x, lp.y, HEX_RADIUS - 2);
+        this.overlayGraphic
+          .fill({ color: 0xfacc15, alpha: 0.24 })
+          .stroke({ width: 2.2, color: 0xfef08a, alpha: 0.92 });
+      }
+    } else if (this.hoveredApproachHex) {
       const ap = hexToPixel(this.hoveredApproachHex);
       this.drawHexPolygon(this.overlayGraphic, ap.x, ap.y, HEX_RADIUS - 2);
       this.overlayGraphic
@@ -1539,9 +1622,10 @@ export class CombatCanvasController {
       return;
     }
 
-    // Authentic Compass Attack-Angle Sword Cursor!
-    if (this.hoveredApproachHex) {
-      const fromPt = hexToPixel(this.hoveredApproachHex);
+    // Authentic Compass Attack-Angle Sword Cursor (works for all 6 angles on 1-hex & 2-hex units!)
+    const swordOriginHex = this.hoveredContactHex ?? this.hoveredApproachHex;
+    if (swordOriginHex) {
+      const fromPt = hexToPixel(swordOriginHex);
       const ang = Math.atan2(targetCenter.y - fromPt.y, targetCenter.x - fromPt.x);
       const midX = (fromPt.x + targetCenter.x) / 2;
       const midY = (fromPt.y + targetCenter.y) / 2 - 8;
@@ -1595,23 +1679,52 @@ export class CombatCanvasController {
     const hex = pixelToHex(sceneX, sceneY);
     this.hoveredHex = hex;
     this.hoveredApproachHex = undefined;
+    this.hoveredContactHex = undefined;
+    this.hoveredLandingHexes = [];
     this.hoveredTargetUnitId = undefined;
 
     if (hex && this.combat) {
       const target = this.findUnitAtHex(hex);
       const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+      const isTwoHex = Boolean(active?.tailHex);
+
       if (target) {
         this.hoveredTargetUnitId = target.id;
         if (active && target.side !== active.side && !this.spellPreview && !this.canActiveUnitShoot()) {
-          // Valid melee approach hexes: reachable hexes OR active unit's own current hex!
-          const validApproach = new Set(this.reachableSet);
-          validApproach.add(hexKey(active.hex));
-          if (active.tailHex) validApproach.add(hexKey(active.tailHex));
-          const approach = computeAttackApproachHex(hex, sceneX, sceneY, validApproach);
-          if (approach) {
-            this.hoveredApproachHex = approach;
+          // Valid melee landing HEAD hexes: reachableSet + active unit's own current head
+          const validHeads = new Set(this.reachableSet);
+          validHeads.add(hexKey(active.hex));
+          const resolution = resolveAttackApproach(
+            hex,
+            sceneX,
+            sceneY,
+            validHeads,
+            isTwoHex
+              ? {
+                  facing: active.facing,
+                  currentHead: active.hex,
+                  currentTail: active.tailHex,
+                }
+              : undefined,
+          );
+          if (resolution) {
+            this.hoveredApproachHex = resolution.headHex;
+            this.hoveredContactHex = resolution.contactHex;
+            this.hoveredLandingHexes = resolution.tailHex
+              ? [resolution.headHex, resolution.tailHex]
+              : [resolution.headHex];
           }
         }
+      } else if (
+        active &&
+        isTwoHex &&
+        !this.spellPreview &&
+        this.reachableSet.has(hexKey(hex))
+      ) {
+        // 2-hex movement landing ghost preview
+        const dir = active.facing === 'right' ? 1 : -1;
+        const tail = { col: hex.col - dir, row: hex.row };
+        this.hoveredLandingHexes = isValidHex(tail) ? [hex, tail] : [hex];
       }
     }
 
@@ -1654,6 +1767,8 @@ export class CombatCanvasController {
   private handlePointerLeave(): void {
     this.hoveredHex = null;
     this.hoveredApproachHex = undefined;
+    this.hoveredContactHex = undefined;
+    this.hoveredLandingHexes = [];
     this.hoveredTargetUnitId = undefined;
     this.redrawTacticalOverlays();
     this.redrawCursor();

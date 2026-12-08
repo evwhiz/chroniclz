@@ -1165,6 +1165,94 @@ export function canUnitShoot(combat: CombatState, unit: CombatUnit): boolean {
   return !adjacentEnemy;
 }
 
+/**
+ * Resolves a valid (head, tail) landing placement for a 2-hex creature attacking
+ * `targetUnit` from `desiredApproachHex` (supporting ALL 6 hex directions around
+ * both 1-hex and 2-hex targets, including both head-at-approach and tail-at-approach,
+ * plus staying in place when already adjacent).
+ */
+export function resolveTwoHexAttackPlacement(
+  combat: CombatState,
+  unit: CombatUnit,
+  targetUnit: CombatUnit,
+  desiredApproachHex?: HexCoord,
+): { head: HexCoord; tail: HexCoord } | null {
+  const def = CREATURES[unit.creatureId];
+  if (!def || def.size !== 2) return null;
+
+  const dir = unit.facing === 'right' ? 1 : -1;
+  const enemyHexes = getUnitOccupiedHexes(targetUnit);
+  if (enemyHexes.length === 0) return null;
+  const blocked = buildBlockedHexMap(combat, unit);
+
+  const validateHead = (head: HexCoord): { head: HexCoord; tail: HexCoord } | null => {
+    const tail = getTailHex(head, unit.facing, 2);
+    if (!tail) return null;
+    if (!canUnitStandAt(combat, unit, head, blocked, unit.facing)) return null;
+    const touches = enemyHexes.some(
+      (eh) => hexDistance(head, eh) <= 1 || hexDistance(tail, eh) <= 1,
+    );
+    return touches ? { head: { ...head }, tail: { ...tail } } : null;
+  };
+
+  if (desiredApproachHex) {
+    // 1. Already adjacent stay-in-place if desiredApproachHex matches current head or tail
+    if (
+      areUnitsAdjacent(unit, targetUnit) &&
+      (hexesEqual(desiredApproachHex, unit.hex) ||
+        (unit.tailHex && hexesEqual(desiredApproachHex, unit.tailHex)))
+    ) {
+      const curTail = unit.tailHex ?? getTailHex(unit.hex, unit.facing, 2)!;
+      return { head: { ...unit.hex }, tail: { ...curTail } };
+    }
+
+    // 2. Landing with head === desiredApproachHex
+    const asHead = validateHead(desiredApproachHex);
+    if (asHead) return asHead;
+
+    // 3. Landing with tail === desiredApproachHex (e.g. attacker approaching right/top-right/bottom-right)
+    const headFromTail: HexCoord = {
+      col: desiredApproachHex.col + dir,
+      row: desiredApproachHex.row,
+    };
+    const asTail = validateHead(headFromTail);
+    if (asTail) return asTail;
+  }
+
+  // 4. Fallback: if already adjacent, stay in place; otherwise pick closest valid 2-hex placement around target
+  if (areUnitsAdjacent(unit, targetUnit)) {
+    const curTail = unit.tailHex ?? getTailHex(unit.hex, unit.facing, 2)!;
+    return { head: { ...unit.hex }, tail: { ...curTail } };
+  }
+
+  let best: { head: HexCoord; tail: HexCoord } | null = null;
+  let bestDist = Infinity;
+  const seen = new Set<string>();
+
+  for (const eh of enemyHexes) {
+    for (const neighbor of getHexNeighbors(eh)) {
+      const candidates: HexCoord[] = [
+        neighbor,
+        { col: neighbor.col + dir, row: neighbor.row },
+      ];
+      for (const candHead of candidates) {
+        const k = hexKey(candHead);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const placed = validateHead(candHead);
+        if (!placed) continue;
+        const d = hexDistance(unit.hex, placed.head);
+        if (d < bestDist) {
+          bestDist = d;
+          best = placed;
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
 export function getValidAttackHexes(
   state: GameState,
   combat: CombatState,
@@ -1631,8 +1719,10 @@ function moveUnitToHex(
 ): number {
   const def = CREATURES[unit.creatureId];
   const dist = hexDistance(unit.hex, destHex);
-  if (destHex.col > unit.hex.col) unit.facing = 'right';
-  else if (destHex.col < unit.hex.col) unit.facing = 'left';
+  if (def.size === 1) {
+    if (destHex.col > unit.hex.col) unit.facing = 'right';
+    else if (destHex.col < unit.hex.col) unit.facing = 'left';
+  }
 
   unit.hex = { ...destHex };
   unit.tailHex = getTailHex(unit.hex, unit.facing, def.size);
@@ -1722,8 +1812,13 @@ export function getCombatAttackHoverPreview(
   }
 
   const isRanged = canUnitShoot(combat, attacker);
+  let effectiveApproach = approachHex;
+  if (!isRanged && approachHex && CREATURES[attacker.creatureId]?.size === 2) {
+    const resolved = resolveTwoHexAttackPlacement(combat, attacker, defender, approachHex);
+    if (resolved) effectiveApproach = resolved.head;
+  }
   const hexesTraveled =
-    !isRanged && approachHex ? hexDistance(attacker.hex, approachHex) : 0;
+    !isRanged && effectiveApproach ? hexDistance(attacker.hex, effectiveApproach) : 0;
 
   const preview = computeDamagePreview(state, combat, attackerUnitId, targetUnitId, {
     isRanged,
@@ -2607,11 +2702,29 @@ export function performCombatAction(
       return { ok: false, message: 'Target is out of melee range.', ended: false, sfx: 'error' };
     }
 
-    const fromHex =
-      action.attackFromHex &&
-      opt.attackFromHexes.some((h) => hexesEqual(h, action.attackFromHex!))
-        ? action.attackFromHex
-        : opt.attackFromHexes[0];
+    const attDefCheck = CREATURES[activeUnit.creatureId];
+    let fromHex: HexCoord = opt.attackFromHexes[0];
+
+    if (action.attackFromHex) {
+      if (attDefCheck.size === 2) {
+        const resolved = resolveTwoHexAttackPlacement(
+          combat,
+          activeUnit,
+          target,
+          action.attackFromHex,
+        );
+        if (
+          resolved &&
+          opt.attackFromHexes.some((h) => hexesEqual(h, resolved.head))
+        ) {
+          fromHex = resolved.head;
+        } else if (opt.attackFromHexes.some((h) => hexesEqual(h, action.attackFromHex!))) {
+          fromHex = action.attackFromHex;
+        }
+      } else if (opt.attackFromHexes.some((h) => hexesEqual(h, action.attackFromHex!))) {
+        fromHex = action.attackFromHex;
+      }
+    }
 
     const traveled = hexesEqual(fromHex, activeUnit.hex)
       ? 0
@@ -2619,7 +2732,9 @@ export function performCombatAction(
 
     if (activeUnit.count > 0) {
       const attDef = CREATURES[activeUnit.creatureId];
-      activeUnit.facing = target.hex.col >= activeUnit.hex.col ? 'right' : 'left';
+      if (attDef.size === 1) {
+        activeUnit.facing = target.hex.col >= activeUnit.hex.col ? 'right' : 'left';
+      }
       executeSingleStrike(state, combat, activeUnit, target, false, traveled, false);
 
       // Retaliation
@@ -2905,6 +3020,8 @@ function finalizeOutcome(
     winner === 'defender' ? computeXpFromLosses(attackerLosses, attHero) : 0;
 
   // Necromancy raising for winning hero!
+  // Classic HoMM III: raises Skeletons (or Skeleton Warriors if army holds Skeleton Warriors
+  // without base Skeletons) from ALL slain enemy creatures, always raising >= 1 if any enemy fell.
   let raisedUndead: ArmySlot | undefined;
   const winningHero =
     winner === 'attacker' ? attHero : winner === 'defender' ? defHero : null;
@@ -2913,26 +3030,53 @@ function finalizeOutcome(
   if (winningHero && reason === 'victory') {
     const necroPct = getHeroNecromancyPercent(state, winningHero);
     if (necroPct > 0) {
-      let livingSlain = 0;
-      let livingHpSlain = 0;
+      let totalSlain = 0;
+      let totalHpSlain = 0;
       for (const loss of enemyLosses) {
         const def = CREATURES[loss.creatureId];
-        if (def && !hasCreatureAbility(def, 'undead')) {
-          livingSlain += loss.count;
-          livingHpSlain += loss.count * def.hp;
+        if (def) {
+          totalSlain += loss.count;
+          totalHpSlain += loss.count * def.hp;
         }
       }
-      const skeletonHp = CREATURES['skeleton']?.hp ?? 6;
-      const byCount = Math.floor((livingSlain * necroPct) / 100);
-      const byHp = Math.floor((livingHpSlain * (necroPct / 100)) / skeletonHp);
-      const raisedCount = Math.min(livingSlain, Math.max(0, Math.min(byCount, byHp)));
-      if (raisedCount > 0) {
-        raisedUndead = { creatureId: 'skeleton', count: raisedCount };
-        addCombatLog(
-          combat,
-          `Necromancy (${necroPct}%) raises ${raisedCount} Skeletons from the fallen!`,
-          'ability',
+      if (totalSlain > 0) {
+        const skeletonHp = CREATURES['skeleton']?.hp ?? 6;
+        const byCount = Math.max(1, Math.round((totalSlain * necroPct) / 100));
+        const byHp = Math.max(1, Math.floor((totalHpSlain * (necroPct / 100)) / skeletonHp));
+        let raisedCount = Math.min(totalSlain, Math.max(1, Math.min(byCount, byHp)));
+
+        // Check winning side's surviving units to determine Skeleton vs Skeleton Warrior
+        const winSide: CombatSide = winner === 'attacker' ? 'attacker' : 'defender';
+        const survivingWinUnits = combat.units.filter(
+          (u) => u.side === winSide && !u.isClone && !u.isSummoned && u.count > 0,
         );
+        const hasBaseSkeleton = survivingWinUnits.some((u) => u.creatureId === 'skeleton');
+        const hasSkeletonWarrior = survivingWinUnits.some((u) => u.creatureId === 'skeleton_warrior');
+        const hasOpenSlot = survivingWinUnits.length < MAX_ARMY_SLOTS;
+
+        let raisedId: 'skeleton' | 'skeleton_warrior' = 'skeleton';
+        if (!hasBaseSkeleton && hasSkeletonWarrior) {
+          raisedId = 'skeleton_warrior';
+          raisedCount = Math.max(1, Math.ceil((raisedCount * 2) / 3));
+        }
+
+        // Only raise if hero can actually hold the stack (existing matching stack or open slot)
+        if (hasOpenSlot || hasBaseSkeleton || hasSkeletonWarrior) {
+          raisedUndead = { creatureId: raisedId, count: raisedCount };
+          const label =
+            raisedId === 'skeleton_warrior'
+              ? raisedCount === 1
+                ? 'Skeleton Warrior'
+                : 'Skeleton Warriors'
+              : raisedCount === 1
+                ? 'Skeleton'
+                : 'Skeletons';
+          addCombatLog(
+            combat,
+            `Necromancy (${necroPct}%) raises ${raisedCount} ${label} from the fallen!`,
+            'ability',
+          );
+        }
       }
     }
   }
@@ -3078,6 +3222,53 @@ function defeatHero(state: GameState, hero: HeroState, returnToPool: boolean): v
   }
 }
 
+function preserveRetreatedHero(state: GameState, hero: HeroState): void {
+  const ownerId = hero.ownerId;
+  const templateId = hero.templateId;
+
+  // Snapshot full HeroState (level, XP, stats, skills, spellbook, spells, artifacts, war machines, specialty)
+  const snapshot: HeroState = {
+    ...hero,
+    stats: { ...hero.stats },
+    army: createEmptyArmy(),
+    secondarySkills: hero.secondarySkills.map((s) => ({ ...s })),
+    spellbook: [...hero.spellbook],
+    equipment: { ...hero.equipment },
+    backpack: [...hero.backpack],
+    warMachines: { ...hero.warMachines },
+    specialty: { ...hero.specialty },
+    temporaryBonuses: { ...hero.temporaryBonuses },
+    garrisonedTownId: null,
+    visitingTownId: null,
+    alive: false,
+    inBoat: false,
+    boatObjectId: undefined,
+    plannedPath: [],
+    pendingLevelUps: hero.pendingLevelUps ? [...hero.pendingLevelUps] : [],
+    recentTrail: [],
+  };
+
+  state.retreatedHeroes = state.retreatedHeroes ?? {};
+  state.retreatedHeroes[templateId] = snapshot;
+
+  // Remove from map & return templateId to global pool
+  defeatHero(state, hero, true);
+
+  // Immediately guarantee hero is available in slot 0 of all owner's towns' Taverns!
+  for (const town of Object.values(state.towns)) {
+    if (town.ownerId !== ownerId) continue;
+    const filtered = town.tavernHeroTemplateIds.filter((id) => id !== templateId);
+    town.tavernHeroTemplateIds = [templateId, ...filtered].slice(0, 2);
+  }
+
+  addLogEntry(
+    state,
+    `${hero.name} (Lv.${hero.level}) retreated and is available to re-hire in your Tavern!`,
+    'hero',
+    ownerId,
+  );
+}
+
 export function finishCombat(state: GameState): CombatFinishResult | null {
   const combat = state.combat;
   if (!combat || !combat.outcome) return null;
@@ -3099,7 +3290,25 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
       attHero.temporaryBonuses.moraleUntilNextBattle = 0;
       attHero.temporaryBonuses.luckUntilNextBattle = 0;
       if (outcome.raisedUndead) {
-        addArmyToSlots(attHero.army, outcome.raisedUndead.creatureId, outcome.raisedUndead.count);
+        const added = addArmyToSlots(
+          attHero.army,
+          outcome.raisedUndead.creatureId,
+          outcome.raisedUndead.count,
+        );
+        if (added) {
+          const rDef = CREATURES[outcome.raisedUndead.creatureId];
+          const rName = rDef
+            ? outcome.raisedUndead.count === 1
+              ? rDef.name
+              : rDef.pluralName
+            : outcome.raisedUndead.creatureId;
+          addLogEntry(
+            state,
+            `${attHero.name} raised ${outcome.raisedUndead.count} ${rName} via Necromancy!`,
+            'combat',
+            attHero.ownerId,
+          );
+        }
       }
       if (outcome.attackerXpGained > 0) {
         xpHeroIds.push({ heroId: attHero.id, xp: outcome.attackerXpGained });
@@ -3122,6 +3331,8 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
         } else {
           defeatHero(state, defHero, true);
         }
+      } else if (outcome.reason === 'retreat') {
+        preserveRetreatedHero(state, defHero);
       } else {
         defeatHero(state, defHero, true);
       }
@@ -3216,7 +3427,25 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
       defHero.temporaryBonuses.moraleUntilNextBattle = 0;
       defHero.temporaryBonuses.luckUntilNextBattle = 0;
       if (outcome.raisedUndead) {
-        addArmyToSlots(defHero.army, outcome.raisedUndead.creatureId, outcome.raisedUndead.count);
+        const added = addArmyToSlots(
+          defHero.army,
+          outcome.raisedUndead.creatureId,
+          outcome.raisedUndead.count,
+        );
+        if (added) {
+          const rDef = CREATURES[outcome.raisedUndead.creatureId];
+          const rName = rDef
+            ? outcome.raisedUndead.count === 1
+              ? rDef.name
+              : rDef.pluralName
+            : outcome.raisedUndead.creatureId;
+          addLogEntry(
+            state,
+            `${defHero.name} raised ${outcome.raisedUndead.count} ${rName} via Necromancy!`,
+            'combat',
+            defHero.ownerId,
+          );
+        }
       }
       if (outcome.defenderXpGained > 0) {
         xpHeroIds.push({ heroId: defHero.id, xp: outcome.defenderXpGained });
@@ -3251,6 +3480,8 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
         } else {
           defeatHero(state, attHero, true);
         }
+      } else if (outcome.reason === 'retreat') {
+        preserveRetreatedHero(state, attHero);
       } else {
         defeatHero(state, attHero, true);
       }

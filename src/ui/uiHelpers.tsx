@@ -23,6 +23,7 @@ import {
   type SkillMastery,
   type SpellDefinition,
   type SpellTier,
+  type TownState,
 } from '../core';
 
 // -----------------------------------------------------------------------------
@@ -223,6 +224,38 @@ export function heroMeetsWisdomTier(
 // -----------------------------------------------------------------------------
 // Resource Formatting & Economy Helpers
 // -----------------------------------------------------------------------------
+
+export function getTownTierSummary(town: TownState): {
+  hallLabel: string;
+  fortLabel: string;
+  hasGrail: boolean;
+  label: string;
+} {
+  const hallLabel = town.buildings.includes('capitol')
+    ? 'Capitol'
+    : town.buildings.includes('city_hall')
+      ? 'City Hall'
+      : town.buildings.includes('town_hall')
+        ? 'Town Hall'
+        : 'Village Hall';
+
+  const fortLabel = town.buildings.includes('castle')
+    ? 'Castle'
+    : town.buildings.includes('citadel')
+      ? 'Citadel'
+      : town.buildings.includes('fort')
+        ? 'Fort'
+        : 'Unfortified';
+
+  const hasGrail = Boolean(town.hasGrail || town.buildings.includes('grail_building'));
+  const base = `${hallLabel} · ${fortLabel}`;
+  return {
+    hallLabel,
+    fortLabel,
+    hasGrail,
+    label: hasGrail ? `${base} · ★ Grail Monument` : base,
+  };
+}
 
 export function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US');

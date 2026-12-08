@@ -1,6 +1,17 @@
 export { StartScreen, type StartScreenProps } from './StartScreen';
-export { AdventureHud, type AdventureHudProps } from './AdventureHud';
-export { TownModal, type TownModalProps, type TownTabId } from './TownModal';
+export {
+  AdventureHud,
+  type AdventureHudProps,
+  type AiTurnBannerStatus,
+  type OvernightReportData,
+  type OvernightReportItem,
+} from './AdventureHud';
+export {
+  TownModal,
+  type TownModalProps,
+  type TownTabId,
+  type TavernHeroPreview,
+} from './TownModal';
 export { HeroModal, type HeroModalProps } from './HeroModal';
 export { HeroTradeModal, type HeroTradeModalProps } from './HeroTradeModal';
 export {

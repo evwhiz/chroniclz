@@ -977,5 +977,148 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
     if (playerCount >= 4) b.carveCorridor(swTown, centerCoord, 0, swBiome, 1, 'dirt', true);
   }
 
+  polishMapBiomeAndRoads(map);
   return map;
+}
+
+/**
+ * Adds natural biome-contextual scenery (water ponds beside Water Wheels,
+ * forest groves beside Sawmills/Wood piles, rocky outcrops beside Ore Pits/piles)
+ * without breaking connectivity, and prunes orphaned 1-tile road stubs.
+ */
+export function polishMapBiomeAndRoads(map: AdventureMap): void {
+  const { width, height, hasUnderground } = map;
+
+  const isSafeDecorTile = (layer: 0 | 1, x: number, y: number): boolean => {
+    if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2) return false;
+    const tiles = map.layers[layer];
+    const t = tiles?.[y]?.[x];
+    if (!t || !t.passable || t.terrain === 'water' || t.terrain === 'rock') return false;
+    if (t.objectId || t.road !== 'none') return false;
+    if (
+      map.grail.coord.layer === layer &&
+      map.grail.coord.x === x &&
+      map.grail.coord.y === y
+    ) {
+      return false;
+    }
+
+    // Never place scenery right next to towns, portals, or tight corridors
+    let passableNeighbors = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nt = tiles[y + dy]?.[x + dx];
+        if (!nt) continue;
+        if (nt.objectId) {
+          const nObj = map.objects[nt.objectId];
+          if (
+            nObj &&
+            (nObj.type === 'town' ||
+              nObj.type === 'subterranean_gate' ||
+              nObj.type === 'monolith_two_way' ||
+              nObj.type === 'monolith_one_way_in' ||
+              nObj.type === 'monolith_one_way_out')
+          ) {
+            return false;
+          }
+        }
+        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock') {
+          passableNeighbors++;
+        }
+      }
+    }
+    return passableNeighbors >= 6;
+  };
+
+  const ringOffsets: ReadonlyArray<[number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+  ];
+
+  // 1. Biome-contextual scenery around Water Wheels, Sawmills/Wood, and Ore Pits/Ore
+  for (const obj of Object.values(map.objects)) {
+    if (obj.consumed) continue;
+    const layer = obj.coord.layer;
+    const tiles = map.layers[layer];
+    if (!tiles) continue;
+
+    if (obj.type === 'water_wheel') {
+      let placed = 0;
+      for (const [dx, dy] of ringOffsets) {
+        if (placed >= 2) break;
+        const nx = obj.coord.x + dx;
+        const ny = obj.coord.y + dy;
+        if (!isSafeDecorTile(layer, nx, ny)) continue;
+        const nt = tiles[ny][nx];
+        nt.terrain = 'water';
+        nt.passable = true;
+        nt.obstacleKind = undefined;
+        placed++;
+      }
+    } else if (
+      (obj.type === 'mine' || obj.type === 'resource_pile') &&
+      obj.data.resourceType === 'wood'
+    ) {
+      let placed = 0;
+      for (const [dx, dy] of ringOffsets) {
+        if (placed >= 2) break;
+        const nx = obj.coord.x + dx;
+        const ny = obj.coord.y + dy;
+        if (!isSafeDecorTile(layer, nx, ny)) continue;
+        const nt = tiles[ny][nx];
+        nt.passable = false;
+        nt.obstacleKind = 'forest';
+        placed++;
+      }
+    } else if (
+      (obj.type === 'mine' || obj.type === 'resource_pile') &&
+      obj.data.resourceType === 'ore'
+    ) {
+      let placed = 0;
+      for (const [dx, dy] of ringOffsets) {
+        if (placed >= 2) break;
+        const nx = obj.coord.x + dx;
+        const ny = obj.coord.y + dy;
+        if (!isSafeDecorTile(layer, nx, ny)) continue;
+        const nt = tiles[ny][nx];
+        nt.passable = false;
+        nt.obstacleKind = 'mountain';
+        placed++;
+      }
+    }
+  }
+
+  // 2. Prune orphaned 1-tile road stubs (0 road neighbors and no town/mine on tile)
+  const layerCount = hasUnderground ? 2 : 1;
+  for (let l = 0; l < layerCount; l++) {
+    const tiles = map.layers[l];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const tile = tiles[y][x];
+        if (tile.road === 'none') continue;
+        if (tile.objectId) {
+          const o = map.objects[tile.objectId];
+          if (o && (o.type === 'town' || o.type === 'mine')) continue;
+        }
+        let roadNeighbors = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nt = tiles[y + dy]?.[x + dx];
+            if (nt && nt.road !== 'none') roadNeighbors++;
+          }
+        }
+        if (roadNeighbors === 0) {
+          tile.road = 'none';
+        }
+      }
+    }
+  }
 }

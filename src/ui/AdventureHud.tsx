@@ -7,16 +7,19 @@ import {
   ChevronRight,
   Compass,
   Crown,
+  FastForward,
   Grid3X3,
   Hourglass,
   Layers,
   Map as MapIcon,
   Navigation,
   Pause,
+  ScrollText,
   Shovel,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   FACTION_META,
@@ -28,9 +31,11 @@ import {
   type AudioSettings,
   type CreatureDefinition,
   type CreatureId,
+  type FactionId,
   type GameState,
   type HeroState,
   type MapLayer,
+  type PlayerColor,
   type TownState,
 } from '../core';
 import {
@@ -40,6 +45,7 @@ import {
   computePlayerDailyIncome,
   formatNumber,
   getHeroEffectiveStats,
+  getTownTierSummary,
   type UiAssetResolver,
 } from './uiHelpers';
 import {
@@ -47,6 +53,27 @@ import {
   HeroTooltipBody,
   RichTooltip,
 } from './RichTooltip';
+
+export interface AiTurnBannerStatus {
+  playerName: string;
+  playerColor: PlayerColor;
+  faction: FactionId;
+  actionText: string;
+  isSkipping: boolean;
+}
+
+export interface OvernightReportItem {
+  kind: 'move' | 'capture_mine' | 'capture_town' | 'combat_human' | 'day' | 'warning';
+  text: string;
+  colorHex?: string;
+}
+
+export interface OvernightReportData {
+  dayLabel: string;
+  weekEventTitle?: string;
+  weekEventDesc?: string;
+  items: OvernightReportItem[];
+}
 
 export interface AdventureHudProps {
   state: GameState;
@@ -77,6 +104,10 @@ export interface AdventureHudProps {
   adjacentTradeHero?: HeroState | null;
   onOpenHeroTrade?: (otherHeroId: string) => void;
   artifactsById?: Record<string, ArtifactDefinition>;
+  aiTurnStatus?: AiTurnBannerStatus | null;
+  onSkipAiTurn?: () => void;
+  overnightReport?: OvernightReportData | null;
+  onDismissOvernightReport?: () => void;
 }
 
 export const AdventureHud: React.FC<AdventureHudProps> = ({
@@ -108,6 +139,10 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   adjacentTradeHero,
   onOpenHeroTrade,
   artifactsById,
+  aiTurnStatus,
+  onSkipAiTurn,
+  overnightReport,
+  onDismissOvernightReport,
 }) => {
   const [railOpen, setRailOpen] = useState(true);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
@@ -394,22 +429,204 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         </div>
       </header>
 
-      {/* AI Turn Banner */}
-      {isAiTurn && (
+      {/* AI Turn Playback Banner with Fast-Forward / Skip */}
+      {(isAiTurn || aiTurnStatus) &&
+        (() => {
+          const bannerColor = aiTurnStatus
+            ? PLAYER_COLOR_HEX[aiTurnStatus.playerColor]
+            : colorInfo;
+          const bannerName = aiTurnStatus?.playerName ?? currentPlayer.name;
+          const bannerFaction = aiTurnStatus?.faction ?? currentPlayer.faction;
+          const bannerAction = aiTurnStatus?.actionText ?? 'Plotting strategy…';
+          return (
+            <div
+              className="hud-glass-strong"
+              onPointerEnter={onHudPointerEnter}
+              style={{
+                position: 'absolute',
+                top: 64,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                pointerEvents: 'auto',
+                borderRadius: 12,
+                padding: '7px 14px',
+                border: `1px solid ${bannerColor.primary}`,
+                boxShadow: `0 8px 26px rgba(0,0,0,0.65), 0 0 18px ${bannerColor.primary}44`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 11,
+                maxWidth: 'min(540px, 90vw)',
+                zIndex: 35,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
+                <span
+                  style={{
+                    width: 11,
+                    height: 11,
+                    borderRadius: '50%',
+                    background: bannerColor.primary,
+                    boxShadow: `0 0 10px ${bannerColor.primary}`,
+                  }}
+                />
+                <FactionCrestSvg faction={bannerFaction} size={22} />
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  className="font-display"
+                  style={{
+                    fontSize: '0.8rem',
+                    color: bannerColor.light,
+                    letterSpacing: '0.03em',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  Enemy Turn · {bannerName}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.7rem',
+                    color: 'var(--text-secondary)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {bannerAction}
+                </div>
+              </div>
+              {onSkipAiTurn && (
+                <button
+                  type="button"
+                  className="hud-icon-btn"
+                  style={{
+                    height: 28,
+                    padding: '0 10px',
+                    fontSize: '0.7rem',
+                    borderColor: `${bannerColor.primary}88`,
+                    color: 'var(--gold-bright)',
+                    flexShrink: 0,
+                  }}
+                  disabled={aiTurnStatus?.isSkipping}
+                  onClick={onSkipAiTurn}
+                >
+                  <FastForward size={13} />
+                  <span>{aiTurnStatus?.isSkipping ? 'Skipping…' : 'Fast-Forward'}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+      {/* Overnight Report Toast Card (New Day / Visible Enemy Activity Summary) */}
+      {!isAiTurn && !aiTurnStatus && overnightReport && (
         <div
-          className="chroniclz-plaque"
+          className="hud-glass-strong"
+          onPointerEnter={onHudPointerEnter}
           style={{
             position: 'absolute',
-            top: 66,
+            top: 64,
             left: '50%',
             transform: 'translateX(-50%)',
             pointerEvents: 'auto',
-            borderColor: colorInfo.primary,
-            fontSize: '0.8rem',
+            borderRadius: 11,
+            padding: '10px 14px',
+            border: '1px solid rgba(212, 175, 55, 0.55)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.7)',
+            width: 'min(420px, 88vw)',
+            zIndex: 32,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
           }}
         >
-          <Hourglass size={15} color={colorInfo.light} />
-          <span>{currentPlayer.name} is plotting moves…</span>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <ScrollText size={15} color="#f7dc84" />
+              <strong
+                className="font-display"
+                style={{ fontSize: '0.82rem', color: 'var(--gold-bright)' }}
+              >
+                Overnight Report · {overnightReport.dayLabel}
+              </strong>
+            </div>
+            {onDismissOvernightReport && (
+              <button
+                type="button"
+                className="hud-icon-btn"
+                style={{ width: 22, height: 22, padding: 0 }}
+                onClick={onDismissOvernightReport}
+                aria-label="Dismiss Overnight Report"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          {overnightReport.weekEventTitle && (
+            <div
+              style={{
+                padding: '5px 8px',
+                borderRadius: 6,
+                background: 'rgba(212, 175, 55, 0.14)',
+                border: '1px solid rgba(247, 220, 132, 0.35)',
+                fontSize: '0.72rem',
+                color: '#fde68a',
+              }}
+            >
+              <strong>{overnightReport.weekEventTitle}:</strong>{' '}
+              <span style={{ color: 'var(--text-parchment)' }}>
+                {overnightReport.weekEventDesc}
+              </span>
+            </div>
+          )}
+
+          {overnightReport.items.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {overnightReport.items.map((item, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 7,
+                    fontSize: '0.72rem',
+                    color: 'var(--text-parchment)',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      marginTop: 5,
+                      flexShrink: 0,
+                      background:
+                        item.colorHex ??
+                        (item.kind === 'capture_town' || item.kind === 'combat_human'
+                          ? '#f87171'
+                          : item.kind === 'capture_mine'
+                            ? '#fb923c'
+                            : item.kind === 'move'
+                              ? '#60a5fa'
+                              : '#f7dc84'),
+                    }}
+                  />
+                  <span>{item.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -628,6 +845,9 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                         <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
                           {town.name} ({FACTION_META[town.faction].name})
                         </strong>
+                        <div style={{ fontSize: '0.71rem', color: 'var(--text-parchment)' }}>
+                          {getTownTierSummary(town).label}
+                        </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                           {town.buildings.length} structures built ·{' '}
                           <span style={{ color: town.builtToday ? '#fca5a5' : '#4ade80' }}>

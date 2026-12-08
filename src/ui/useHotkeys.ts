@@ -5,6 +5,7 @@ export interface HotkeyHandlers {
   mode: 'menu' | 'adventure' | 'town' | 'combat' | 'modal';
   onEndTurn?: () => void;
   onNextHero?: () => void;
+  onPrevTown?: () => void;
   onNextTown?: () => void;
   onMoveHero?: () => void;
   onWait?: () => void;
@@ -44,6 +45,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     mode,
     onEndTurn,
     onNextHero,
+    onPrevTown,
     onNextTown,
     onMoveHero,
     onWait,
@@ -118,9 +120,19 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
       }
 
       if (mode === 'town') {
-        if (key === 't') {
+        if (key === 't' || key === ']' || key === 'arrowright') {
           e.preventDefault();
           onNextTown?.();
+        } else if (key === '[' || key === 'arrowleft') {
+          e.preventDefault();
+          onPrevTown?.();
+        } else if (key === 'tab') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            onPrevTown?.();
+          } else {
+            onNextTown?.();
+          }
         } else if (key === 'p') {
           e.preventDefault();
           onPause?.();
@@ -209,6 +221,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     mode,
     onEndTurn,
     onNextHero,
+    onPrevTown,
     onNextTown,
     onMoveHero,
     onWait,
