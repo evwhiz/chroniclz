@@ -970,9 +970,13 @@ export class AdventureCanvasController {
           rsp.height = ADVENTURE_TILE_SIZE;
         }
 
-        // Oversized 2.5D illustrated obstacles (trees, alpine/obsidian mountains, cavern walls)
+        // Oversized 2.5D illustrated obstacles (trees, alpine/snow/volcanic/obsidian mountains, reefs, craters)
         if (tile.obstacleKind) {
-          const obsKey = this.sprites.getObstacleAssetKey(tile.obstacleKind, tile.terrain);
+          const obsKey = this.sprites.getObstacleAssetKey(
+            tile.obstacleKind,
+            tile.terrain,
+            x * 17 + y * 29,
+          );
           const fallbackTex = () =>
             this.sprites.getObstacleTexture(
               tile.obstacleKind!,
@@ -1066,11 +1070,41 @@ export class AdventureCanvasController {
   ): void {
     g.clear();
     const isNecro = town.faction === 'necropolis';
-    const wallFill = isNecro ? 0x262133 : 0xd6cfc0;
-    const wallDark = isNecro ? 0x161221 : 0x8f8574;
+    const wallFill = isNecro
+      ? 0x262133
+      : town.faction === 'inferno'
+        ? 0x291c1e
+        : town.faction === 'tower'
+          ? 0xe2e8f0
+          : town.faction === 'rampart'
+            ? 0xcbd5c0
+            : 0xd6cfc0;
+    const wallDark = isNecro
+      ? 0x161221
+      : town.faction === 'inferno'
+        ? 0x1a1012
+        : town.faction === 'tower'
+          ? 0x94a3b8
+          : town.faction === 'rampart'
+            ? 0x6b7f5e
+            : 0x8f8574;
     const ink = 0x0c0912;
-    const accent = isNecro ? 0x34d399 : 0xfacc15;
-    const spire = isNecro ? 0x581c87 : 0x1d4ed8;
+    const accent = isNecro
+      ? 0x34d399
+      : town.faction === 'inferno'
+        ? 0xfb923c
+        : town.faction === 'tower'
+          ? 0x38bdf8
+          : 0xfacc15;
+    const spire = isNecro
+      ? 0x581c87
+      : town.faction === 'inferno'
+        ? 0x991b1b
+        : town.faction === 'tower'
+          ? 0x0284c7
+          : town.faction === 'rampart'
+            ? 0x15803d
+            : 0x1d4ed8;
 
     // Tier 0: Village Hall — subtle warm/spectral hearth glow only
     if (tier === 0) {
@@ -1213,10 +1247,12 @@ export class AdventureCanvasController {
         tex = res.texture;
         isIllustrated = res.isIllustrated;
       } else {
+        const tileTerrain = state.map.layers[this.activeLayer]?.[obj.coord.y]?.[obj.coord.x]?.terrain;
         const assetKey = this.sprites.getMapObjectAssetKey(
           obj.type,
           obj.data,
           town?.faction ?? 'castle',
+          tileTerrain,
         );
         const res = this.sprites.getIllustratedObjectTexture(assetKey, () =>
           this.sprites.getMapObjectTexture(obj.type, {
@@ -1336,7 +1372,7 @@ export class AdventureCanvasController {
       const inBoat = override ? override.inBoat : hero.inBoat;
       const frame = override ? Math.floor(this.animTime * 10) % 4 : 0;
 
-      const heroAssetKey = this.sprites.getHeroAssetKey(hero.faction, inBoat);
+      const heroAssetKey = this.sprites.getHeroAssetKey(hero.faction, inBoat, hero.heroClass);
       const resolvedHero = this.sprites.getIllustratedObjectTexture(heroAssetKey, () =>
         this.sprites.getHeroMapSpriteTexture(hero.faction, color, inBoat, facing, frame),
       );
@@ -1780,7 +1816,14 @@ export class AdventureCanvasController {
         x: scr.x,
         y: scr.y,
         radius: (this.activeLayer === 1 ? 240 : 120) * this.zoom,
-        color: activeHero.faction === 'necropolis' ? 0x86efac : 0xffdf9e,
+        color:
+          activeHero.faction === 'necropolis'
+            ? 0x86efac
+            : activeHero.faction === 'tower'
+              ? 0x7dd3fc
+              : activeHero.faction === 'inferno'
+                ? 0xfb923c
+                : 0xffdf9e,
         intensity: this.activeLayer === 1 ? 0.55 : 0.22,
         flicker: 0.14,
         bloom: false,
@@ -1797,10 +1840,19 @@ export class AdventureCanvasController {
       let intensity = 0;
       if (obj.type === 'town') {
         const town = obj.data.townId ? state.towns[obj.data.townId] : undefined;
-        const isNecro = town?.faction === 'necropolis';
-        color = isNecro ? 0xa855f7 : 0xfde047;
+        const fac = town?.faction ?? 'castle';
+        color =
+          fac === 'necropolis'
+            ? 0xa855f7
+            : fac === 'inferno'
+              ? 0xf97316
+              : fac === 'tower'
+                ? 0x38bdf8
+                : fac === 'rampart'
+                  ? 0x4ade80
+                  : 0xfde047;
         radius = 150;
-        intensity = isNecro ? 0.34 : 0.22;
+        intensity = fac === 'necropolis' || fac === 'inferno' ? 0.34 : 0.24;
       } else if (
         obj.type === 'monolith_two_way' ||
         obj.type === 'monolith_one_way_in' ||

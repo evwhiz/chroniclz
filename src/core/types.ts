@@ -8,7 +8,7 @@
 // 1. Factions, Player Colors & Resources
 // -----------------------------------------------------------------------------
 
-export type FactionId = 'castle' | 'necropolis';
+export type FactionId = 'castle' | 'necropolis' | 'rampart' | 'tower' | 'inferno';
 
 export type FactionOrNeutral = FactionId | 'neutral';
 
@@ -346,13 +346,64 @@ export type NecropolisCreatureId =
   | 'bone_dragon'
   | 'ghost_dragon';
 
-export type NeutralCreatureId =
+export type RampartCreatureId =
+  | 'centaur'
+  | 'centaur_captain'
+  | 'dwarf'
+  | 'battle_dwarf'
+  | 'wood_elf'
+  | 'grand_elf'
+  | 'pegasus'
+  | 'silver_pegasus'
+  | 'dendroid_guard'
+  | 'dendroid_soldier'
+  | 'unicorn'
+  | 'war_unicorn'
   | 'green_dragon'
+  | 'gold_dragon';
+
+export type TowerCreatureId =
+  | 'gremlin'
+  | 'master_gremlin'
+  | 'stone_gargoyle'
+  | 'obsidian_gargoyle'
+  | 'stone_golem'
+  | 'iron_golem'
+  | 'mage'
+  | 'arch_mage'
+  | 'genie'
+  | 'master_genie'
+  | 'naga'
+  | 'naga_queen'
+  | 'giant'
+  | 'titan';
+
+export type InfernoCreatureId =
+  | 'imp'
+  | 'familiar'
+  | 'gog'
+  | 'magog'
+  | 'hell_hound'
+  | 'cerberus'
+  | 'demon'
+  | 'horned_demon'
+  | 'pit_fiend'
+  | 'pit_lord'
+  | 'efreeti'
+  | 'efreet_sultan'
+  | 'devil'
+  | 'arch_devil';
+
+export type NeutralCreatureId =
   | 'red_dragon'
-  | 'gold_dragon'
   | 'black_dragon';
 
-export type FactionCreatureId = CastleCreatureId | NecropolisCreatureId;
+export type FactionCreatureId =
+  | CastleCreatureId
+  | NecropolisCreatureId
+  | RampartCreatureId
+  | TowerCreatureId
+  | InfernoCreatureId;
 export type CreatureId = FactionCreatureId | NeutralCreatureId;
 
 export type CreatureAbilityId =
@@ -553,7 +604,64 @@ export interface HeroWarMachines {
   catapult: boolean;
 }
 
-export type HeroClassId = 'knight' | 'cleric' | 'death_knight' | 'necromancer';
+export type HeroClassId =
+  | 'knight'
+  | 'cleric'
+  | 'death_knight'
+  | 'necromancer'
+  | 'ranger'
+  | 'druid'
+  | 'alchemist'
+  | 'wizard'
+  | 'demoniac'
+  | 'heretic';
+
+export type HeroTemplateId =
+  // Castle
+  | 'orrin'
+  | 'valeska'
+  | 'edric'
+  | 'sylvia'
+  | 'lord_haart'
+  | 'sorsha'
+  | 'christian'
+  | 'adela'
+  // Necropolis
+  | 'straker'
+  | 'vokial'
+  | 'moandor'
+  | 'charna'
+  | 'tamika'
+  | 'isra'
+  | 'clavius'
+  | 'sandro'
+  // Rampart
+  | 'mephala'
+  | 'ivor'
+  | 'kyrre'
+  | 'ufretin'
+  | 'gem'
+  | 'elleshar'
+  | 'coronius'
+  | 'uland'
+  // Tower
+  | 'fafner'
+  | 'neela'
+  | 'josephine'
+  | 'torosar'
+  | 'solmyr'
+  | 'theodorus'
+  | 'astral'
+  | 'cyra'
+  // Inferno
+  | 'calh'
+  | 'fiona'
+  | 'marius'
+  | 'rashka'
+  | 'xarfax'
+  | 'zyidar'
+  | 'ayden'
+  | 'ash';
 
 export interface PrimaryStats {
   attack: number;
@@ -572,7 +680,7 @@ export interface HeroSpecialty {
 }
 
 export interface HeroTemplate {
-  id: string;
+  id: HeroTemplateId;
   name: string;
   title: string;
   faction: FactionId;
@@ -648,6 +756,8 @@ export interface HeroState {
   pendingLevelUps?: LevelUpChoice[];
   /** Hero's recent tile coordinates for the mystical translucent "riding fog" trail. */
   recentTrail?: MapCoord[];
+  /** Once-per-hero town special buildings visited (e.g. Wall of Knowledge, Order of Fire). */
+  visitedTownSpecials?: string[];
 }
 
 // -----------------------------------------------------------------------------
@@ -819,10 +929,31 @@ export type NecropolisSpecialBuildingId =
   | 'skeleton_transformer'
   | 'unearthed_graves';
 
+export type RampartSpecialBuildingId =
+  | 'mystic_pond'
+  | 'fountain_of_fortune'
+  | 'treasury';
+
+export type TowerSpecialBuildingId =
+  | 'artifact_merchants'
+  | 'library'
+  | 'wall_of_knowledge'
+  | 'lookout_tower';
+
+export type InfernoSpecialBuildingId =
+  | 'birthing_pools'
+  | 'brimstone_stormclouds'
+  | 'castle_gate'
+  | 'order_of_fire'
+  | 'cages';
+
 export type BuildingId =
   | CommonBuildingId
   | CastleSpecialBuildingId
-  | NecropolisSpecialBuildingId;
+  | NecropolisSpecialBuildingId
+  | RampartSpecialBuildingId
+  | TowerSpecialBuildingId
+  | InfernoSpecialBuildingId;
 
 export type BuildingCategory =
   | 'hall'
@@ -951,6 +1082,8 @@ export interface CombatUnit {
   isDefending: boolean;
   isClone?: boolean;
   isSummoned?: boolean;
+  /** Units raised by unskilled Resurrection that vanish when combat ends. */
+  tempResurrectedCount?: number;
   /** Archangel once-per-battle resurrection tracking. */
   resurrectionUsed?: boolean;
   statusEffects: ActiveStatusEffect[];
@@ -1027,9 +1160,14 @@ export interface CombatOutcome {
   defenderSurviving?: ArmySlot[];
   attackerXpGained: number;
   defenderXpGained: number;
+  attackerEffectiveXpGained?: number;
+  defenderEffectiveXpGained?: number;
   attackerLeveledUp?: boolean;
   attackerLevelBefore?: number;
   attackerLevelAfter?: number;
+  defenderLeveledUp?: boolean;
+  defenderLevelBefore?: number;
+  defenderLevelAfter?: number;
   raisedUndead?: ArmySlot;
   ransomPaid?: number;
   artifactsCaptured: ArtifactId[];
@@ -1059,6 +1197,8 @@ export interface CombatState {
   log: CombatLogEntry[];
   outcome: CombatOutcome | null;
   surrenderCost?: number;
+  /** Distinct spells cast by each side during battle (for Eagle Eye learning). */
+  castSpellsBySide?: { attacker: SpellId[]; defender: SpellId[] };
 }
 
 export interface CombatAction {
@@ -1269,6 +1409,9 @@ export type MusicMood =
   | 'adventure_necropolis'
   | 'town_castle'
   | 'town_necropolis'
+  | 'town_rampart'
+  | 'town_tower'
+  | 'town_inferno'
   | 'combat_castle'
   | 'combat_necropolis'
   | 'victory'
@@ -1276,6 +1419,7 @@ export type MusicMood =
 
 /** Alias for MusicMood. */
 export type MusicTheme = MusicMood;
+export type MusicTrackId = MusicMood;
 
 export type SfxName =
   | 'click'

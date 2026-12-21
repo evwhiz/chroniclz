@@ -6,12 +6,15 @@ import {
   CASTLE_CREATURE_IDS,
   FACTION_META,
   FORTIFICATION_GROWTH_MULTIPLIER,
+  INFERNO_CREATURE_IDS,
   MAX_ARMY_SLOTS,
   MAX_HEROES_PER_PLAYER,
   NECROPOLIS_CREATURE_IDS,
+  RAMPART_CREATURE_IDS,
   SHIPYARD_BOAT_COST,
   SPELLBOOK_COST,
   TAVERN_HERO_COST,
+  TOWER_CREATURE_IDS,
   WAR_MACHINE_COSTS,
   createDefaultTemporaryBonuses,
   createDefaultWarMachines,
@@ -102,12 +105,20 @@ export function getTownBuildingsForFaction(faction: FactionId): BuildingDefiniti
   return getFactionBuildings(faction);
 }
 
+const FACTION_CREATURE_LISTS: Record<FactionId, readonly CreatureId[]> = {
+  castle: CASTLE_CREATURE_IDS,
+  necropolis: NECROPOLIS_CREATURE_IDS,
+  rampart: RAMPART_CREATURE_IDS,
+  tower: TOWER_CREATURE_IDS,
+  inferno: INFERNO_CREATURE_IDS,
+};
+
 export function getDwellingCreatureForTown(
   faction: FactionId,
   tier: number,
   upgraded: boolean,
 ): CreatureId {
-  const list = faction === 'castle' ? CASTLE_CREATURE_IDS : NECROPOLIS_CREATURE_IDS;
+  const list = FACTION_CREATURE_LISTS[faction] ?? CASTLE_CREATURE_IDS;
   const idx = (tier - 1) * 2 + (upgraded ? 1 : 0);
   return list[idx];
 }
@@ -255,13 +266,17 @@ export function generateMageGuildLevelSpells(
   town: TownState,
   level: number,
 ): SpellId[] {
-  const count = MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1;
+  const baseCount = MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1;
+  const hasLibrary = town.faction === 'tower' && town.buildings.includes('library');
+  const count = baseCount + (hasLibrary ? 1 : 0);
   const allSpells = Object.values(SPELLS).filter((s) => s.tier === level);
 
-  // Authentic HoMM III guild affinity: Castle excludes Necropolis-only undead spells,
-  // Necropolis favors Earth/Water/Dark spells but can roll across schools.
+  // Authentic HoMM III guild affinity across the 5 factions
   const filtered = allSpells.filter((s) => {
-    if (town.faction === 'castle' && (s.id === 'animate_dead' || s.id === 'death_ripple')) {
+    if (
+      (town.faction === 'castle' || town.faction === 'rampart') &&
+      (s.id === 'animate_dead' || s.id === 'death_ripple')
+    ) {
       return false;
     }
     if (town.faction === 'necropolis' && (s.id === 'bless' || s.id === 'destroy_undead')) {
@@ -292,6 +307,38 @@ export function generateMageGuildLevelSpells(
   }
 
   return shuffled.slice(0, count).map((s) => s.id);
+}
+
+export function applyTownSpecialVisitBonuses(
+  state: GameState,
+  town: TownState,
+  hero: HeroState,
+): void {
+  const specials: Array<{
+    building: BuildingId;
+    stat: 'knowledge' | 'power';
+    label: string;
+  }> = [
+    { building: 'wall_of_knowledge', stat: 'knowledge', label: 'Wall of Knowledge (+1 Knowledge)' },
+    { building: 'order_of_fire', stat: 'power', label: 'Order of Fire (+1 Spell Power)' },
+  ];
+  for (const sp of specials) {
+    if (!town.buildings.includes(sp.building)) continue;
+    const visitKey = `town_special:${town.id}:${sp.building}`;
+    hero.visitedTownSpecials = hero.visitedTownSpecials ?? [];
+    if (hero.visitedTownSpecials.includes(visitKey)) continue;
+    hero.visitedTownSpecials.push(visitKey);
+    hero.stats[sp.stat] += 1;
+    if (sp.stat === 'knowledge') {
+      hero.maxMana = getHeroMaxMana(hero);
+    }
+    addLogEntry(
+      state,
+      `${hero.name} visited ${town.name}'s ${sp.label}.`,
+      'hero',
+      hero.ownerId,
+    );
+  }
 }
 
 export function teachTownSpellsToHero(
@@ -464,9 +511,49 @@ export function buildStructure(
     refreshTavernForTown(state, town);
   }
 
+  // Handle Tower Library (+1 bonus spell per built Mage Guild tier)
+  if (buildingId === 'library') {
+    for (let idx = 0; idx < town.mageGuildSpells.length; idx++) {
+      const level = idx + 1;
+      const maxForLevel = (MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1) + 1;
+      if (town.mageGuildSpells[idx].length < maxForLevel) {
+        const candidates = shuffleDeterministic(
+          state,
+          Object.values(SPELLS).filter(
+            (s) => s.tier === level && !town.mageGuildSpells[idx].includes(s.id),
+          ),
+        );
+        if (candidates.length > 0) {
+          town.mageGuildSpells[idx].push(candidates[0].id);
+        }
+      }
+    }
+    if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+      teachTownSpellsToHero(state, town, state.heroes[town.visitingHeroId]);
+    }
+    if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+      teachTownSpellsToHero(state, town, state.heroes[town.garrisonHeroId]);
+    }
+  }
+
+  // Handle once-per-hero visiting stat buildings (Wall of Knowledge, Order of Fire)
+  if (buildingId === 'wall_of_knowledge' || buildingId === 'order_of_fire') {
+    if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
+      applyTownSpecialVisitBonuses(state, town, state.heroes[town.visitingHeroId]);
+    }
+    if (town.garrisonHeroId && state.heroes[town.garrisonHeroId]) {
+      applyTownSpecialVisitBonuses(state, town, state.heroes[town.garrisonHeroId]);
+    }
+  }
+
   // Handle Necropolis Cover of Darkness (shrouds enemy players within radius)
   if (buildingId === 'cover_of_darkness') {
     applyCoverOfDarkness(state, town);
+  }
+
+  // Handle Tower Lookout Tower fog reveal
+  if (buildingId === 'lookout_tower') {
+    updateFogOfWar(state, player.id);
   }
 
   // Handle Grail Monument
@@ -477,6 +564,10 @@ export function buildStructure(
     for (const h of Object.values(state.heroes)) {
       const idx = h.backpack.indexOf('grail');
       if (idx >= 0) h.backpack.splice(idx, 1);
+    }
+    // Tower Skyship reveals the entire adventure map
+    if (town.faction === 'tower') {
+      updateFogOfWar(state, player.id);
     }
     addLogEntry(
       state,

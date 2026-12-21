@@ -29,6 +29,7 @@ import type {
   TerrainType,
 } from '../core/types';
 import { COMBAT_GRID_COLS, COMBAT_GRID_ROWS } from '../core/constants';
+import { CREATURES } from '../data/creatures';
 import {
   SpriteFactory,
   loadIllustratedTexture,
@@ -957,6 +958,7 @@ export class CombatCanvasController {
     const view = this.unitViews.get(unitId);
     if (!view) return;
     const isUndead =
+      Boolean(CREATURES[view.unit.creatureId]?.abilities.includes('undead')) ||
       view.unit.creatureId.includes('skeleton') ||
       view.unit.creatureId.includes('zombie') ||
       view.unit.creatureId.includes('walking_dead') ||
@@ -1032,22 +1034,36 @@ export class CombatCanvasController {
 
   private resolveArenaAssetUrl(combat: CombatState): string | null {
     if (combat.siege) {
-      return combat.siege.townFaction === 'necropolis'
-        ? '/assets/arenas/arena_siege_necropolis.png'
-        : '/assets/arenas/arena_siege_castle.png';
+      switch (combat.siege.townFaction) {
+        case 'necropolis':
+          return this.sprites.getCombatArenaUrl('arena_siege_necropolis');
+        case 'rampart':
+          return this.sprites.getCombatArenaUrl('arena_rampart_forest');
+        case 'tower':
+          return this.sprites.getCombatArenaUrl('arena_tower_snow');
+        case 'inferno':
+          return this.sprites.getCombatArenaUrl('arena_inferno_lava');
+        default:
+          return this.sprites.getCombatArenaUrl('arena_siege_castle');
+      }
     }
     if (combat.terrain === 'water') return null;
-    if (
-      combat.terrain === 'subterranean' ||
-      combat.terrain === 'lava' ||
-      combat.terrain === 'rock'
-    ) {
-      return '/assets/arenas/arena_underground.png';
+    if (combat.terrain === 'lava') {
+      return this.sprites.getCombatArenaUrl('arena_inferno_lava');
+    }
+    if (combat.terrain === 'snow') {
+      return this.sprites.getCombatArenaUrl('arena_tower_snow');
+    }
+    if (combat.terrain === 'grass') {
+      return this.sprites.getCombatArenaUrl('arena_rampart_forest');
+    }
+    if (combat.terrain === 'subterranean' || combat.terrain === 'rock') {
+      return this.sprites.getCombatArenaUrl('arena_underground');
     }
     if (combat.terrain === 'dirt' || combat.terrain === 'swamp') {
-      return '/assets/arenas/arena_cursed.png';
+      return this.sprites.getCombatArenaUrl('arena_cursed');
     }
-    return '/assets/arenas/arena_grass.png';
+    return this.sprites.getCombatArenaUrl('arena_grass');
   }
 
   private syncScene(): void {
@@ -1074,11 +1090,20 @@ export class CombatCanvasController {
       }
     }
 
-    this.effects.setAmbientEnvironment(
-      theme === 'necropolis' ? 'combat_necropolis' : 'combat_castle',
-      SCENE_W,
-      SCENE_H,
-    );
+    const siegeFaction = combat.siege?.townFaction;
+    const ambientMode =
+      siegeFaction === 'necropolis'
+        ? 'combat_necropolis'
+        : siegeFaction === 'inferno' || combat.terrain === 'lava'
+          ? 'combat_inferno'
+          : siegeFaction === 'tower' || combat.terrain === 'snow'
+            ? 'combat_tower'
+            : siegeFaction === 'rampart' || combat.terrain === 'grass'
+              ? 'combat_rampart'
+              : theme === 'necropolis'
+                ? 'combat_necropolis'
+                : 'combat_castle';
+    this.effects.setAmbientEnvironment(ambientMode, SCENE_W, SCENE_H);
 
     this.syncSiegeStructures();
     this.syncObstacles();
@@ -1092,10 +1117,34 @@ export class CombatCanvasController {
     this.siegeLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     if (!this.combat?.siege) return;
     const siege = this.combat.siege;
-    const isNecro = siege.townFaction === 'necropolis';
-    const wallColor = isNecro ? 0x3b334a : 0xd6cfc2;
-    const wallEdge = isNecro ? 0x161120 : 0x57534e;
-    const trimColor = isNecro ? 0x4ade80 : 0xd4af37;
+    const fac = siege.townFaction;
+    const isNecro = fac === 'necropolis';
+    const wallColor = isNecro
+      ? 0x3b334a
+      : fac === 'inferno'
+        ? 0x382428
+        : fac === 'tower'
+          ? 0xe2e8f0
+          : fac === 'rampart'
+            ? 0xcbd5c0
+            : 0xd6cfc2;
+    const wallEdge = isNecro || fac === 'inferno' ? 0x161120 : 0x57534e;
+    const trimColor = isNecro
+      ? 0x4ade80
+      : fac === 'inferno'
+        ? 0xfb923c
+        : fac === 'tower'
+          ? 0x38bdf8
+          : 0xd4af37;
+    const towerRoofColor = isNecro
+      ? 0x581c87
+      : fac === 'inferno'
+        ? 0x991b1b
+        : fac === 'tower'
+          ? 0x0284c7
+          : fac === 'rampart'
+            ? 0x15803d
+            : 0x1d4ed8;
 
     // 1. Moat Hexes
     if (siege.hasMoat) {
@@ -1103,8 +1152,22 @@ export class CombatCanvasController {
       for (const mh of siege.moatHexes) {
         const p = hexToPixel(mh);
         this.drawHexPolygon(moatG, p.x, p.y, HEX_RADIUS - 2);
-        moatG.fill({ color: isNecro ? 0x14532d : 0x0369a1, alpha: 0.65 });
-        moatG.stroke({ width: 2, color: isNecro ? 0x4ade80 : 0x7dd3fc, alpha: 0.75 });
+        const moatFill = isNecro
+          ? 0x14532d
+          : fac === 'inferno'
+            ? 0x9a3412
+            : fac === 'rampart'
+              ? 0x166534
+              : 0x0369a1;
+        const moatEdge = isNecro
+          ? 0x4ade80
+          : fac === 'inferno'
+            ? 0xfb923c
+            : fac === 'rampart'
+              ? 0x86efac
+              : 0x7dd3fc;
+        moatG.fill({ color: moatFill, alpha: 0.65 });
+        moatG.stroke({ width: 2, color: moatEdge, alpha: 0.75 });
       }
       this.siegeLayer.addChild(moatG);
     }
@@ -1177,7 +1240,7 @@ export class CombatCanvasController {
           .stroke({ width: 2.2, color: wallEdge });
         // Conical roof
         tg.poly([p.x - 22, p.y - 54, p.x, p.y - 82, p.x + 22, p.y - 54])
-          .fill({ color: isNecro ? 0x581c87 : 0x1d4ed8 })
+          .fill({ color: towerRoofColor })
           .stroke({ width: 2, color: wallEdge });
         tg.circle(p.x, p.y - 36, 4.5).fill({ color: trimColor });
       } else {
@@ -1205,31 +1268,30 @@ export class CombatCanvasController {
     if (!this.combat) return;
 
     const terrain = this.combat.terrain;
-    const isDarkTheme =
-      this.combat.siege?.townFaction === 'necropolis' ||
-      terrain === 'dirt' ||
-      terrain === 'swamp' ||
-      terrain === 'subterranean' ||
-      terrain === 'lava' ||
-      terrain === 'rock';
     const shadowTex = this.sprites.getGroundShadowTexture();
     this.obstacleLayer.sortableChildren = true;
 
     for (const obs of this.combat.obstacles) {
       if (obs.kind === 'tree' || obs.kind === 'rock') {
-        const assetKey =
-          obs.kind === 'tree'
-            ? isDarkTheme
-              ? 'tree_dead'
-              : 'tree_pine'
-            : isDarkTheme
-              ? 'mountain_obsidian'
-              : 'mountain_alpine';
+        const obsTerrain =
+          this.combat.siege?.townFaction === 'necropolis' && terrain === 'grass'
+            ? 'dirt'
+            : this.combat.siege?.townFaction === 'inferno'
+              ? 'lava'
+              : this.combat.siege?.townFaction === 'tower'
+                ? 'snow'
+                : terrain;
+        const firstHex = obs.hexes[0] ?? { col: 0, row: 0 };
+        const assetKey = this.sprites.getObstacleAssetKey(
+          obs.kind === 'tree' ? 'forest' : 'mountain',
+          obsTerrain,
+          firstHex.col * 13 + firstHex.row * 7,
+        );
         const fallback = () =>
           this.sprites.getObstacleTexture(
             obs.kind === 'tree' ? 'forest' : 'mountain',
             0,
-            terrain,
+            obsTerrain,
           );
         const resolved = this.sprites.getIllustratedObjectTexture(assetKey, fallback);
 
@@ -1280,16 +1342,34 @@ export class CombatCanvasController {
   private computeUnitTargetHeight(unit: CombatUnit): number {
     const cid = unit.creatureId;
     if (cid.includes('dragon')) return 156;
+    if (cid === 'titan' || cid === 'giant') return 150;
+    if (cid === 'arch_devil' || cid === 'dendroid_soldier' || cid === 'dendroid_guard') return 142;
     if (cid === 'angel' || cid === 'archangel') return 138;
     if (unit.tailHex) return 138;
     if (
+      cid === 'devil' ||
+      cid === 'pit_lord' ||
+      cid === 'pit_fiend' ||
+      cid === 'efreet_sultan' ||
+      cid === 'efreeti' ||
+      cid === 'naga_queen' ||
+      cid === 'naga' ||
+      cid === 'master_genie' ||
+      cid === 'genie' ||
+      cid === 'arch_mage' ||
+      cid === 'mage' ||
+      cid === 'iron_golem' ||
+      cid === 'stone_golem' ||
       cid === 'crusader' ||
       cid === 'swordsman' ||
       cid === 'vampire_lord' ||
       cid === 'power_lich' ||
       cid === 'lich'
     ) {
-      return 120;
+      return 124;
+    }
+    if (cid === 'imp' || cid === 'familiar' || cid === 'gremlin' || cid === 'master_gremlin') {
+      return 98;
     }
     return 112;
   }
@@ -1781,7 +1861,10 @@ export class CombatCanvasController {
     if (creatureId === 'archangel' || creatureId === 'angel') return 0xfde047;
     if (creatureId === 'dread_knight' || creatureId === 'red_dragon') return 0xf97316;
     if (creatureId === 'black_dragon' || creatureId === 'wraith') return 0xa855f7;
-    if (creatureId === 'gold_dragon') return 0xfacc15;
+    if (creatureId === 'gold_dragon' || creatureId === 'war_unicorn') return 0xfacc15;
+    if (creatureId === 'green_dragon' || creatureId === 'dendroid_soldier') return 0x4ade80;
+    if (creatureId === 'titan' || creatureId === 'master_genie' || creatureId === 'genie') return 0x38bdf8;
+    if (creatureId === 'arch_devil' || creatureId === 'efreet_sultan' || creatureId === 'pit_lord') return 0xf97316;
     return null;
   }
 
@@ -1829,6 +1912,7 @@ export class CombatCanvasController {
       } else {
         const cid = view.unit.creatureId;
         const isFlyer =
+          Boolean(CREATURES[cid]?.abilities.includes('flying')) ||
           cid.includes('angel') ||
           cid.includes('griffin') ||
           cid.includes('dragon') ||

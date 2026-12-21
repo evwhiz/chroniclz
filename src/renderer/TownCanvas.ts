@@ -455,6 +455,659 @@ const NECROPOLIS_LAYOUT: BuildingSlotLayout[] = [
   },
 ];
 
+const RAMPART_LAYOUT: BuildingSlotLayout[] = [
+  {
+    chain: ['castle', 'citadel', 'fort'],
+    x: 640,
+    y: 224,
+    w: 234,
+    h: 112,
+    zIndex: 10,
+    labelMap: { fort: 'Fort', citadel: 'Citadel', castle: 'Castle' },
+    emissiveColor: 0xfde047,
+  },
+  {
+    chain: ['grail_building'],
+    x: 640,
+    y: 118,
+    w: 108,
+    h: 116,
+    zIndex: 14,
+    labelMap: { grail_building: 'Spirit Guardian (Grail)' },
+    emissiveColor: 0x4ade80,
+  },
+  {
+    chain: ['dwelling_7_upg', 'dwelling_7'],
+    x: 932,
+    y: 158,
+    w: 138,
+    h: 110,
+    zIndex: 15,
+    labelMap: { dwelling_7: 'Dragon Cliffs', dwelling_7_upg: 'Upg. Dragon Cliffs' },
+    emissiveColor: 0x4ade80,
+  },
+  {
+    chain: ['mage_guild_5', 'mage_guild_4', 'mage_guild_3', 'mage_guild_2', 'mage_guild_1'],
+    x: 1094,
+    y: 214,
+    w: 98,
+    h: 138,
+    zIndex: 18,
+    labelMap: {
+      mage_guild_1: 'Mage Guild L1',
+      mage_guild_2: 'Mage Guild L2',
+      mage_guild_3: 'Mage Guild L3',
+      mage_guild_4: 'Mage Guild L4',
+      mage_guild_5: 'Mage Guild L5',
+    },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['capitol', 'city_hall', 'town_hall', 'village_hall'],
+    x: 344,
+    y: 248,
+    w: 162,
+    h: 110,
+    zIndex: 20,
+    labelMap: {
+      village_hall: 'Village Hall',
+      town_hall: 'Town Hall',
+      city_hall: 'City Hall',
+      capitol: 'Capitol',
+    },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['dwelling_3_upg', 'dwelling_3'],
+    x: 166,
+    y: 204,
+    w: 110,
+    h: 112,
+    zIndex: 16,
+    labelMap: { dwelling_3: 'Homestead', dwelling_3_upg: 'Upg. Homestead' },
+  },
+  {
+    chain: ['mystic_pond'],
+    x: 78,
+    y: 266,
+    w: 92,
+    h: 76,
+    zIndex: 17,
+    labelMap: { mystic_pond: 'Mystic Pond' },
+    emissiveColor: 0x22d3ee,
+  },
+  {
+    chain: ['dwelling_5_upg', 'dwelling_5'],
+    x: 822,
+    y: 288,
+    w: 126,
+    h: 98,
+    zIndex: 24,
+    labelMap: { dwelling_5: 'Dendroid Arches', dwelling_5_upg: 'Upg. Dendroid Arches' },
+    emissiveColor: 0x4ade80,
+  },
+  {
+    chain: ['dwelling_6_upg', 'dwelling_6'],
+    x: 506,
+    y: 340,
+    w: 146,
+    h: 86,
+    zIndex: 28,
+    labelMap: { dwelling_6: 'Unicorn Glade', dwelling_6_upg: 'Upg. Unicorn Glade' },
+    emissiveColor: 0xfef08a,
+  },
+  {
+    chain: ['fountain_of_fortune'],
+    x: 694,
+    y: 350,
+    w: 112,
+    h: 74,
+    zIndex: 29,
+    labelMap: { fountain_of_fortune: 'Fountain of Fortune' },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['dwelling_4_upg', 'dwelling_4'],
+    x: 206,
+    y: 332,
+    w: 122,
+    h: 84,
+    zIndex: 26,
+    labelMap: { dwelling_4: 'Enchanted Spring', dwelling_4_upg: 'Upg. Enchanted Spring' },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['treasury'],
+    x: 92,
+    y: 360,
+    w: 94,
+    h: 72,
+    zIndex: 27,
+    labelMap: { treasury: 'Treasury' },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['dwelling_1_upg', 'dwelling_1'],
+    x: 158,
+    y: 428,
+    w: 112,
+    h: 74,
+    zIndex: 35,
+    labelMap: { dwelling_1: 'Centaur Stables', dwelling_1_upg: 'Upg. Centaur Stables' },
+  },
+  {
+    chain: ['dwelling_2_upg', 'dwelling_2'],
+    x: 318,
+    y: 420,
+    w: 106,
+    h: 84,
+    zIndex: 34,
+    labelMap: { dwelling_2: 'Dwarf Cottage', dwelling_2_upg: 'Upg. Dwarf Cottage' },
+  },
+  {
+    chain: ['tavern'],
+    x: 472,
+    y: 432,
+    w: 118,
+    h: 74,
+    zIndex: 36,
+    labelMap: { tavern: 'Tavern' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['marketplace'],
+    x: 642,
+    y: 438,
+    w: 126,
+    h: 72,
+    zIndex: 37,
+    labelMap: { marketplace: 'Marketplace' },
+  },
+  {
+    chain: ['resource_silo'],
+    x: 782,
+    y: 440,
+    w: 94,
+    h: 68,
+    zIndex: 38,
+    labelMap: { resource_silo: 'Resource Silo' },
+  },
+  {
+    chain: ['blacksmith'],
+    x: 928,
+    y: 418,
+    w: 112,
+    h: 74,
+    zIndex: 36,
+    labelMap: { blacksmith: 'Blacksmith' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['shipyard'],
+    x: 1118,
+    y: 434,
+    w: 140,
+    h: 78,
+    zIndex: 40,
+    labelMap: { shipyard: 'Shipyard' },
+  },
+];
+
+const TOWER_LAYOUT: BuildingSlotLayout[] = [
+  {
+    chain: ['castle', 'citadel', 'fort'],
+    x: 640,
+    y: 224,
+    w: 236,
+    h: 114,
+    zIndex: 10,
+    labelMap: { fort: 'Fort', citadel: 'Citadel', castle: 'Castle' },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['grail_building'],
+    x: 640,
+    y: 116,
+    w: 114,
+    h: 116,
+    zIndex: 14,
+    labelMap: { grail_building: 'Skyship (Grail)' },
+    emissiveColor: 0x7dd3fc,
+  },
+  {
+    chain: ['dwelling_7_upg', 'dwelling_7'],
+    x: 922,
+    y: 154,
+    w: 138,
+    h: 112,
+    zIndex: 15,
+    labelMap: { dwelling_7: 'Cloud Temple', dwelling_7_upg: 'Upg. Cloud Temple' },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['mage_guild_5', 'mage_guild_4', 'mage_guild_3', 'mage_guild_2', 'mage_guild_1'],
+    x: 1088,
+    y: 212,
+    w: 98,
+    h: 144,
+    zIndex: 18,
+    labelMap: {
+      mage_guild_1: 'Mage Guild L1',
+      mage_guild_2: 'Mage Guild L2',
+      mage_guild_3: 'Mage Guild L3',
+      mage_guild_4: 'Mage Guild L4',
+      mage_guild_5: 'Mage Guild L5',
+    },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['library'],
+    x: 1192,
+    y: 288,
+    w: 84,
+    h: 106,
+    zIndex: 20,
+    labelMap: { library: 'Library' },
+    emissiveColor: 0x67e8f9,
+  },
+  {
+    chain: ['capitol', 'city_hall', 'town_hall', 'village_hall'],
+    x: 348,
+    y: 248,
+    w: 162,
+    h: 112,
+    zIndex: 20,
+    labelMap: {
+      village_hall: 'Village Hall',
+      town_hall: 'Town Hall',
+      city_hall: 'City Hall',
+      capitol: 'Capitol',
+    },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['dwelling_4_upg', 'dwelling_4'],
+    x: 166,
+    y: 206,
+    w: 112,
+    h: 114,
+    zIndex: 16,
+    labelMap: { dwelling_4: 'Mage Tower', dwelling_4_upg: 'Upg. Mage Tower' },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['lookout_tower'],
+    x: 74,
+    y: 224,
+    w: 80,
+    h: 108,
+    zIndex: 17,
+    labelMap: { lookout_tower: 'Lookout Tower' },
+    emissiveColor: 0x7dd3fc,
+  },
+  {
+    chain: ['dwelling_5_upg', 'dwelling_5'],
+    x: 822,
+    y: 288,
+    w: 126,
+    h: 98,
+    zIndex: 24,
+    labelMap: { dwelling_5: 'Altar of Wishes', dwelling_5_upg: 'Upg. Altar of Wishes' },
+    emissiveColor: 0xfde047,
+  },
+  {
+    chain: ['dwelling_6_upg', 'dwelling_6'],
+    x: 508,
+    y: 340,
+    w: 146,
+    h: 86,
+    zIndex: 28,
+    labelMap: { dwelling_6: 'Golden Pavilion', dwelling_6_upg: 'Upg. Golden Pavilion' },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['wall_of_knowledge'],
+    x: 694,
+    y: 350,
+    w: 116,
+    h: 74,
+    zIndex: 29,
+    labelMap: { wall_of_knowledge: 'Wall of Knowledge' },
+    emissiveColor: 0x38bdf8,
+  },
+  {
+    chain: ['dwelling_3_upg', 'dwelling_3'],
+    x: 206,
+    y: 332,
+    w: 122,
+    h: 84,
+    zIndex: 26,
+    labelMap: { dwelling_3: 'Golem Factory', dwelling_3_upg: 'Upg. Golem Factory' },
+  },
+  {
+    chain: ['artifact_merchants'],
+    x: 92,
+    y: 360,
+    w: 96,
+    h: 74,
+    zIndex: 27,
+    labelMap: { artifact_merchants: 'Artifact Merchants' },
+    emissiveColor: 0xfde047,
+  },
+  {
+    chain: ['dwelling_1_upg', 'dwelling_1'],
+    x: 158,
+    y: 428,
+    w: 112,
+    h: 76,
+    zIndex: 35,
+    labelMap: { dwelling_1: 'Workshop', dwelling_1_upg: 'Upg. Workshop' },
+  },
+  {
+    chain: ['dwelling_2_upg', 'dwelling_2'],
+    x: 318,
+    y: 420,
+    w: 108,
+    h: 84,
+    zIndex: 34,
+    labelMap: { dwelling_2: 'Parapet', dwelling_2_upg: 'Upg. Parapet' },
+  },
+  {
+    chain: ['tavern'],
+    x: 472,
+    y: 432,
+    w: 118,
+    h: 74,
+    zIndex: 36,
+    labelMap: { tavern: 'Tavern' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['marketplace'],
+    x: 642,
+    y: 438,
+    w: 126,
+    h: 72,
+    zIndex: 37,
+    labelMap: { marketplace: 'Marketplace' },
+  },
+  {
+    chain: ['resource_silo'],
+    x: 782,
+    y: 440,
+    w: 94,
+    h: 68,
+    zIndex: 38,
+    labelMap: { resource_silo: 'Resource Silo' },
+  },
+  {
+    chain: ['blacksmith'],
+    x: 928,
+    y: 418,
+    w: 112,
+    h: 74,
+    zIndex: 36,
+    labelMap: { blacksmith: 'Blacksmith' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['shipyard'],
+    x: 1118,
+    y: 434,
+    w: 140,
+    h: 78,
+    zIndex: 40,
+    labelMap: { shipyard: 'Shipyard' },
+  },
+];
+
+const INFERNO_LAYOUT: BuildingSlotLayout[] = [
+  {
+    chain: ['castle', 'citadel', 'fort'],
+    x: 640,
+    y: 224,
+    w: 240,
+    h: 118,
+    zIndex: 10,
+    labelMap: { fort: 'Fort', citadel: 'Citadel', castle: 'Castle' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['grail_building'],
+    x: 640,
+    y: 118,
+    w: 108,
+    h: 118,
+    zIndex: 14,
+    labelMap: { grail_building: 'Deity of Fire (Grail)' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['dwelling_7_upg', 'dwelling_7'],
+    x: 920,
+    y: 158,
+    w: 138,
+    h: 112,
+    zIndex: 15,
+    labelMap: { dwelling_7: 'Forsaken Palace', dwelling_7_upg: 'Upg. Forsaken Palace' },
+    emissiveColor: 0xef4444,
+  },
+  {
+    chain: ['mage_guild_5', 'mage_guild_4', 'mage_guild_3', 'mage_guild_2', 'mage_guild_1'],
+    x: 1088,
+    y: 214,
+    w: 98,
+    h: 142,
+    zIndex: 18,
+    labelMap: {
+      mage_guild_1: 'Mage Guild L1',
+      mage_guild_2: 'Mage Guild L2',
+      mage_guild_3: 'Mage Guild L3',
+      mage_guild_4: 'Mage Guild L4',
+      mage_guild_5: 'Mage Guild L5',
+    },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['brimstone_stormclouds'],
+    x: 1192,
+    y: 294,
+    w: 88,
+    h: 96,
+    zIndex: 20,
+    labelMap: { brimstone_stormclouds: 'Brimstone Stormclouds' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['capitol', 'city_hall', 'town_hall', 'village_hall'],
+    x: 348,
+    y: 248,
+    w: 162,
+    h: 112,
+    zIndex: 20,
+    labelMap: {
+      village_hall: 'Village Hall',
+      town_hall: 'Town Hall',
+      city_hall: 'City Hall',
+      capitol: 'Capitol',
+    },
+    emissiveColor: 0xfacc15,
+  },
+  {
+    chain: ['dwelling_5_upg', 'dwelling_5'],
+    x: 166,
+    y: 210,
+    w: 114,
+    h: 112,
+    zIndex: 16,
+    labelMap: { dwelling_5: 'Hell Hole', dwelling_5_upg: 'Upg. Hell Hole' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['castle_gate'],
+    x: 82,
+    y: 274,
+    w: 90,
+    h: 92,
+    zIndex: 18,
+    labelMap: { castle_gate: 'Castle Gate' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['dwelling_4_upg', 'dwelling_4'],
+    x: 822,
+    y: 288,
+    w: 128,
+    h: 100,
+    zIndex: 24,
+    labelMap: { dwelling_4: 'Demon Gate', dwelling_4_upg: 'Upg. Demon Gate' },
+    emissiveColor: 0xef4444,
+  },
+  {
+    chain: ['dwelling_6_upg', 'dwelling_6'],
+    x: 508,
+    y: 338,
+    w: 146,
+    h: 88,
+    zIndex: 28,
+    labelMap: { dwelling_6: 'Fire Lake', dwelling_6_upg: 'Upg. Fire Lake' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['birthing_pools'],
+    x: 694,
+    y: 350,
+    w: 114,
+    h: 76,
+    zIndex: 29,
+    labelMap: { birthing_pools: 'Birthing Pools' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['dwelling_3_upg', 'dwelling_3'],
+    x: 206,
+    y: 332,
+    w: 122,
+    h: 84,
+    zIndex: 26,
+    labelMap: { dwelling_3: 'Kennels', dwelling_3_upg: 'Upg. Kennels' },
+  },
+  {
+    chain: ['order_of_fire'],
+    x: 94,
+    y: 364,
+    w: 92,
+    h: 74,
+    zIndex: 27,
+    labelMap: { order_of_fire: 'Order of Fire' },
+    emissiveColor: 0xef4444,
+  },
+  {
+    chain: ['dwelling_1_upg', 'dwelling_1'],
+    x: 158,
+    y: 428,
+    w: 112,
+    h: 76,
+    zIndex: 35,
+    labelMap: { dwelling_1: 'Imp Crucible', dwelling_1_upg: 'Upg. Imp Crucible' },
+  },
+  {
+    chain: ['cages'],
+    x: 58,
+    y: 440,
+    w: 84,
+    h: 64,
+    zIndex: 36,
+    labelMap: { cages: 'Cages' },
+  },
+  {
+    chain: ['dwelling_2_upg', 'dwelling_2'],
+    x: 316,
+    y: 422,
+    w: 114,
+    h: 80,
+    zIndex: 34,
+    labelMap: { dwelling_2: 'Hall of Sins', dwelling_2_upg: 'Upg. Hall of Sins' },
+  },
+  {
+    chain: ['tavern'],
+    x: 472,
+    y: 432,
+    w: 118,
+    h: 74,
+    zIndex: 36,
+    labelMap: { tavern: 'Tavern' },
+    emissiveColor: 0xfb923c,
+  },
+  {
+    chain: ['marketplace'],
+    x: 642,
+    y: 438,
+    w: 126,
+    h: 72,
+    zIndex: 37,
+    labelMap: { marketplace: 'Marketplace' },
+  },
+  {
+    chain: ['resource_silo'],
+    x: 782,
+    y: 440,
+    w: 94,
+    h: 68,
+    zIndex: 38,
+    labelMap: { resource_silo: 'Resource Silo' },
+  },
+  {
+    chain: ['blacksmith'],
+    x: 928,
+    y: 418,
+    w: 112,
+    h: 74,
+    zIndex: 36,
+    labelMap: { blacksmith: 'Blacksmith' },
+    emissiveColor: 0xf97316,
+  },
+  {
+    chain: ['shipyard'],
+    x: 1118,
+    y: 434,
+    w: 140,
+    h: 78,
+    zIndex: 40,
+    labelMap: { shipyard: 'Shipyard' },
+  },
+];
+
+function getFactionLayout(faction: FactionId): BuildingSlotLayout[] {
+  switch (faction) {
+    case 'necropolis':
+      return NECROPOLIS_LAYOUT;
+    case 'rampart':
+      return RAMPART_LAYOUT;
+    case 'tower':
+      return TOWER_LAYOUT;
+    case 'inferno':
+      return INFERNO_LAYOUT;
+    default:
+      return CASTLE_LAYOUT;
+  }
+}
+
+function getFactionAccentNum(faction: FactionId): number {
+  switch (faction) {
+    case 'necropolis':
+      return 0x34d399;
+    case 'rampart':
+      return 0x4ade80;
+    case 'tower':
+      return 0x38bdf8;
+    case 'inferno':
+      return 0xfb923c;
+    default:
+      return 0xfacc15;
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Procedural Fallback Panorama Generator (used while/if PNG streams in)
 // -----------------------------------------------------------------------------
@@ -470,11 +1123,12 @@ function getProceduralTownPanoramaTexture(faction: FactionId): Texture {
   canvas.height = TOWN_H;
   const ctx = canvas.getContext('2d')!;
 
-  if (faction === 'castle') {
+  if (faction === 'castle' || faction === 'rampart') {
+    const isRampart = faction === 'rampart';
     const sky = ctx.createLinearGradient(0, 0, 0, 260);
-    sky.addColorStop(0, '#173b73');
-    sky.addColorStop(0.5, '#4c88c4');
-    sky.addColorStop(1, '#dcebf7');
+    sky.addColorStop(0, isRampart ? '#134e4a' : '#173b73');
+    sky.addColorStop(0.5, isRampart ? '#3b8c6e' : '#4c88c4');
+    sky.addColorStop(1, isRampart ? '#d8f3dc' : '#dcebf7');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, TOWN_W, 270);
 
@@ -486,9 +1140,9 @@ function getProceduralTownPanoramaTexture(faction: FactionId): Texture {
     ctx.fillRect(0, 0, 560, 320);
 
     const mGrad = ctx.createLinearGradient(0, 40, 0, 250);
-    mGrad.addColorStop(0, '#eef6ff');
-    mGrad.addColorStop(0.4, '#6e89ad');
-    mGrad.addColorStop(1, '#374c6b');
+    mGrad.addColorStop(0, isRampart ? '#dcfce7' : '#eef6ff');
+    mGrad.addColorStop(0.4, isRampart ? '#4d7c66' : '#6e89ad');
+    mGrad.addColorStop(1, isRampart ? '#1e3a2f' : '#374c6b');
     ctx.fillStyle = mGrad;
     ctx.beginPath();
     ctx.moveTo(0, 220);
@@ -505,8 +1159,8 @@ function getProceduralTownPanoramaTexture(faction: FactionId): Texture {
     ctx.fill();
 
     const hill1 = ctx.createLinearGradient(0, 180, 0, 420);
-    hill1.addColorStop(0, '#4d8c45');
-    hill1.addColorStop(1, '#264d29');
+    hill1.addColorStop(0, isRampart ? '#2d7a46' : '#4d8c45');
+    hill1.addColorStop(1, isRampart ? '#133820' : '#264d29');
     ctx.fillStyle = hill1;
     ctx.beginPath();
     ctx.moveTo(0, 235);
@@ -516,6 +1170,66 @@ function getProceduralTownPanoramaTexture(faction: FactionId): Texture {
     ctx.lineTo(0, TOWN_H);
     ctx.closePath();
     ctx.fill();
+  } else if (faction === 'tower') {
+    const sky = ctx.createLinearGradient(0, 0, 0, 260);
+    sky.addColorStop(0, '#0f274d');
+    sky.addColorStop(0.55, '#2b588f');
+    sky.addColorStop(1, '#dbeafe');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, TOWN_W, 270);
+
+    const mGrad = ctx.createLinearGradient(0, 40, 0, 260);
+    mGrad.addColorStop(0, '#f8fafc');
+    mGrad.addColorStop(0.45, '#93c5fd');
+    mGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = mGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 230);
+    ctx.lineTo(160, 62);
+    ctx.lineTo(350, 170);
+    ctx.lineTo(540, 38);
+    ctx.lineTo(760, 158);
+    ctx.lineTo(980, 52);
+    ctx.lineTo(1280, 108);
+    ctx.lineTo(1280, 265);
+    ctx.lineTo(0, 265);
+    ctx.closePath();
+    ctx.fill();
+
+    const snowGround = ctx.createLinearGradient(0, 200, 0, TOWN_H);
+    snowGround.addColorStop(0, '#dbeafe');
+    snowGround.addColorStop(0.5, '#94a3b8');
+    snowGround.addColorStop(1, '#334155');
+    ctx.fillStyle = snowGround;
+    ctx.fillRect(0, 210, TOWN_W, TOWN_H - 210);
+  } else if (faction === 'inferno') {
+    const sky = ctx.createLinearGradient(0, 0, 0, 270);
+    sky.addColorStop(0, '#140507');
+    sky.addColorStop(0.55, '#450a0a');
+    sky.addColorStop(1, '#7c2d12');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, TOWN_W, 270);
+
+    ctx.fillStyle = '#1c0f12';
+    ctx.beginPath();
+    ctx.moveTo(0, 230);
+    ctx.lineTo(170, 78);
+    ctx.lineTo(340, 182);
+    ctx.lineTo(560, 48);
+    ctx.lineTo(780, 165);
+    ctx.lineTo(1020, 66);
+    ctx.lineTo(1280, 114);
+    ctx.lineTo(1280, 270);
+    ctx.lineTo(0, 270);
+    ctx.closePath();
+    ctx.fill();
+
+    const basalt = ctx.createLinearGradient(0, 205, 0, TOWN_H);
+    basalt.addColorStop(0, '#361614');
+    basalt.addColorStop(0.6, '#221012');
+    basalt.addColorStop(1, '#0e0709');
+    ctx.fillStyle = basalt;
+    ctx.fillRect(0, 210, TOWN_W, TOWN_H - 210);
   } else {
     const sky = ctx.createLinearGradient(0, 0, 0, 270);
     sky.addColorStop(0, '#070412');
@@ -574,8 +1288,8 @@ function drawBuiltHotspotGraphic(
 ): void {
   g.clear();
   const isNecro = faction === 'necropolis';
-  const accent = isNecro ? 0x34d399 : 0xfacc15;
-  const secondary = isNecro ? 0x38bdf8 : 0x60a5fa;
+  const accent = getFactionAccentNum(faction);
+  const secondary = isNecro || faction === 'inferno' ? 0xfde047 : 0x60a5fa;
   const hw = w / 2;
   const hh = h / 2;
 
@@ -909,7 +1623,7 @@ export class TownCanvasController {
       return;
     }
 
-    const layout = this.town.faction === 'necropolis' ? NECROPOLIS_LAYOUT : CASTLE_LAYOUT;
+    const layout = getFactionLayout(this.town.faction);
     const slot = layout.find((s) => s.chain.includes(buildingId)) ?? null;
     this.previewSlot = slot;
     if (!slot) {
@@ -939,9 +1653,19 @@ export class TownCanvasController {
     const entry = this.renderedBuildings.find((b) => b.buildingId === buildingId);
     const x = entry ? entry.slot.x : TOWN_W / 2;
     const y = entry ? entry.slot.y : TOWN_H / 2;
-    if (this.town?.faction === 'necropolis') {
+    const fac = this.town?.faction ?? 'castle';
+    if (fac === 'necropolis') {
       this.effects.spawnDeathCloud(x, y);
       this.effects.spawnBuffAura(x, y, 0x38bdf8);
+    } else if (fac === 'inferno') {
+      this.effects.spawnFireball(x, y, 54);
+      this.effects.spawnTreasureBurst(x, y);
+    } else if (fac === 'tower') {
+      this.effects.spawnIceBurst(x, y);
+      this.effects.spawnBuffAura(x, y, 0x38bdf8);
+    } else if (fac === 'rampart') {
+      this.effects.spawnHealingSparkles(x, y);
+      this.effects.spawnTreasureBurst(x, y);
     } else {
       this.effects.spawnResurrectionBeam(x, y);
       this.effects.spawnTreasureBurst(x, y);
@@ -954,10 +1678,8 @@ export class TownCanvasController {
       this.backdropSprite.texture = getProceduralTownPanoramaTexture(faction);
       this.updateSceneFit(this.viewW, this.viewH);
     }
-    const url =
-      faction === 'necropolis'
-        ? '/assets/towns/necropolis_panorama.png'
-        : '/assets/towns/castle_panorama.png';
+    const url = this.sprites.getTownPanoramaUrl(faction);
+    if (!url) return;
     void loadIllustratedTexture(url, () => getProceduralTownPanoramaTexture(faction)).then(
       (tex) => {
         if (this.destroyed || !this.mounted || this.town?.faction !== faction) return;
@@ -974,42 +1696,66 @@ export class TownCanvasController {
     this.shimmerDrops.length = 0;
 
     const isNecro = faction === 'necropolis';
+    const isInferno = faction === 'inferno';
+    const isTower = faction === 'tower';
 
-    // Drifting alpine clouds (Castle) OR luminous emerald-violet aurora ribbons (Necropolis)
+    // Drifting clouds / aurora ribbons / ash clouds
     for (let i = 0; i < 6; i++) {
       const g = new Graphics();
       if (isNecro) {
         const col = i % 2 === 0 ? 0x34d399 : 0xa855f7;
         g.ellipse(0, 0, 120 + i * 24, 18 + (i % 3) * 6).fill({ color: col, alpha: 0.14 });
         g.blendMode = 'add';
+      } else if (isInferno) {
+        const col = i % 2 === 0 ? 0xf97316 : 0x7f1d1d;
+        g.ellipse(0, 0, 110 + i * 22, 20 + (i % 3) * 6).fill({ color: col, alpha: 0.15 });
+        g.blendMode = 'add';
       } else {
-        g.ellipse(0, 0, 78 + i * 16, 18 + (i % 3) * 5).fill({ color: 0xffffff, alpha: 0.24 });
+        g.ellipse(0, 0, 78 + i * 16, 18 + (i % 3) * 5).fill({
+          color: isTower ? 0xe0f2fe : 0xffffff,
+          alpha: 0.24,
+        });
         g.ellipse(42, -5, 50, 14).fill({ color: 0xfffbeb, alpha: 0.2 });
       }
-      const baseY = isNecro ? 48 + (i % 3) * 34 : 42 + (i % 3) * 28;
+      const baseY = isNecro || isInferno ? 48 + (i % 3) * 34 : 42 + (i % 3) * 28;
       g.position.set((i * 230) % TOWN_W, baseY);
       this.atmosphereLayer.addChild(g);
       this.clouds.push({
         sprite: g,
-        speed: (isNecro ? 12 : 9) + i * 2.2,
+        speed: (isNecro || isInferno ? 12 : 9) + i * 2.2,
         baseY,
         phase: i * 1.15,
       });
     }
 
-    // Animated waterfall mist droplets (Castle) / cyan spectral river currents (Necropolis)
+    // Animated waterfall mist / spectral river / falling frost / rising lava embers
     for (let i = 0; i < 14; i++) {
       const g = new Graphics();
       if (isNecro) {
         g.ellipse(0, 0, 14 + (i % 3) * 6, 3).fill({ color: 0x38bdf8, alpha: 0.34 });
         g.blendMode = 'add';
-        g.position.set(440 + (i * 34) % 380, 260 + (i * 21) % 210);
+        g.position.set(440 + ((i * 34) % 380), 260 + ((i * 21) % 210));
         this.waterShimmerLayer.addChild(g);
         this.shimmerDrops.push({ sprite: g, speed: 24 + (i % 4) * 8, minY: 255, maxY: 485 });
+      } else if (isInferno) {
+        g.circle(0, 0, 2.5 + (i % 3) * 1.1).fill({
+          color: i % 2 === 0 ? 0xfb923c : 0xfef08a,
+          alpha: 0.42,
+        });
+        g.blendMode = 'add';
+        g.position.set(160 + ((i * 78) % 960), 160 + ((i * 29) % 320));
+        this.waterShimmerLayer.addChild(g);
+        this.shimmerDrops.push({ sprite: g, speed: -(32 + (i % 4) * 10), minY: 110, maxY: 495 });
+      } else if (isTower) {
+        g.circle(0, 0, 2.2 + (i % 2) * 1.1).fill({ color: 0xe0f2fe, alpha: 0.38 });
+        g.blendMode = 'add';
+        g.position.set(120 + ((i * 88) % 1040), 40 + ((i * 33) % 360));
+        this.waterShimmerLayer.addChild(g);
+        this.shimmerDrops.push({ sprite: g, speed: 26 + (i % 4) * 9, minY: 20, maxY: 480 });
       } else {
         g.roundRect(-2, -10, 4, 20, 2).fill({ color: 0xe0f2fe, alpha: 0.32 });
         g.blendMode = 'add';
-        g.position.set(956 + (i * 9) % 52, 200 + (i * 23) % 200);
+        g.position.set(956 + ((i * 9) % 52), 200 + ((i * 23) % 200));
         this.waterShimmerLayer.addChild(g);
         this.shimmerDrops.push({ sprite: g, speed: 68 + (i % 4) * 18, minY: 196, maxY: 416 });
       }
@@ -1019,15 +1765,11 @@ export class TownCanvasController {
   private syncTownScene(): void {
     if (!this.town) return;
     const town = this.town;
-    const isNecro = town.faction === 'necropolis';
+    const fac = town.faction;
 
-    this.loadFactionBackdrop(town.faction);
-    this.rebuildAtmosphere(town.faction);
-    this.effects.setAmbientEnvironment(
-      isNecro ? 'town_necropolis' : 'town_castle',
-      TOWN_W,
-      TOWN_H,
-    );
+    this.loadFactionBackdrop(fac);
+    this.rebuildAtmosphere(fac);
+    this.effects.setAmbientEnvironment(`town_${fac}`, TOWN_W, TOWN_H);
 
     this.buildingLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.renderedBuildings.length = 0;
@@ -1035,7 +1777,7 @@ export class TownCanvasController {
     this.tooltipContainer.visible = false;
 
     const builtSet = new Set<BuildingId>(town.buildings);
-    const layout = isNecro ? NECROPOLIS_LAYOUT : CASTLE_LAYOUT;
+    const layout = getFactionLayout(fac);
 
     for (const slot of layout) {
       const activeId = slot.chain.find((id) => builtSet.has(id));
@@ -1048,12 +1790,12 @@ export class TownCanvasController {
       g.eventMode = 'static';
       g.cursor = 'pointer';
 
-      drawBuiltHotspotGraphic(g, activeId, town.faction, slot.w, slot.h, false);
+      drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, false);
 
       g.on('pointerover', () => {
         this.hoveredBuildingId = activeId;
-        drawBuiltHotspotGraphic(g, activeId, town.faction, slot.w, slot.h, true);
-        this.showTooltip(slot.x, slot.y - slot.h / 2 - 14, label, isNecro);
+        drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, true);
+        this.showTooltip(slot.x, slot.y - slot.h / 2 - 14, label, fac);
         this.callbacks.onBuildingHover?.(activeId);
       });
 
@@ -1063,7 +1805,7 @@ export class TownCanvasController {
           this.tooltipContainer.visible = false;
           this.callbacks.onBuildingHover?.(null);
         }
-        drawBuiltHotspotGraphic(g, activeId, town.faction, slot.w, slot.h, false);
+        drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, false);
       });
 
       g.on('pointertap', () => {
@@ -1113,7 +1855,7 @@ export class TownCanvasController {
     this.effects.setDynamicLights(lights);
   }
 
-  private showTooltip(x: number, y: number, label: string, isNecro: boolean): void {
+  private showTooltip(x: number, y: number, label: string, faction: FactionId): void {
     this.tooltipText.text = label;
     const padX = 16;
     const padY = 8;
@@ -1126,7 +1868,7 @@ export class TownCanvasController {
     this.tooltipBg
       .roundRect(-tw / 2, -th / 2, tw, th, 8)
       .fill({ color: 0x0b0e18, alpha: 0.92 })
-      .stroke({ width: 1.8, color: isNecro ? 0x34d399 : 0xd4af37, alpha: 0.95 });
+      .stroke({ width: 1.8, color: getFactionAccentNum(faction), alpha: 0.95 });
 
     this.tooltipContainer.position.set(clampedX, clampedY);
     this.tooltipContainer.visible = true;
@@ -1147,7 +1889,8 @@ export class TownCanvasController {
 
     for (const d of this.shimmerDrops) {
       d.sprite.y += d.speed * dt;
-      if (d.sprite.y > d.maxY) d.sprite.y = d.minY;
+      if (d.speed >= 0 && d.sprite.y > d.maxY) d.sprite.y = d.minY;
+      if (d.speed < 0 && d.sprite.y < d.minY) d.sprite.y = d.maxY;
     }
 
     if (this.previewSlot && this.town && this.previewContainer.visible) {

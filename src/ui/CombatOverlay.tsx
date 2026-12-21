@@ -6,13 +6,16 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Crosshair,
   Flag,
   Handshake,
   Hourglass,
+  RotateCcw,
   ScrollText,
   Shield,
   Skull,
   Sparkles,
+  Star,
   Swords,
   Trophy,
   X,
@@ -20,9 +23,11 @@ import {
 import {
   ARTIFACT_SLOTS,
   FACTION_META,
+  getXpForLevel,
   type ArmySlot,
   type ArtifactDefinition,
   type ArtifactId,
+  type CombatLogEntry,
   type CombatState,
   type CombatUnit,
   type CreatureDefinition,
@@ -37,7 +42,6 @@ import {
   SafePortraitImg,
   formatNumber,
   getCostEntries,
-  getHeroXpProgress,
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
@@ -54,6 +58,102 @@ export interface CombatHoverPreviewState {
   screenY: number;
   unit: CombatUnit;
   attackPreview?: CombatAttackPreviewData | null;
+}
+
+function getCombatTickerVisual(entry: CombatLogEntry): {
+  icon: React.ReactNode;
+  color: string;
+} {
+  const txt = entry.text.toLowerCase();
+
+  if (entry.kind === 'attack') {
+    if (txt.includes('retaliat')) {
+      return { icon: <RotateCcw size={11} style={{ flexShrink: 0 }} />, color: '#fb923c' };
+    }
+    if (txt.includes('shoot') || txt.includes('volley') || txt.includes('fire')) {
+      return { icon: <Crosshair size={11} style={{ flexShrink: 0 }} />, color: '#38bdf8' };
+    }
+    const hasKills = /\([1-9]\d*\s+perished\)/.test(txt) || txt.includes('slain');
+    if (hasKills) {
+      return { icon: <Skull size={11} style={{ flexShrink: 0 }} />, color: '#f87171' };
+    }
+    return { icon: <Swords size={11} style={{ flexShrink: 0 }} />, color: '#fca5a5' };
+  }
+  if (entry.kind === 'spell') {
+    return { icon: <Sparkles size={11} style={{ flexShrink: 0 }} />, color: '#93c5fd' };
+  }
+  if (entry.kind === 'morale' || entry.kind === 'luck') {
+    return { icon: <Star size={11} style={{ flexShrink: 0 }} />, color: '#f7dc84' };
+  }
+  if (entry.kind === 'siege') {
+    return { icon: <Castle size={11} style={{ flexShrink: 0 }} />, color: '#fdba74' };
+  }
+  if (entry.kind === 'ability') {
+    return { icon: <Skull size={11} style={{ flexShrink: 0 }} />, color: '#4ade80' };
+  }
+  if (txt.includes('wait')) {
+    return { icon: <Hourglass size={11} style={{ flexShrink: 0 }} />, color: '#cbd5e1' };
+  }
+  if (txt.includes('defen')) {
+    return { icon: <Shield size={11} style={{ flexShrink: 0 }} />, color: '#a5b4fc' };
+  }
+  return { icon: <ScrollText size={11} style={{ flexShrink: 0 }} />, color: 'var(--text-secondary)' };
+}
+
+function computeEffectiveXpFallback(hero: HeroState | null, baseXp: number): number {
+  if (!hero || baseXp <= 0) return Math.max(0, baseXp);
+  const learning = hero.secondarySkills.find((s) => s.skillId === 'learning');
+  const mult =
+    learning?.level === 'expert'
+      ? 1.15
+      : learning?.level === 'advanced'
+        ? 1.1
+        : learning?.level === 'basic'
+          ? 1.05
+          : 1;
+  return Math.round(baseXp * mult);
+}
+
+function computeProjectedHeroXpDisplay(
+  hero: HeroState,
+  effectiveXpGained: number,
+  levelBeforeOverride?: number,
+  levelAfterOverride?: number,
+  leveledUpOverride?: boolean,
+): {
+  levelBefore: number;
+  levelAfter: number;
+  leveledUp: boolean;
+  projectedXp: number;
+  currentLevelFloorXp: number;
+  nextLevelXp: number;
+  pct: number;
+} {
+  const levelBefore = levelBeforeOverride ?? hero.level;
+  // completeCombatAndAwardXp runs on Continue, so hero.xp may not include post-battle XP yet.
+  const projectedXp = hero.xp + Math.max(0, effectiveXpGained);
+  let levelAfter = Math.max(levelBefore, levelAfterOverride ?? hero.level);
+  while (projectedXp >= getXpForLevel(levelAfter + 1)) {
+    levelAfter += 1;
+  }
+  const currentLevelFloorXp = getXpForLevel(levelAfter);
+  const nextLevelXp = getXpForLevel(levelAfter + 1);
+  const span = Math.max(1, nextLevelXp - currentLevelFloorXp);
+  const pct = Math.max(0, Math.min(100, ((projectedXp - currentLevelFloorXp) / span) * 100));
+  const leveledUp = Boolean(
+    leveledUpOverride ||
+      levelAfter > levelBefore ||
+      (hero.pendingLevelUps && hero.pendingLevelUps.length > 0),
+  );
+  return {
+    levelBefore,
+    levelAfter,
+    leveledUp,
+    projectedXp,
+    currentLevelFloorXp,
+    nextLevelXp,
+    pct,
+  };
 }
 
 export interface CombatOverlayProps {
@@ -406,67 +506,141 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         </FloatingTooltipCard>
       )}
 
-      {/* Collapsible Combat Log Drawer */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 12,
-          bottom: 84,
-          width: 340,
-          maxWidth: '42vw',
-          zIndex: 14,
-        }}
-      >
-        <button
-          type="button"
-          className="hud-icon-btn hud-glass"
-          style={{ marginBottom: 4 }}
-          onClick={() => setLogExpanded((v) => !v)}
-        >
-          <ScrollText size={13} />
-          <span>Combat Log ({combat.log.length})</span>
-          {logExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-        </button>
-        {logExpanded && (
-          <div
-            className="hud-glass-strong"
-            style={{
-              maxHeight: 190,
-              overflowY: 'auto',
-              padding: '8px 10px',
-              borderRadius: 9,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-              fontSize: '0.73rem',
-            }}
-          >
-            {combat.log.slice(-24).map((entry) => (
+      {/* Bottom Tactical Control Dock (Anchored cleanly in bottom frame without overlapping battlefield hexes) */}
+      <div className="combat-bottom-dock hud-glass">
+        {/* Compact 3-Move Live Combat Ticker + Click-to-Expand Full Log */}
+        <div className="combat-live-ticker">
+          {logExpanded && (
+            <div
+              className="hud-glass-strong"
+              style={{
+                position: 'absolute',
+                left: 0,
+                bottom: 'calc(100% + 8px)',
+                width: 'min(390px, 84vw)',
+                maxHeight: 205,
+                overflowY: 'auto',
+                padding: '8px 10px',
+                borderRadius: 9,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                fontSize: '0.72rem',
+                zIndex: 25,
+                boxShadow: '0 12px 30px rgba(0,0,0,0.8)',
+              }}
+            >
               <div
-                key={entry.id}
                 style={{
-                  color:
-                    entry.kind === 'spell'
-                      ? '#93c5fd'
-                      : entry.kind === 'morale' || entry.kind === 'luck'
-                        ? '#f7dc84'
-                        : entry.kind === 'siege'
-                          ? '#fdba74'
-                          : 'var(--text-primary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid rgba(212, 175, 55, 0.24)',
+                  paddingBottom: 4,
+                  marginBottom: 2,
                 }}
               >
-                <span style={{ color: 'var(--text-muted)', marginRight: 5 }}>
-                  R{entry.round}
-                </span>
-                {entry.text}
+                <strong className="font-display" style={{ fontSize: '0.76rem', color: 'var(--gold-bright)' }}>
+                  Full Battle Log ({combat.log.length})
+                </strong>
+                <button
+                  type="button"
+                  className="hud-icon-btn"
+                  style={{ height: 20, padding: '0 6px', fontSize: '0.64rem' }}
+                  onClick={() => setLogExpanded(false)}
+                >
+                  <X size={11} />
+                </button>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+              {combat.log
+                .slice(-30)
+                .reverse()
+                .map((entry) => {
+                  const vis = getCombatTickerVisual(entry);
+                  return (
+                    <div
+                      key={entry.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 6,
+                        color: vis.color,
+                      }}
+                    >
+                      <span style={{ marginTop: 2 }}>{vis.icon}</span>
+                      <span>
+                        <span style={{ color: 'var(--text-muted)', marginRight: 5 }}>
+                          R{entry.round}
+                        </span>
+                        {entry.text}
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
 
-      {/* Bottom Tactical Control Dock */}
-      <div className="combat-bottom-dock hud-glass">
+          {(() => {
+            const recentThree = combat.log.slice(-3).reverse();
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {recentThree.length === 0 ? (
+                    <div className="combat-ticker-row" style={{ color: 'var(--text-muted)' }}>
+                      <ScrollText size={11} style={{ flexShrink: 0 }} />
+                      <span className="combat-ticker-text">Battle joined — awaiting opening move</span>
+                    </div>
+                  ) : (
+                    recentThree.map((entry, idx) => {
+                      const vis = getCombatTickerVisual(entry);
+                      return (
+                        <div
+                          key={entry.id}
+                          className="combat-ticker-row"
+                          style={{
+                            color: vis.color,
+                            opacity: idx === 0 ? 1 : idx === 1 ? 0.82 : 0.66,
+                          }}
+                          title={`Round ${entry.round}: ${entry.text}`}
+                        >
+                          {vis.icon}
+                          <span className="combat-ticker-text">
+                            <span style={{ color: 'var(--text-muted)', marginRight: 4 }}>
+                              R{entry.round}
+                            </span>
+                            {entry.text}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <RichTooltip content={logExpanded ? 'Collapse full combat log' : 'Expand full combat log'}>
+                  <button
+                    type="button"
+                    className={`hud-icon-btn ${logExpanded ? 'active' : ''}`}
+                    style={{
+                      height: 44,
+                      padding: '0 6px',
+                      flexDirection: 'column',
+                      gap: 1,
+                      fontSize: '0.6rem',
+                      flexShrink: 0,
+                    }}
+                    onClick={() => setLogExpanded((v) => !v)}
+                    aria-label="Toggle Combat Log"
+                  >
+                    <ScrollText size={12} />
+                    <span>{combat.log.length}</span>
+                    {logExpanded ? <ChevronDown size={10} /> : <ChevronUp size={10} />}
+                  </button>
+                </RichTooltip>
+              </div>
+            );
+          })()}
+        </div>
+
         {/* Initiative Turn Order Strip */}
         <div
           style={{
@@ -637,9 +811,14 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         const outcomeExt = outcome as typeof outcome & {
           attackerSurviving?: ArmySlot[];
           defenderSurviving?: ArmySlot[];
+          attackerEffectiveXpGained?: number;
+          defenderEffectiveXpGained?: number;
           attackerLeveledUp?: boolean;
           attackerLevelBefore?: number;
           attackerLevelAfter?: number;
+          defenderLeveledUp?: boolean;
+          defenderLevelBefore?: number;
+          defenderLevelAfter?: number;
           lootedResources?: PartialResourceBundle;
         };
 
@@ -660,11 +839,12 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         const attackerSurviving = outcomeExt.attackerSurviving ?? deriveSurviving('attacker');
         const defenderSurviving = outcomeExt.defenderSurviving ?? deriveSurviving('defender');
         const lootedResourceEntries = getCostEntries(outcomeExt.lootedResources);
-        const attackerXpInfo = attackerHero ? getHeroXpProgress(attackerHero) : null;
-        const attackerLeveled = Boolean(
-          outcomeExt.attackerLeveledUp ||
-            (attackerHero?.pendingLevelUps && attackerHero.pendingLevelUps.length > 0),
-        );
+        const attackerEffectiveXp =
+          outcomeExt.attackerEffectiveXpGained ??
+          computeEffectiveXpFallback(attackerHero, outcome.attackerXpGained);
+        const defenderEffectiveXp =
+          outcomeExt.defenderEffectiveXpGained ??
+          computeEffectiveXpFallback(defenderHero, outcome.defenderXpGained);
 
         const renderMonsterRow = (
           items: ArmySlot[],
@@ -729,7 +909,8 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         const renderHeroChronicleCard = (
           side: 'attacker' | 'defender',
           hero: HeroState | null,
-          xpGained: number,
+          baseXpGained: number,
+          effectiveXpGained: number,
           losses: ArmySlot[],
           surviving: ArmySlot[],
         ) => {
@@ -741,6 +922,16 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 (id): id is ArtifactId => Boolean(id),
               )
             : [];
+          const xpDisplay = hero
+            ? computeProjectedHeroXpDisplay(
+                hero,
+                effectiveXpGained,
+                isAtk ? outcomeExt.attackerLevelBefore : outcomeExt.defenderLevelBefore,
+                isAtk ? outcomeExt.attackerLevelAfter : outcomeExt.defenderLevelAfter,
+                isAtk ? outcomeExt.attackerLeveledUp : outcomeExt.defenderLeveledUp,
+              )
+            : null;
+          const learningBonusXp = Math.max(0, effectiveXpGained - baseXpGained);
 
           return (
             <div
@@ -777,45 +968,77 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     <strong className="font-display" style={{ fontSize: '0.94rem', color: 'var(--gold-bright)' }}>
                       {hero?.name ?? (isAtk ? 'Attacking Force' : combat.townId ? 'Town Garrison' : 'Neutral Host')}
                     </strong>
-                    {xpGained > 0 && (
-                      <span
-                        className="pill-badge"
-                        style={{ background: 'rgba(56, 189, 248, 0.18)', color: '#93c5fd' }}
+                    {effectiveXpGained > 0 && (
+                      <RichTooltip
+                        content={
+                          learningBonusXp > 0
+                            ? `Base XP: +${formatNumber(baseXpGained)} · Learning Bonus: +${formatNumber(learningBonusXp)}`
+                            : `Combat Experience Awarded: +${formatNumber(effectiveXpGained)} XP`
+                        }
                       >
-                        +{formatNumber(xpGained)} XP
-                      </span>
+                        <span
+                          className="pill-badge"
+                          style={{ background: 'rgba(56, 189, 248, 0.18)', color: '#93c5fd' }}
+                        >
+                          +{formatNumber(effectiveXpGained)} XP
+                          {learningBonusXp > 0 ? ' (Lrn)' : ''}
+                        </span>
+                      </RichTooltip>
                     )}
                   </div>
                   {hero ? (
                     <>
                       <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
-                        Lv.{hero.level} {humanizeId(hero.heroClass)} · A:{hero.stats.attack} D:
+                        Lv.{xpDisplay?.leveledUp
+                          ? `${xpDisplay.levelBefore} → ${xpDisplay.levelAfter}`
+                          : hero.level}{' '}
+                        {humanizeId(hero.heroClass)} · A:{hero.stats.attack} D:
                         {hero.stats.defense} P:{hero.stats.power} K:{hero.stats.knowledge}
                       </div>
-                      {isAtk && attackerXpInfo && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                          <div className="homm-bar-track" style={{ flex: 1, height: 6 }}>
-                            <div
-                              className="homm-bar-fill"
-                              style={{
-                                width: `${attackerXpInfo.pct}%`,
-                                background: 'linear-gradient(90deg, #d4af37, #fef08a)',
-                              }}
-                            />
+                      {xpDisplay && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div className="homm-bar-track" style={{ flex: 1, height: 6 }}>
+                              <div
+                                className="homm-bar-fill"
+                                style={{
+                                  width: `${xpDisplay.pct}%`,
+                                  background: 'linear-gradient(90deg, #d4af37, #fef08a)',
+                                }}
+                              />
+                            </div>
+                            {xpDisplay.leveledUp && (
+                              <span
+                                className="pill-badge"
+                                style={{
+                                  background: 'rgba(247, 220, 132, 0.25)',
+                                  border: '1px solid #f7dc84',
+                                  color: '#fef08a',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                ★ LEVEL UP!
+                              </span>
+                            )}
                           </div>
-                          {attackerLeveled && (
-                            <span
-                              className="pill-badge"
-                              style={{
-                                background: 'rgba(247, 220, 132, 0.25)',
-                                border: '1px solid #f7dc84',
-                                color: '#fef08a',
-                                fontWeight: 700,
-                              }}
-                            >
-                              ★ LEVEL UP!
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: '0.62rem',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            <span>
+                              XP: {formatNumber(xpDisplay.projectedXp)} /{' '}
+                              {formatNumber(xpDisplay.nextLevelXp)}
                             </span>
-                          )}
+                            {learningBonusXp > 0 && (
+                              <span style={{ color: '#93c5fd' }}>
+                                +{formatNumber(learningBonusXp)} Learning
+                              </span>
+                            )}
+                          </div>
                         </div>
                       )}
                     </>
@@ -928,6 +1151,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     'attacker',
                     attackerHero,
                     outcome.attackerXpGained,
+                    attackerEffectiveXp,
                     outcome.attackerLosses,
                     attackerSurviving,
                   )}
@@ -935,6 +1159,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     'defender',
                     defenderHero,
                     outcome.defenderXpGained,
+                    defenderEffectiveXp,
                     outcome.defenderLosses,
                     defenderSurviving,
                   )}

@@ -82,7 +82,13 @@ import {
   stepAutoCombat,
   type CombatFinishResult,
 } from './combatEngine';
-import { canHeroLearnSpell, splitArmyStack, swapArmySlots, teachTownSpellsToHero } from './townEngine';
+import {
+  applyTownSpecialVisitBonuses,
+  canHeroLearnSpell,
+  splitArmyStack,
+  swapArmySlots,
+  teachTownSpellsToHero,
+} from './townEngine';
 
 export { getGuardingMonsterAt, getMonsterGuardZone };
 
@@ -382,6 +388,7 @@ export function stepHero(
       hero.visitingTownId = targetTown.id;
       targetTown.visitingHeroId = hero.id;
       teachTownSpellsToHero(state, targetTown, hero);
+      applyTownSpecialVisitBonuses(state, targetTown, hero);
       updateFogOfWar(state, hero.ownerId);
       return {
         ok: true,
@@ -1231,7 +1238,7 @@ export function resolveChestChoice(
   };
 }
 
-function evaluateDiplomacy(
+export function evaluateDiplomacy(
   state: GameState,
   hero: HeroState,
   obj: AdventureObject,
@@ -1247,6 +1254,8 @@ function evaluateDiplomacy(
 
   const dipLvl = getHeroSkillLevel(hero, 'diplomacy');
   const dipBonus = dipLvl === 'expert' ? 3 : dipLvl === 'advanced' ? 2 : dipLvl === 'basic' ? 1 : 0;
+  const hasStatesmansMedal = hero.equipment.neck === 'statesmans_medal';
+  const artifactSympathy = hasStatesmansMedal ? 1 : 0;
 
   const dispScore: Record<string, number> = {
     compliant: 4,
@@ -1255,13 +1264,14 @@ function evaluateDiplomacy(
     hostile: -2,
     savage: -4,
   };
-  const sympathy = (dispScore[obj.data.disposition ?? 'aggressive'] ?? 0) + dipBonus * 1.5;
+  const sympathy = (dispScore[obj.data.disposition ?? 'aggressive'] ?? 0) + dipBonus * 1.5 + artifactSympathy;
 
   if (ratio >= 2.2 && sympathy >= 2) {
     return { outcome: 'join_free', costGold: 0 };
   }
-  if (ratio >= 1.5 && dipBonus > 0 && sympathy >= 1) {
-    const costGold = Math.round((def.cost.gold ?? 100) * count * (1 - dipBonus * 0.15));
+  if (ratio >= 1.5 && (dipBonus > 0 || hasStatesmansMedal) && sympathy >= 1) {
+    const discountMult = (1 - dipBonus * 0.15) * (hasStatesmansMedal ? 0.85 : 1);
+    const costGold = Math.round((def.cost.gold ?? 100) * count * discountMult);
     return { outcome: 'join_gold', costGold };
   }
   if (ratio >= 3.0 && !obj.data.neverFlee && nextRandom(state) < 0.75) {
@@ -1811,6 +1821,12 @@ const CLASS_STAT_WEIGHTS: Record<HeroClassId, Record<keyof PrimaryStats, number>
   cleric: { attack: 20, defense: 20, power: 30, knowledge: 30 },
   death_knight: { attack: 30, defense: 25, power: 25, knowledge: 20 },
   necromancer: { attack: 15, defense: 15, power: 35, knowledge: 35 },
+  ranger: { attack: 35, defense: 45, power: 10, knowledge: 10 },
+  druid: { attack: 15, defense: 25, power: 30, knowledge: 30 },
+  alchemist: { attack: 30, defense: 30, power: 20, knowledge: 20 },
+  wizard: { attack: 10, defense: 10, power: 40, knowledge: 40 },
+  demoniac: { attack: 35, defense: 35, power: 15, knowledge: 15 },
+  heretic: { attack: 15, defense: 15, power: 35, knowledge: 35 },
 };
 
 function rollPrimaryStatForClass(
@@ -2146,7 +2162,7 @@ export function castAdventureSpell(
       if (!dest || dest.layer !== hero.coord.layer) {
         return { ok: false, message: 'Select a valid passable tile on the same layer.', stepsMoved: 0, sfx: 'error' };
       }
-      const maxRange = mastery === 'expert' ? 8 : mastery === 'advanced' ? 7 : 6;
+      const maxRange = scale.aoeRadius ?? 8;
       const dist = Math.hypot(dest.x - hero.coord.x, dest.y - hero.coord.y);
       if (dist > maxRange) {
         return { ok: false, message: `Destination exceeds Dimension Door range (${maxRange} tiles).`, stepsMoved: 0, sfx: 'error' };
@@ -2158,8 +2174,7 @@ export function castAdventureSpell(
       if (getHeroAtCoord(state, dest, hero.id)) {
         return { ok: false, message: 'Cannot teleport onto a tile occupied by another hero.', stepsMoved: 0, sfx: 'error' };
       }
-      const maxCastsPerDay =
-        mastery === 'expert' ? 4 : mastery === 'advanced' ? 3 : mastery === 'basic' ? 2 : 1;
+      const maxCastsPerDay = scale.baseValue || 1;
       const castsSoFar = hero.temporaryBonuses.dimensionDoorCastsToday ?? 0;
       if (castsSoFar >= maxCastsPerDay) {
         return {
@@ -2219,6 +2234,7 @@ export function castAdventureSpell(
       hero.visitingTownId = targetTown.id;
       targetTown.visitingHeroId = hero.id;
       teachTownSpellsToHero(state, targetTown, hero);
+      applyTownSpecialVisitBonuses(state, targetTown, hero);
       updateFogOfWar(state, hero.ownerId);
       addLogEntry(state, `${hero.name} cast Town Portal to ${targetTown.name}!`, 'hero', hero.ownerId);
       return {
@@ -2428,19 +2444,37 @@ export function completeCombatAndAwardXp(state: GameState): {
   levelUpChoices: LevelUpChoice[];
 } {
   const attackerHeroId = state.combat?.attackerHeroId ?? null;
+  const defenderHeroId = state.combat?.defenderHeroId ?? null;
   const finish = finishCombat(state);
   if (!finish) return { finish: null, levelUpChoices: [] };
 
   const levelUpChoices: LevelUpChoice[] = [];
   for (const { heroId, xp } of finish.xpHeroIds) {
+    const hero = state.heroes[heroId];
+    const xpBefore = hero?.xp ?? 0;
     const choices = awardHeroXp(state, heroId, xp);
     levelUpChoices.push(...choices);
-    if (heroId === attackerHeroId) {
-      const attHero = state.heroes[heroId];
-      if (attHero) {
-        finish.outcome.attackerLevelAfter = attHero.level;
+    if (hero) {
+      const effectiveXp = Math.max(0, hero.xp - xpBefore);
+      if (effectiveXp > 0) {
+        addLogEntry(
+          state,
+          `${hero.name} gained ${effectiveXp.toLocaleString()} XP from battle.`,
+          'hero',
+          hero.ownerId,
+        );
+      }
+      if (heroId === attackerHeroId) {
+        finish.outcome.attackerEffectiveXpGained = effectiveXp;
+        finish.outcome.attackerLevelAfter = hero.level;
         finish.outcome.attackerLeveledUp =
-          attHero.level > (finish.outcome.attackerLevelBefore ?? attHero.level);
+          hero.level > (finish.outcome.attackerLevelBefore ?? hero.level);
+      }
+      if (heroId === defenderHeroId) {
+        finish.outcome.defenderEffectiveXpGained = effectiveXp;
+        finish.outcome.defenderLevelAfter = hero.level;
+        finish.outcome.defenderLeveledUp =
+          hero.level > (finish.outcome.defenderLevelBefore ?? hero.level);
       }
     }
   }

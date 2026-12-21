@@ -18,6 +18,7 @@ import type {
   BuildingId,
   CreatureId,
   FactionId,
+  HeroClassId,
   MapObjectType,
   PlayerColor,
   ResourceType,
@@ -34,6 +35,8 @@ import {
   RESOURCE_META,
   SPELL_SCHOOL_META,
 } from '../core/constants';
+import { ARTIFACTS } from '../data/artifacts';
+import { CREATURES } from '../data/creatures';
 
 // -----------------------------------------------------------------------------
 // Illustrated Asset Manifest Adapter & Async PixiJS v8 Loader
@@ -47,6 +50,8 @@ interface ActiveAssetManifest {
   creatureSprites: ManifestCollection;
   terrainTextures: ManifestCollection;
   mapObjects: ManifestCollection;
+  townPanoramas?: ManifestCollection;
+  combatArenas?: ManifestCollection;
   resourceIcons: ManifestCollection;
   buildingIcons: ManifestCollection;
   spellIcons: ManifestCollection;
@@ -973,7 +978,7 @@ function renderObstacle(
 
 interface CreatureVisualSpec {
   size: 1 | 2;
-  faction: 'castle' | 'necropolis' | 'neutral';
+  faction: 'castle' | 'necropolis' | 'rampart' | 'tower' | 'inferno' | 'neutral';
   upgraded: boolean;
   archetype:
     | 'pikeman'
@@ -1042,17 +1047,43 @@ const CREATURE_VISUALS: Record<string, CreatureVisualSpec> = {
 };
 
 function getCreatureVisualSpec(creatureId: string): CreatureVisualSpec {
-  return (
-    CREATURE_VISUALS[creatureId] ?? {
-      size: 1,
-      faction: 'neutral',
-      upgraded: false,
-      archetype: 'swordsman',
-      primary: '#64748b',
-      secondary: '#cbd5e1',
-      accent: '#f59e0b',
-    }
-  );
+  const existing = CREATURE_VISUALS[creatureId];
+  if (existing) return existing;
+
+  const def = CREATURES[creatureId as CreatureId];
+  if (def) {
+    const isFlying = def.abilities.includes('flying');
+    const isShooter = def.abilities.includes('shooter');
+    const palette =
+      def.faction === 'rampart'
+        ? { primary: '#15803d', secondary: '#e2e8f0', accent: '#facc15', glow: '#4ade80' }
+        : def.faction === 'tower'
+          ? { primary: '#1d4ed8', secondary: '#f1f5f9', accent: '#38bdf8', glow: '#7dd3fc' }
+          : def.faction === 'inferno'
+            ? { primary: '#991b1b', secondary: '#27272a', accent: '#fb923c', glow: '#f97316' }
+            : { primary: '#64748b', secondary: '#cbd5e1', accent: '#f59e0b' };
+
+    return {
+      size: def.size,
+      faction: def.faction,
+      upgraded: def.upgraded,
+      archetype: isFlying ? (def.size === 2 ? 'dragon' : 'griffin') : isShooter ? 'archer' : def.size === 2 ? 'cavalier' : 'swordsman',
+      primary: palette.primary,
+      secondary: palette.secondary,
+      accent: palette.accent,
+      glow: def.upgraded ? palette.glow : undefined,
+    };
+  }
+
+  return {
+    size: 1,
+    faction: 'neutral',
+    upgraded: false,
+    archetype: 'swordsman',
+    primary: '#64748b',
+    secondary: '#cbd5e1',
+    accent: '#f59e0b',
+  };
 }
 
 /**
@@ -3492,6 +3523,15 @@ function renderCreaturePortraitCanvas(creatureId: string): HTMLCanvasElement {
   } else if (spec.faction === 'necropolis') {
     bg.addColorStop(0, '#3f1d59');
     bg.addColorStop(1, '#0d0914');
+  } else if (spec.faction === 'rampart') {
+    bg.addColorStop(0, '#166534');
+    bg.addColorStop(1, '#071c12');
+  } else if (spec.faction === 'tower') {
+    bg.addColorStop(0, '#1e40af');
+    bg.addColorStop(1, '#0a142e');
+  } else if (spec.faction === 'inferno') {
+    bg.addColorStop(0, '#7f1d1d');
+    bg.addColorStop(1, '#170707');
   } else {
     bg.addColorStop(0, '#5c3b1e');
     bg.addColorStop(1, '#140c08');
@@ -3739,7 +3779,18 @@ function renderBuildingIconCanvas(buildingId: BuildingId, faction: FactionId = '
   const isNecro = faction === 'necropolis';
 
   const bg = ctx.createLinearGradient(0, 0, 0, S);
-  bg.addColorStop(0, isNecro ? '#28163b' : '#25426b');
+  bg.addColorStop(
+    0,
+    isNecro
+      ? '#28163b'
+      : faction === 'rampart'
+        ? '#14492b'
+        : faction === 'tower'
+          ? '#1e3a6e'
+          : faction === 'inferno'
+            ? '#4a1414'
+            : '#25426b',
+  );
   bg.addColorStop(1, '#100d17');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
@@ -3747,9 +3798,29 @@ function renderBuildingIconCanvas(buildingId: BuildingId, faction: FactionId = '
   ctx.strokeStyle = '#120f1a';
   ctx.lineWidth = 1.6;
 
-  const wallColor = isNecro ? '#524b63' : '#e2ddd2';
-  const roofColor = isNecro ? '#6b21a8' : '#2563eb';
-  const accentColor = isNecro ? '#4ade80' : '#facc15';
+  const wallColor = isNecro
+    ? '#524b63'
+    : faction === 'inferno'
+      ? '#3f2e30'
+      : faction === 'rampart'
+        ? '#d8d5c2'
+        : '#e2ddd2';
+  const roofColor = isNecro
+    ? '#6b21a8'
+    : faction === 'rampart'
+      ? '#15803d'
+      : faction === 'tower'
+        ? '#0284c7'
+        : faction === 'inferno'
+          ? '#b91c1c'
+          : '#2563eb';
+  const accentColor = isNecro
+    ? '#4ade80'
+    : faction === 'tower'
+      ? '#38bdf8'
+      : faction === 'inferno'
+        ? '#fb923c'
+        : '#facc15';
 
   if (buildingId.startsWith('mage_guild')) {
     const level = Number(buildingId.slice(-1)) || 1;
@@ -4622,75 +4693,160 @@ export class SpriteFactory {
   // --- Transparent Illustrated Object & Full-Body Creature Sprite Resolvers ---
 
   /**
-   * Exhaustively maps ALL 46 canonical MapObjectTypes (plus all 7 resource types
-   * for mines & resource piles) to one of the 48 real transparent illustrated
-   * PNGs in `ILLUSTRATED_MAP_OBJECTS` — ZERO flat geometric fallbacks!
+   * Exhaustively maps ALL 46 canonical MapObjectTypes (plus all 7 resource types,
+   * all 5 factions, low/high dwellings, 5 creature banks, distinct artifact slots,
+   * and biome mines) to the 104 transparent illustrated PNGs in `ILLUSTRATED_MAP_OBJECTS`.
    */
   public getMapObjectAssetKey(
     type: MapObjectType,
     data: AdventureObject['data'] = {},
     faction: FactionId = 'castle',
+    terrain?: TerrainType,
   ): string {
     switch (type) {
       case 'town':
-        return faction === 'necropolis' ? 'town_necropolis' : 'town_castle';
-      case 'mine':
-        return `mine_${data.resourceType ?? 'gold'}`;
+        switch (faction) {
+          case 'necropolis':
+            return 'town_necropolis';
+          case 'rampart':
+            return 'town_rampart';
+          case 'tower':
+            return 'town_tower';
+          case 'inferno':
+            return 'town_inferno';
+          default:
+            return 'town_castle';
+        }
+      case 'mine': {
+        const res = data.resourceType;
+        if (terrain === 'lava' && (res === 'sulfur' || res === 'ore' || !res)) {
+          return 'mine_lava';
+        }
+        if (terrain === 'snow' && (res === 'ore' || res === 'gems' || !res)) {
+          return 'mine_snow';
+        }
+        if (terrain === 'grass' && (res === 'gems' || !res)) {
+          return 'mine_forest';
+        }
+        return `mine_${res ?? 'gold'}`;
+      }
       case 'dwelling': {
-        const cid = data.creatureId ?? '';
+        const cid = data.creatureId;
+        const def = cid ? CREATURES[cid] : undefined;
+        if (def) {
+          const isHigh = def.tier >= 5;
+          if (def.faction === 'rampart') {
+            return isHigh ? 'dwelling_rampart_high' : 'dwelling_rampart';
+          }
+          if (def.faction === 'tower') {
+            return isHigh ? 'dwelling_tower_high' : 'dwelling_tower';
+          }
+          if (def.faction === 'inferno') {
+            return isHigh ? 'dwelling_inferno_high' : 'dwelling_inferno';
+          }
+          if (def.faction === 'necropolis') {
+            return 'dwelling_necropolis';
+          }
+          if (def.faction === 'castle') {
+            return 'dwelling_castle';
+          }
+          return 'dwelling_neutral';
+        }
+        const idStr = cid ?? '';
         const isNecro =
-          cid.includes('skeleton') ||
-          cid.includes('zombie') ||
-          cid.includes('walking_dead') ||
-          cid.includes('wight') ||
-          cid.includes('wraith') ||
-          cid.includes('vampire') ||
-          cid.includes('lich') ||
-          cid.includes('knight') ||
-          cid.includes('bone_dragon') ||
-          cid.includes('ghost_dragon');
+          idStr.includes('skeleton') ||
+          idStr.includes('zombie') ||
+          idStr.includes('walking_dead') ||
+          idStr.includes('wight') ||
+          idStr.includes('wraith') ||
+          idStr.includes('vampire') ||
+          idStr.includes('lich') ||
+          idStr.includes('knight') ||
+          idStr.includes('bone_dragon') ||
+          idStr.includes('ghost_dragon');
         return isNecro ? 'dwelling_necropolis' : 'dwelling_castle';
       }
       case 'neutral_stack':
-        return 'dwelling_castle';
+        return 'dwelling_neutral';
       case 'resource_pile':
         return data.resourceType ? `resource_${data.resourceType}` : 'resource_pile';
       case 'treasure_chest':
-      case 'sea_chest':
         return 'treasure_chest';
-      case 'artifact':
+      case 'sea_chest':
+        return 'sea_chest';
+      case 'artifact': {
+        const art = data.artifactId ? ARTIFACTS[data.artifactId] : undefined;
+        if (art) {
+          if (art.id.startsWith('tome_') || art.id === 'spellbinders_hat') {
+            return 'artifact_tome';
+          }
+          if (art.rarity === 'relic') {
+            return 'artifact_relic';
+          }
+          if (art.slotType === 'weapon' || art.slotType === 'shield') {
+            return 'artifact_weapon';
+          }
+          if (art.slotType === 'torso' || art.slotType === 'helm' || art.slotType === 'feet') {
+            return 'artifact_armor';
+          }
+        }
         return 'artifact_pickup';
+      }
       case 'shrine_1':
+        return 'shrine_1';
       case 'shrine_2':
+        return 'shrine_2';
       case 'shrine_3':
+        return 'shrine_3';
       case 'magic_well':
+        return 'magic_well';
       case 'temple':
+        return 'temple';
       case 'fountain_of_youth':
-        return 'shrine';
+        return 'fountain_of_youth';
       case 'witch_hut':
         return 'witch_hut';
       case 'learning_stone':
-      case 'garden_of_revelation':
-      case 'signpost':
         return 'learning_stone';
+      case 'garden_of_revelation':
+        return 'garden_of_revelation';
+      case 'signpost':
+        return 'signpost';
       case 'windmill':
         return 'windmill';
       case 'water_wheel':
         return 'water_wheel';
       case 'obelisk':
-      case 'marletto_tower':
-      case 'star_axis':
-      case 'observation_tower':
         return 'obelisk';
+      case 'marletto_tower':
+        return 'marletto_tower';
+      case 'star_axis':
+        return 'star_axis';
+      case 'observation_tower':
+        return 'observation_tower';
       case 'dragon_utopia':
         return 'dragon_utopia';
       case 'creature_bank':
-        return 'creature_bank';
+        switch (data.bankType) {
+          case 'dragon_utopia':
+            return 'dragon_utopia';
+          case 'griffin_conservatory':
+            return 'bank_griffin_conservatory';
+          case 'crypt':
+            return 'bank_crypt';
+          case 'naga_bank':
+            return 'bank_naga_bank';
+          case 'dwarven_treasury':
+            return 'bank_dwarven_treasury';
+          default:
+            return 'creature_bank';
+        }
       case 'subterranean_gate':
         return 'subterranean_gate';
       case 'shipyard':
-      case 'lighthouse':
         return 'shipyard';
+      case 'lighthouse':
+        return 'lighthouse';
       case 'whirlpool':
         return 'whirlpool';
       case 'monolith_one_way_in':
@@ -4703,21 +4859,25 @@ export class SpriteFactory {
       case 'border_guard':
         return 'border_guard';
       case 'garrison':
-      case 'arena':
-      case 'mercenary_camp':
         return 'garrison';
+      case 'arena':
+        return 'arena';
+      case 'mercenary_camp':
+        return 'mercenary_camp';
       case 'tavern':
-      case 'stables':
         return 'tavern';
+      case 'stables':
+        return 'stables';
       case 'trading_post':
         return 'trading_post';
       case 'boat':
-      case 'buoy':
         return 'boat';
+      case 'buoy':
+        return 'buoy';
       case 'campfire':
-        return 'resource_pile';
+        return 'campfire';
       case 'flotsam':
-        return 'resource_wood';
+        return 'flotsam';
       case 'grail_dig_site':
         return 'grail_dig';
     }
@@ -4726,29 +4886,77 @@ export class SpriteFactory {
   public getObstacleAssetKey(
     kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
     terrain: TerrainType,
+    variationSeed = 0,
   ): string {
+    const seed = Math.abs(variationSeed);
     if (kind === 'forest') {
-      return terrain === 'dirt' || terrain === 'lava' || terrain === 'swamp'
-        ? 'tree_dead'
-        : 'tree_pine';
+      if (terrain === 'snow') return 'tree_snow_pine';
+      if (terrain === 'lava') return 'tree_charred';
+      if (terrain === 'dirt' || terrain === 'swamp') return 'tree_dead';
+      if (terrain === 'grass') return seed % 2 === 0 ? 'tree_elven' : 'tree_pine';
+      return 'tree_pine';
     }
     if (kind === 'crater') {
+      if (terrain === 'lava') return 'lava_crater';
+      if (terrain === 'snow') return 'snow_crystal';
       return 'grail_dig';
     }
     if (kind === 'reef') {
-      return 'mountain_obsidian';
+      return 'reef';
     }
-    return terrain === 'subterranean' ||
-      terrain === 'lava' ||
-      terrain === 'dirt' ||
-      terrain === 'rock'
+    if (terrain === 'snow') {
+      return seed % 4 === 0 ? 'snow_crystal' : 'mountain_snow';
+    }
+    if (terrain === 'lava') {
+      return 'mountain_volcanic';
+    }
+    return terrain === 'subterranean' || terrain === 'dirt' || terrain === 'rock'
       ? 'mountain_obsidian'
       : 'mountain_alpine';
   }
 
-  public getHeroAssetKey(faction: FactionId, inBoat: boolean): string {
+  public getHeroAssetKey(
+    faction: FactionId,
+    inBoat: boolean,
+    heroClass?: HeroClassId,
+  ): string {
     if (inBoat) return 'hero_boat';
-    return faction === 'necropolis' ? 'hero_necropolis' : 'hero_castle';
+    if (heroClass) {
+      switch (heroClass) {
+        case 'ranger':
+          return 'hero_ranger';
+        case 'druid':
+          return 'hero_druid';
+        case 'alchemist':
+          return 'hero_alchemist';
+        case 'wizard':
+          return 'hero_wizard';
+        case 'demoniac':
+          return 'hero_demoniac';
+        case 'heretic':
+          return 'hero_heretic';
+        case 'cleric':
+          return 'hero_cleric';
+        case 'necromancer':
+          return 'hero_necromancer';
+        case 'death_knight':
+          return 'hero_necropolis';
+        case 'knight':
+          return 'hero_castle';
+      }
+    }
+    switch (faction) {
+      case 'necropolis':
+        return 'hero_necropolis';
+      case 'rampart':
+        return 'hero_ranger';
+      case 'tower':
+        return 'hero_wizard';
+      case 'inferno':
+        return 'hero_demoniac';
+      default:
+        return 'hero_castle';
+    }
   }
 
   public getIllustratedObjectTexture(
@@ -5027,6 +5235,27 @@ export class SpriteFactory {
     return this.getOrCreateDataUrl(`url:building:${faction}:${buildingId}`, () =>
       renderBuildingIconCanvas(buildingId, faction),
     );
+  }
+
+  public getTownPanoramaUrl(faction: FactionId): string | null {
+    const col = activeManifest.townPanoramas;
+    if (col) {
+      return (
+        manifestResolveUrl(col, `town_${faction}_panorama`, '/assets/towns') ??
+        manifestResolveUrl(col, `${faction}_panorama`, '/assets/towns')
+      );
+    }
+    return faction === 'castle' || faction === 'necropolis'
+      ? `/assets/towns/${faction}_panorama.png`
+      : `/assets/towns/town_${faction}_panorama.png`;
+  }
+
+  public getCombatArenaUrl(arenaKey: string): string | null {
+    const col = activeManifest.combatArenas;
+    if (col) {
+      return manifestResolveUrl(col, arenaKey, '/assets/arenas');
+    }
+    return `/assets/arenas/${arenaKey}.png`;
   }
 
   public getSecondarySkillIconUrl(

@@ -1,5 +1,5 @@
 // =============================================================================
-// Artifacts Data — 46 Classic HoMM III Artifacts Across All Paper-Doll Slots
+// Artifacts Data — 51 Classic HoMM III Artifacts Across All Paper-Doll Slots
 // =============================================================================
 
 import type { ArtifactDefinition, ArtifactId, ArtifactRarity } from '../core/types';
@@ -489,7 +489,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDefinition> = {
     slotType: 'misc',
     rarity: 'treasure',
     cost: 2000,
-    description: 'Negates positive morale bonuses on the battlefield.',
+    description: 'Prevents negative morale penalties from Undead and mixed-faction armies.',
     effects: [{ kind: 'prevent_morale_penalty', value: 1 }],
   },
   shackles_of_war: {

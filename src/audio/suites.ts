@@ -585,7 +585,114 @@ const DEFEAT_C: readonly ComposedBar[] = [
 const DEFEAT_D: readonly ComposedBar[] = DEFEAT_B.slice(0, 6);
 
 // ============================================================================
-// Master Suite Registry (All 9 Moods)
+// 10. TOWN RAMPART — "Elven Glades & Emerald Harp" (84 BPM, 3/4, G Maj / E Dor)
+// ============================================================================
+
+const TOWN_RAMPART_A: readonly ComposedBar[] = [
+  bar(43, [55, 59, 62, 66, 71], [[0, 74, 2, 0.92], [2, 76, 2, 0.94, true], [4, 79, 2, 0.96, true]], undefined, { glissando: true }),
+  bar(40, [52, 55, 59, 62, 67], [[0, 78, 3, 0.94, true], [3, 74, 3, 0.88, true]]),
+  bar(36, [48, 55, 59, 64, 67], [[0, 76, 2, 0.92], [2, 74, 2, 0.9, true], [4, 72, 2, 0.88, true]]),
+  bar(38, [50, 57, 60, 66, 69], [[0, 74, 4, 0.94, true], [4, 71, 2, 0.86, true]]),
+  bar(43, [55, 59, 62, 66, 71], [[0, 71, 2, 0.9], [2, 74, 2, 0.94, true], [4, 79, 2, 0.98, true]]),
+  bar(42, [54, 57, 62, 66, 69], [[0, 81, 3, 1.0, true], [3, 78, 3, 0.92, true]]),
+  bar(40, [52, 55, 59, 64, 67], [[0, 79, 2, 0.94], [2, 76, 2, 0.9, true], [4, 74, 2, 0.88, true]]),
+  bar(38, [50, 57, 60, 64, 69], [[0, 72, 2, 0.88], [2, 74, 4, 0.92, true]]),
+  bar(36, [48, 55, 59, 64, 67], [[0, 76, 3, 0.94], [3, 79, 3, 0.98, true]], [[0, 67, 3, 0.65], [3, 64, 3, 0.64]]),
+  bar(40, [52, 55, 59, 62, 67], [[0, 78, 2, 0.94, true], [2, 76, 2, 0.9, true], [4, 74, 2, 0.88, true]], [[0, 62, 3, 0.64], [3, 59, 3, 0.62]]),
+  bar(45, [57, 60, 64, 67, 72], [[0, 72, 2, 0.9], [2, 74, 2, 0.92, true], [4, 76, 2, 0.94, true]]),
+  bar(38, [50, 57, 60, 66, 69], [[0, 74, 5, 0.94, true]], undefined, { glissando: true }),
+];
+
+const TOWN_RAMPART_B: readonly ComposedBar[] = [
+  bar(40, [52, 55, 59, 62, 67], [[0, 79, 3, 0.96], [3, 76, 3, 0.92, true]], [[0, 64, 3, 0.72], [3, 67, 3, 0.74]]),
+  bar(45, [57, 60, 64, 67, 71], [[0, 81, 2, 0.98], [2, 79, 2, 0.94, true], [4, 76, 2, 0.9, true]], [[0, 67, 3, 0.74], [3, 64, 3, 0.7]]),
+  bar(36, [48, 55, 59, 64, 67], [[0, 76, 3, 0.94], [3, 74, 3, 0.9, true]], [[0, 60, 3, 0.72], [3, 64, 3, 0.72]]),
+  bar(43, [55, 59, 62, 66, 71], [[0, 74, 4, 0.94, true], [4, 79, 2, 0.96, true]], [[0, 62, 3, 0.72], [3, 67, 3, 0.74]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 81, 3, 0.98], [3, 79, 3, 0.92, true]]),
+  bar(40, [52, 55, 59, 62, 67], [[0, 76, 2, 0.92], [2, 74, 2, 0.9, true], [4, 71, 2, 0.88, true]]),
+  bar(38, [50, 57, 60, 64, 69], [[0, 72, 3, 0.9], [3, 74, 3, 0.92, true]]),
+  bar(43, [55, 59, 62, 66, 71], [[0, 74, 5, 0.95, true]], undefined, { glissando: true }),
+];
+
+const TOWN_RAMPART_C: readonly ComposedBar[] = TOWN_RAMPART_A;
+
+const TOWN_RAMPART_D: readonly ComposedBar[] = [
+  bar(43, [55, 59, 62, 66, 71], undefined, [[0, 79, 4, 0.5]]),
+  bar(40, [52, 55, 59, 62, 67], undefined, [[2, 76, 4, 0.48]]),
+  bar(36, [48, 55, 59, 64, 67], undefined, [[0, 74, 4, 0.5]]),
+  bar(38, [50, 57, 60, 66, 69], undefined, [[2, 72, 4, 0.48]]),
+  bar(43, [55, 59, 62, 66, 71], undefined, [[0, 74, 4, 0.52]], { glissando: true }),
+  bar(40, [52, 55, 59, 62, 67], undefined, [[2, 71, 4, 0.48]]),
+];
+
+// ============================================================================
+// 11. TOWN TOWER — "Spire of Starlight" (76 BPM, 4/4, A Min / Lydian)
+// ============================================================================
+
+const TOWN_TOWER_A: readonly ComposedBar[] = [
+  bar(45, [57, 60, 64, 69, 71], [[0, 76, 3, 0.94], [3, 79, 1, 0.86, true], [4, 81, 4, 0.98, true]], [[4, 72, 4, 0.52]], { glissando: true }),
+  bar(41, [53, 57, 60, 64, 69], [[0, 79, 2, 0.94, true], [2, 76, 2, 0.9, true], [4, 74, 4, 0.9, true]], [[4, 69, 4, 0.5]]),
+  bar(43, [55, 59, 62, 67, 71], [[0, 76, 3, 0.92], [3, 74, 1, 0.84, true], [4, 72, 4, 0.9, true]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 71, 4, 0.88], [4, 74, 2, 0.9, true], [6, 76, 2, 0.92, true]]),
+  bar(45, [57, 60, 64, 69, 71], [[0, 81, 3, 0.98], [3, 83, 1, 0.9, true], [4, 84, 4, 1.0, true]], [[4, 76, 4, 0.54]]),
+  bar(42, [54, 57, 60, 66, 69], [[0, 81, 2, 0.94, true], [2, 79, 2, 0.9, true], [4, 78, 4, 0.92, true]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 76, 2, 0.92], [2, 74, 2, 0.88, true], [4, 72, 4, 0.9, true]]),
+  bar(40, [52, 55, 59, 64, 67], [[0, 74, 4, 0.9], [4, 71, 4, 0.88, true]], undefined, { glissando: true }),
+];
+
+const TOWN_TOWER_B: readonly ComposedBar[] = [
+  bar(36, [48, 55, 60, 64, 67], [[0, 79, 4, 0.96], [4, 83, 4, 1.0, true]], [[0, 67, 4, 0.72], [4, 72, 4, 0.74]]),
+  bar(43, [55, 59, 62, 66, 71], [[0, 81, 2, 0.96], [2, 79, 2, 0.92, true], [4, 78, 4, 0.94, true]], [[0, 66, 4, 0.7], [4, 71, 4, 0.72]]),
+  bar(45, [57, 60, 64, 67, 72], [[0, 79, 2, 0.94], [2, 76, 2, 0.9, true], [4, 74, 4, 0.9, true]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 72, 4, 0.9], [4, 76, 4, 0.94, true]]),
+  bar(38, [50, 57, 60, 64, 69], [[0, 74, 3, 0.92], [3, 76, 1, 0.86, true], [4, 79, 4, 0.96, true]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 76, 6, 0.94, true]], undefined, { glissando: true }),
+];
+
+const TOWN_TOWER_C: readonly ComposedBar[] = TOWN_TOWER_A;
+
+const TOWN_TOWER_D: readonly ComposedBar[] = [
+  bar(45, [57, 60, 64, 69], undefined, [[2, 84, 4, 0.46], [6, 81, 2, 0.44]]),
+  bar(41, [53, 57, 60, 64], undefined, [[4, 79, 4, 0.46]]),
+  bar(43, [55, 59, 62, 67], undefined, [[2, 76, 4, 0.46], [6, 74, 2, 0.42]]),
+  bar(45, [57, 60, 64, 69], undefined, [[4, 76, 4, 0.46]]),
+];
+
+// ============================================================================
+// 12. TOWN INFERNO — "Cinders of Eeofol" (92 BPM, 4/4, E Phrygian Dominant)
+// ============================================================================
+
+const TOWN_INFERNO_A: readonly ComposedBar[] = [
+  bar(40, [52, 56, 59, 64, 65], [[0, 64, 3, 0.96], [3, 65, 1, 0.88, true], [4, 68, 4, 1.0, true]], [[0, 52, 4, 0.72], [4, 56, 4, 0.74]]),
+  bar(41, [53, 57, 60, 65, 68], [[0, 69, 2, 0.98], [2, 68, 2, 0.94, true], [4, 65, 4, 0.92, true]], [[0, 53, 4, 0.72], [4, 57, 4, 0.72]]),
+  bar(38, [50, 53, 57, 62, 65], [[0, 67, 2, 0.94], [2, 65, 2, 0.9, true], [4, 64, 4, 0.92, true]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 64, 6, 0.96, true]]),
+  bar(40, [52, 56, 59, 64, 65], [[0, 68, 2, 0.96], [2, 71, 2, 0.98, true], [4, 72, 4, 1.02, true]], [[0, 56, 4, 0.74], [4, 59, 4, 0.76]]),
+  bar(45, [57, 60, 64, 69, 72], [[0, 74, 2, 1.0], [2, 72, 2, 0.96, true], [4, 69, 4, 0.94, true]]),
+  bar(43, [55, 58, 62, 67, 70], [[0, 68, 2, 0.94], [2, 65, 2, 0.9, true], [4, 64, 4, 0.92, true]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 64, 6, 0.96, true]]),
+];
+
+const TOWN_INFERNO_B: readonly ComposedBar[] = [
+  bar(41, [53, 57, 60, 65, 69], [[0, 72, 3, 0.96], [3, 74, 1, 0.88, true], [4, 76, 4, 1.0, true]], [[4, 65, 4, 0.76]]),
+  bar(43, [55, 58, 62, 67, 70], [[0, 74, 2, 0.96], [2, 72, 2, 0.92, true], [4, 70, 4, 0.92, true]], [[4, 62, 4, 0.74]]),
+  bar(40, [52, 56, 59, 64, 68], [[0, 71, 2, 0.96], [2, 68, 2, 0.92, true], [4, 65, 4, 0.9, true]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 64, 6, 0.94, true]]),
+  bar(38, [50, 53, 57, 62, 65], [[0, 69, 2, 0.94], [2, 68, 2, 0.92, true], [4, 65, 2, 0.9, true], [6, 64, 2, 0.88, true]]),
+  bar(40, [52, 56, 59, 64, 68], [[0, 64, 6, 0.94, true]]),
+];
+
+const TOWN_INFERNO_C: readonly ComposedBar[] = TOWN_INFERNO_A;
+
+const TOWN_INFERNO_D: readonly ComposedBar[] = [
+  bar(40, [52, 56, 59, 64], undefined, [[2, 76, 4, 0.48], [6, 72, 2, 0.44]]),
+  bar(41, [53, 57, 60, 65], undefined, [[4, 77, 4, 0.46]]),
+  bar(38, [50, 53, 57, 62], undefined, [[2, 74, 4, 0.45]]),
+  bar(40, [52, 56, 59, 64], undefined, [[4, 76, 4, 0.46]]),
+];
+
+// ============================================================================
+// Master Suite Registry (All 12 Moods)
 // ============================================================================
 
 export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
@@ -832,6 +939,192 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
         accompaniment: 'sparse_bells',
         drums: 'none',
         padIntensity: 0.68,
+        nextSection: 'A',
+      },
+    },
+  },
+
+  town_rampart: {
+    mood: 'town_rampart',
+    title: 'Elven Glades & Emerald Harp',
+    bpm: 84,
+    beatsPerBar: 3,
+    swing: 0.02,
+    reverbStyle: 'warm',
+    reverbMix: 0.56,
+    delayMix: 0.22,
+    silkCutoffHz: 5200,
+    wobbleRateHz: 0.36,
+    wobbleDepthSec: 0.0011,
+    vinylGain: 0.018,
+    fadeInSec: 1.5,
+    sections: {
+      A: {
+        id: 'A',
+        bars: TOWN_RAMPART_A,
+        leadVoice: 'flute',
+        counterVoice: 'harp',
+        padVoice: 'strings',
+        accompaniment: 'harp_arp',
+        drums: 'lofi_pastoral',
+        padIntensity: 0.85,
+        nextSection: 'B',
+      },
+      B: {
+        id: 'B',
+        bars: TOWN_RAMPART_B,
+        leadVoice: 'horn_flute',
+        counterVoice: 'lute',
+        padVoice: 'rhodes_strings',
+        accompaniment: 'waltz_castle',
+        drums: 'waltz_castle',
+        padIntensity: 0.95,
+        nextSection: 'C',
+      },
+      C: {
+        id: 'C',
+        bars: TOWN_RAMPART_C,
+        leadVoice: 'flute',
+        counterVoice: 'harp',
+        padVoice: 'strings',
+        accompaniment: 'harp_arp',
+        drums: 'waltz_castle',
+        padIntensity: 0.98,
+        nextSection: 'D',
+      },
+      D: {
+        id: 'D',
+        bars: TOWN_RAMPART_D,
+        leadVoice: 'none',
+        counterVoice: 'harp',
+        padVoice: 'rhodes',
+        accompaniment: 'harp_arp',
+        drums: 'none',
+        padIntensity: 0.65,
+        nextSection: 'A',
+      },
+    },
+  },
+
+  town_tower: {
+    mood: 'town_tower',
+    title: 'Spire of Starlight',
+    bpm: 76,
+    beatsPerBar: 4,
+    swing: 0.01,
+    reverbStyle: 'cathedral',
+    reverbMix: 0.62,
+    delayMix: 0.28,
+    silkCutoffHz: 5000,
+    wobbleRateHz: 0.34,
+    wobbleDepthSec: 0.001,
+    vinylGain: 0.016,
+    fadeInSec: 1.6,
+    sections: {
+      A: {
+        id: 'A',
+        bars: TOWN_TOWER_A,
+        leadVoice: 'celesta',
+        counterVoice: 'harp',
+        padVoice: 'strings',
+        accompaniment: 'celesta_arp',
+        drums: 'none',
+        padIntensity: 0.86,
+        nextSection: 'B',
+      },
+      B: {
+        id: 'B',
+        bars: TOWN_TOWER_B,
+        leadVoice: 'horn_flute',
+        counterVoice: 'celesta',
+        padVoice: 'rhodes_strings',
+        accompaniment: 'harp_arp',
+        drums: 'lofi_pastoral',
+        padIntensity: 0.96,
+        nextSection: 'C',
+      },
+      C: {
+        id: 'C',
+        bars: TOWN_TOWER_C,
+        leadVoice: 'flute',
+        counterVoice: 'celesta',
+        padVoice: 'strings',
+        accompaniment: 'celesta_arp',
+        drums: 'none',
+        padIntensity: 0.98,
+        nextSection: 'D',
+      },
+      D: {
+        id: 'D',
+        bars: TOWN_TOWER_D,
+        leadVoice: 'none',
+        counterVoice: 'celesta',
+        padVoice: 'rhodes',
+        accompaniment: 'sparse_bells',
+        drums: 'none',
+        padIntensity: 0.62,
+        nextSection: 'A',
+      },
+    },
+  },
+
+  town_inferno: {
+    mood: 'town_inferno',
+    title: 'Cinders of Eeofol',
+    bpm: 92,
+    beatsPerBar: 4,
+    swing: 0.01,
+    reverbStyle: 'cathedral',
+    reverbMix: 0.58,
+    delayMix: 0.24,
+    silkCutoffHz: 4200,
+    wobbleRateHz: 0.44,
+    wobbleDepthSec: 0.0013,
+    vinylGain: 0.024,
+    fadeInSec: 1.5,
+    sections: {
+      A: {
+        id: 'A',
+        bars: TOWN_INFERNO_A,
+        leadVoice: 'cello_horn',
+        counterVoice: 'harpsichord',
+        padVoice: 'organ',
+        accompaniment: 'dark_ostinato',
+        drums: 'gothic_pulse',
+        padIntensity: 0.9,
+        nextSection: 'B',
+      },
+      B: {
+        id: 'B',
+        bars: TOWN_INFERNO_B,
+        leadVoice: 'horn',
+        counterVoice: 'cello',
+        padVoice: 'organ_strings',
+        accompaniment: 'harpsi_ostinato',
+        drums: 'gothic_pulse',
+        padIntensity: 0.98,
+        nextSection: 'C',
+      },
+      C: {
+        id: 'C',
+        bars: TOWN_INFERNO_C,
+        leadVoice: 'cello_horn',
+        counterVoice: 'harpsichord',
+        padVoice: 'organ_strings',
+        accompaniment: 'dark_ostinato',
+        drums: 'combat_necro',
+        padIntensity: 1.0,
+        nextSection: 'D',
+      },
+      D: {
+        id: 'D',
+        bars: TOWN_INFERNO_D,
+        leadVoice: 'none',
+        counterVoice: 'celesta',
+        padVoice: 'organ',
+        accompaniment: 'sparse_bells',
+        drums: 'none',
+        padIntensity: 0.65,
         nextSection: 'A',
       },
     },

@@ -93,11 +93,44 @@ const FACTION_DEFAULT_NAMES: Record<FactionId, string[]> = {
     'Charna',
     'Tamika',
   ],
+  rampart: [
+    'Mephala',
+    'Ivor',
+    'Kyrre',
+    'Ufretin',
+    'Gem',
+    'Elleshar',
+    'Coronius',
+    'Uland',
+  ],
+  tower: [
+    'Solmyr',
+    'Fafner',
+    'Neela',
+    'Josephine',
+    'Torosar',
+    'Theodorus',
+    'Astral',
+    'Cyra',
+  ],
+  inferno: [
+    'Calh',
+    'Fiona',
+    'Marius',
+    'Rashka',
+    'Xarfax',
+    'Zydar',
+    'Ayden',
+    'Ash',
+  ],
 };
 
 const ALL_DEFAULT_NAME_SET = new Set<string>([
   ...FACTION_DEFAULT_NAMES.castle,
   ...FACTION_DEFAULT_NAMES.necropolis,
+  ...FACTION_DEFAULT_NAMES.rampart,
+  ...FACTION_DEFAULT_NAMES.tower,
+  ...FACTION_DEFAULT_NAMES.inferno,
 ]);
 
 function pickFactionDefaultName(faction: FactionId, index: number, usedNames?: Set<string>): string {
@@ -136,7 +169,7 @@ function makeInitialPlayers(count: number): NewGamePlayerConfig[] {
   const usedNames = new Set<string>();
   const usedHeroes = new Set<string>();
   for (let i = 0; i < count; i++) {
-    const faction: FactionId = i % 2 === 0 ? 'castle' : 'necropolis';
+    const faction: FactionId = FACTIONS[i % FACTIONS.length];
     const color: PlayerColor = PLAYER_COLORS[i % PLAYER_COLORS.length];
     const name = pickFactionDefaultName(faction, i, usedNames);
     usedNames.add(name);
@@ -200,7 +233,10 @@ const HeroGalleryInspector: React.FC<HeroGalleryInspectorProps> = ({
     inspectedHero &&
       (inspectedHero.startingSpells.length > 0 ||
         inspectedHero.heroClass === 'cleric' ||
-        inspectedHero.heroClass === 'necromancer'),
+        inspectedHero.heroClass === 'necromancer' ||
+        inspectedHero.heroClass === 'druid' ||
+        inspectedHero.heroClass === 'wizard' ||
+        inspectedHero.heroClass === 'heretic'),
   );
 
   return (
@@ -558,7 +594,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
           PLAYER_COLORS[i % PLAYER_COLORS.length];
         usedColors.add(nextColor);
-        const faction: FactionId = i % 2 === 0 ? 'castle' : 'necropolis';
+        const faction: FactionId = FACTIONS[i % FACTIONS.length];
         const name = pickFactionDefaultName(faction, i, usedNames);
         usedNames.add(name);
         const heroId = pickDefaultHeroForFaction(faction, usedHeroes);
@@ -605,9 +641,20 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     [players],
   );
 
+  const starterEnemyFaction: FactionId =
+    starterFaction === 'castle' ? 'necropolis' : 'castle';
+
+  const starterBannerColorMap: Record<FactionId, PlayerColor> = {
+    castle: 'blue',
+    necropolis: 'purple',
+    rampart: 'green',
+    tower: 'teal',
+    inferno: 'orange',
+  };
+
   const handleQuickStartStarter = () => {
     onPlayClick?.();
-    const enemyFaction: FactionId = starterFaction === 'castle' ? 'necropolis' : 'castle';
+    const enemyFaction = starterEnemyFaction;
     const enemyHeroId = getFactionHeroes(enemyFaction)[0]?.id;
     const starterConfig: NewGameConfig = {
       mapTemplate: 'starter_balanced',
@@ -620,7 +667,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       players: [
         {
           name: pickFactionDefaultName(starterFaction, 0),
-          color: starterFaction === 'castle' ? 'blue' : 'purple',
+          color: starterBannerColorMap[starterFaction],
           faction: starterFaction,
           type: 'human',
           team: 0,
@@ -794,11 +841,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 fontSize: '1.02rem',
                 color: '#dfd8c7',
                 textShadow: '0 2px 10px rgba(0,0,0,0.85)',
-                maxWidth: 540,
+                maxWidth: 620,
               }}
             >
-              Command Castle paladins or Necropolis liches across sunlit alpine citadels,
-              coastal seas, and aurora-lit caverns in tactical hex conquest.
+              Command Castle, Necropolis, Rampart, Tower, or Inferno heroes across sunlit
+              highlands, enchanted forests, arcane snow peaks, volcanic wastelands, and aurora caverns.
             </p>
           </div>
 
@@ -807,7 +854,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             className="hud-glass-strong"
             style={{
               width: '100%',
-              maxWidth: starterGalleryOpen ? 760 : 660,
+              maxWidth: starterGalleryOpen ? 840 : 730,
               borderRadius: 14,
               padding: 18,
               display: 'flex',
@@ -862,8 +909,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     marginTop: 4,
                   }}
                 >
-                  Castle vs. Necropolis • Surface &amp; Underground • Inner Sea,
-                  Obelisks, Grail &amp; Dragon Utopia
+                  {FACTION_META[starterFaction].name} vs. {FACTION_META[starterEnemyFaction].name} •
+                  Surface &amp; Underground • Inner Sea, Obelisks, Grail &amp; Dragon Utopia
                 </div>
               </div>
               <button
@@ -883,7 +930,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 10,
+                gap: 8,
                 flexWrap: 'wrap',
                 padding: '8px 10px',
                 borderRadius: 9,
@@ -891,23 +938,35 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 border: '1px solid rgba(212,175,55,0.22)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                 {FACTIONS.map((f) => {
                   const active = starterFaction === f;
+                  const meta = FACTION_META[f];
                   return (
-                    <button
+                    <RichTooltip
                       key={f}
-                      type="button"
-                      className={`hud-icon-btn ${active ? 'active' : ''}`}
-                      onClick={() => {
-                        onPlayClick?.();
-                        setStarterFaction(f);
-                        setStarterHeroId(getFactionHeroes(f)[0]?.id);
-                      }}
+                      content={`${meta.name} — ${meta.subtitle} (Terrain: ${humanizeId(meta.nativeTerrain)}, Grail: ${meta.grailBuildingName})`}
                     >
-                      <FactionCrestSvg faction={f} size={18} />
-                      <span>{FACTION_META[f].name}</span>
-                    </button>
+                      <button
+                        type="button"
+                        className={`hud-icon-btn ${active ? 'active' : ''}`}
+                        style={{
+                          height: 32,
+                          padding: '0 8px',
+                          fontSize: '0.74rem',
+                          borderColor: active ? meta.accentHex : undefined,
+                          boxShadow: active ? `0 0 10px ${meta.accentHex}44` : undefined,
+                        }}
+                        onClick={() => {
+                          onPlayClick?.();
+                          setStarterFaction(f);
+                          setStarterHeroId(getFactionHeroes(f)[0]?.id);
+                        }}
+                      >
+                        <FactionCrestSvg faction={f} size={16} />
+                        <span>{meta.name}</span>
+                      </button>
+                    </RichTooltip>
                   );
                 })}
               </div>
@@ -1098,7 +1157,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               textShadow: '0 1px 6px rgba(0,0,0,0.9)',
             }}
           >
-            <span>28 Classic Creatures</span>
+            <span>5 Playable Factions</span>
+            <span>•</span>
+            <span>{Object.keys(CREATURES).length} Classic Creatures</span>
             <span>•</span>
             <span>15×11 Hex Siege Combat</span>
             <span>•</span>

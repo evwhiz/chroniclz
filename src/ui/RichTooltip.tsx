@@ -42,6 +42,7 @@ import {
   formatNumber,
   formatWisdomRequirementLabel,
   getCostEntries,
+  getCreatureAccentHex,
   getHeroEffectiveStats,
   getMonsterQuantityTier,
   getSpellMasteryForHero,
@@ -205,12 +206,7 @@ export const CreatureTooltipBody: React.FC<{
   assets?: UiAssetResolver;
   liveUnit?: CombatUnit | null;
 }> = ({ creature, count, assets, liveUnit }) => {
-  const accent =
-    creature.faction === 'castle'
-      ? '#e5c158'
-      : creature.faction === 'necropolis'
-        ? '#4ade80'
-        : '#f97316';
+  const accent = getCreatureAccentHex(creature.faction);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 7, width: 280 }}>
@@ -1046,16 +1042,17 @@ export const AdventureHoverTooltipBody: React.FC<{
 
   if (town) {
     const tier = getTownTierSummary(town);
+    const fMeta = FACTION_META[town.faction];
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 262 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: 266 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <FactionCrestSvg faction={town.faction} size={24} />
           <div>
-            <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+            <strong className="font-display" style={{ color: fMeta.accentHex }}>
               {town.name}
             </strong>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              {FACTION_META[town.faction].name} Town ·{' '}
+              {fMeta.name} ({fMeta.subtitle}) ·{' '}
               <span style={{ color: owner ? PLAYER_COLOR_HEX[owner.color].light : '#cbd5e1' }}>
                 {owner?.name ?? 'Neutral'}
               </span>
@@ -1084,7 +1081,7 @@ export const AdventureHoverTooltipBody: React.FC<{
                 color: '#fde68a',
               }}
             >
-              ★ Grail Monument
+              ★ {fMeta.grailBuildingName}
             </span>
           )}
         </div>

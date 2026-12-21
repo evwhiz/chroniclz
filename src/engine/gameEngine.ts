@@ -6,6 +6,7 @@ import {
   DAYS_PER_WEEK,
   DAYS_WITHOUT_TOWN_LIMIT,
   DIFFICULTY_CONFIGS,
+  FACTIONS,
   FACTION_CREATURE_IDS,
   GAME_SCHEMA_VERSION,
   RESOURCE_SCARCITY_CONFIGS,
@@ -20,6 +21,7 @@ import type {
   GameVictoryState,
   NewGameConfig,
   PlayerState,
+  ResourceType,
   WeekEvent,
 } from '../core';
 import { CREATURES } from '../data';
@@ -41,6 +43,7 @@ import {
   getPlayerById,
   getPlayerDailyIncome,
   makeArmyFromSlots,
+  nextInt,
   nextRandom,
   pickRandom,
   sumArtifactEffect,
@@ -51,6 +54,7 @@ import {
   getActiveDwellingCreature,
   getAllHeroTemplates,
   getCreatureWeeklyGrowth,
+  getDwellingCreatureForTown,
   getTownMageGuildLevel,
   refreshTavernForTown,
   spawnHeroFromTemplate,
@@ -155,9 +159,17 @@ export function createNewGame(config: NewGameConfig): GameState {
     const tile = state.map.layers[obj.coord.layer]?.[obj.coord.y]?.[obj.coord.x];
     const faction: FactionId = owner
       ? owner.faction
-      : tile?.terrain === 'dirt' || neutralIdx % 2 === 1
+      : tile?.terrain === 'dirt'
         ? 'necropolis'
-        : 'castle';
+        : tile?.terrain === 'snow'
+          ? 'tower'
+          : tile?.terrain === 'lava'
+            ? 'inferno'
+            : tile?.terrain === 'grass'
+              ? neutralIdx % 2 === 0
+                ? 'castle'
+                : 'rampart'
+              : FACTIONS[neutralIdx % FACTIONS.length];
 
     if (!owner) neutralIdx++;
 
@@ -173,17 +185,10 @@ export function createNewGame(config: NewGameConfig): GameState {
 
     // Give neutral towns a modest garrison guard so conquering them is meaningful
     if (!owner) {
-      town.garrisonArmy = makeArmyFromSlots(
-        faction === 'castle'
-          ? [
-              { creatureId: 'pikeman', count: 14 },
-              { creatureId: 'archer', count: 8 },
-            ]
-          : [
-              { creatureId: 'skeleton', count: 18 },
-              { creatureId: 'walking_dead', count: 8 },
-            ],
-      );
+      town.garrisonArmy = makeArmyFromSlots([
+        { creatureId: getDwellingCreatureForTown(faction, 1, false), count: 16 },
+        { creatureId: getDwellingCreatureForTown(faction, 2, false), count: 8 },
+      ]);
     }
 
     state.towns[town.id] = town;
@@ -262,6 +267,20 @@ export function createNewGame(config: NewGameConfig): GameState {
 // -----------------------------------------------------------------------------
 
 function rollWeekEvent(state: GameState, isNewMonth: boolean): WeekEvent {
+  // Inferno Grail (Deity of Fire): every week becomes Week of the Imp (+15 Imps)
+  const hasInfernoGrail = Object.values(state.towns).some(
+    (t) => t.ownerId !== null && t.faction === 'inferno' && t.hasGrail,
+  );
+  if (hasInfernoGrail) {
+    return {
+      name: 'Week of the Imp',
+      description:
+        'Deity of Fire blazes! Every week is Week of the Imp (+15 weekly Imp growth in matching dwellings).',
+      bonusCreatureId: 'imp',
+      bonusGrowth: 15,
+    };
+  }
+
   // Classic HoMM III: Month of the Plague (rare, only Month >= 2)
   if (isNewMonth && state.date.month >= 2 && nextRandom(state) < 0.15) {
     return {
@@ -445,6 +464,37 @@ export function advanceDay(state: GameState): DayAdvanceReport {
         }
       }
       refreshTavernForTown(state, town);
+
+      // Rampart weekly special buildings: Treasury (+10% gold) & Mystic Pond (+1..4 random rare resource)
+      if (town.ownerId) {
+        const tOwner = getPlayerById(state, town.ownerId);
+        if (tOwner && !tOwner.eliminated) {
+          if (town.buildings.includes('treasury')) {
+            const interest = Math.floor(tOwner.resources.gold * 0.1);
+            if (interest > 0) {
+              tOwner.resources.gold += interest;
+              addLogEntry(
+                state,
+                `${town.name}'s Treasury yielded +${interest.toLocaleString()} gold interest.`,
+                'town',
+                tOwner.id,
+              );
+            }
+          }
+          if (town.buildings.includes('mystic_pond')) {
+            const rarePool: ResourceType[] = ['mercury', 'sulfur', 'crystal', 'gems'];
+            const res = pickRandom(state, rarePool) ?? 'crystal';
+            const amt = nextInt(state, 1, 4);
+            tOwner.resources[res] += amt;
+            addLogEntry(
+              state,
+              `${town.name}'s Mystic Pond produced +${amt} ${res}.`,
+              'town',
+              tOwner.id,
+            );
+          }
+        }
+      }
     }
 
     // Adventure map dwellings replenish & weekly objects reset

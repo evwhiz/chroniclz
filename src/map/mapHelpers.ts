@@ -175,8 +175,49 @@ const NECROPOLIS_TOWN_NAMES = [
   'Ashenfell',
 ];
 
+const RAMPART_TOWN_NAMES = [
+  'Emerald Glade',
+  'Sylvanbrook',
+  'Oakhaven',
+  'Silverleaf',
+  'Starbreeze',
+  'Dewhollow',
+  'Thornwood',
+  'Greenbough',
+];
+
+const TOWER_TOWN_NAMES = [
+  'Cloudspire',
+  'Bracada Keep',
+  'Frostgate',
+  'Aetherhall',
+  'Sapphire Peak',
+  'Arcania',
+  'Glacier Citadel',
+  'Skyvault',
+];
+
+const INFERNO_TOWN_NAMES = [
+  'Kreelah',
+  'Ashen Gate',
+  'Cinderforge',
+  'Brimstone Hold',
+  'Eeofol Spire',
+  'Scorchpit',
+  'Dreadblaze',
+  'Pyrehollow',
+];
+
+const FACTION_TOWN_NAMES: Record<FactionId, readonly string[]> = {
+  castle: CASTLE_TOWN_NAMES,
+  necropolis: NECROPOLIS_TOWN_NAMES,
+  rampart: RAMPART_TOWN_NAMES,
+  tower: TOWER_TOWN_NAMES,
+  inferno: INFERNO_TOWN_NAMES,
+};
+
 export function getTownName(faction: FactionId, index: number): string {
-  const list = faction === 'castle' ? CASTLE_TOWN_NAMES : NECROPOLIS_TOWN_NAMES;
+  const list = FACTION_TOWN_NAMES[faction] ?? CASTLE_TOWN_NAMES;
   return list[Math.abs(index) % list.length];
 }
 
@@ -229,7 +270,14 @@ export function getFactionCreatureByTier(
     (c) => c.faction === faction && c.tier === tier && c.upgraded === upgraded,
   );
   if (found) return found.id;
-  return faction === 'castle' ? 'pikeman' : 'skeleton';
+  const fallbackByFaction: Record<FactionId, CreatureId> = {
+    castle: 'pikeman',
+    necropolis: 'skeleton',
+    rampart: 'centaur',
+    tower: 'gremlin',
+    inferno: 'imp',
+  };
+  return fallbackByFaction[faction];
 }
 
 export function pickNeutralGuardCreature(

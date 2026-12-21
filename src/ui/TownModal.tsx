@@ -76,6 +76,7 @@ export type TownTabId =
   | 'tavern'
   | 'blacksmith'
   | 'shipyard'
+  | 'specials'
   | 'transformer';
 
 export interface TavernHeroPreview {
@@ -215,6 +216,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   const hasBlacksmith = builtSet.has('blacksmith');
   const hasShipyard = builtSet.has('shipyard');
   const hasTransformer = builtSet.has('skeleton_transformer');
+  const hasLibrary = town.faction === 'tower' && builtSet.has('library');
   let mageGuildLevel = 0;
   for (let lvl = 5; lvl >= 1; lvl--) {
     if (builtSet.has(`mage_guild_${lvl}` as BuildingId)) {
@@ -303,6 +305,7 @@ export const TownModal: React.FC<TownModalProps> = ({
     { id: 'marketplace', label: 'Market', icon: <Coins size={13} />, show: true },
     { id: 'tavern', label: 'Tavern', icon: <Users size={13} />, show: true },
     { id: 'blacksmith', label: 'Blacksmith', icon: <Hammer size={13} />, show: true },
+    { id: 'specials', label: `${factionMeta.name} Specials`, icon: <Sparkles size={13} />, show: true },
     { id: 'shipyard', label: 'Shipyard', icon: <Anchor size={13} />, show: town.hasWaterAccess },
     {
       id: 'transformer',
@@ -519,7 +522,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     flexShrink: 0,
                   }}
                 >
-                  {factionMeta.name}
+                  {factionMeta.name} · {factionMeta.subtitle}
                 </span>
                 {town.hasGrail && (
                   <span
@@ -1190,10 +1193,25 @@ export const TownModal: React.FC<TownModalProps> = ({
                   gap: 10,
                 }}
               >
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  {mageGuildLevel > 0
-                    ? `Mage Guild Level ${mageGuildLevel} — Visiting heroes with a Spellbook copy eligible spells (Level 3+ requires Wisdom) and restore full mana.`
-                    : 'Construct Mage Guild Level 1 in the Build Tree to unlock spells.'}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {mageGuildLevel > 0
+                      ? `Mage Guild Level ${mageGuildLevel} — Visiting heroes with a Spellbook copy eligible spells (Level 3+ requires Wisdom) and restore full mana.`
+                      : 'Construct Mage Guild Level 1 in the Build Tree to unlock spells.'}
+                  </div>
+                  {hasLibrary && (
+                    <span
+                      className="pill-badge"
+                      style={{
+                        background: 'rgba(56, 189, 248, 0.16)',
+                        border: '1px solid rgba(56, 189, 248, 0.45)',
+                        color: '#bae6fd',
+                      }}
+                    >
+                      <Sparkles size={11} />
+                      Library Active (+1 Spell / Tier)
+                    </span>
+                  )}
                 </div>
                 {activeSpellHero && !activeSpellHero.hasSpellbook && mageGuildLevel > 0 && (
                   <button
@@ -2390,6 +2408,287 @@ export const TownModal: React.FC<TownModalProps> = ({
                   </button>
                 </>
               )}
+            </div>
+          )}
+
+          {/* 8b. FACTION UNIQUE STRUCTURES & REALM SPECIALS */}
+          {activeTab === 'specials' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  fontSize: '0.78rem',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span>
+                  <strong style={{ color: factionMeta.accentHex }}>
+                    {factionMeta.name} ({factionMeta.subtitle})
+                  </strong>{' '}
+                  — Signature structures, stat shrines, siege wards, &amp; Grail wonder (
+                  <strong style={{ color: '#fde68a' }}>{factionMeta.grailBuildingName}</strong>).
+                </span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                  Resource Silo: +{factionMeta.resourceSiloAmount}{' '}
+                  {RESOURCE_META[factionMeta.resourceSiloResource].label}/day
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(268px, 1fr))',
+                  gap: 9,
+                }}
+                onMouseLeave={() => onHoverBuilding?.(null)}
+              >
+                {buildings
+                  .filter(
+                    (b) =>
+                      b.faction === town.faction ||
+                      b.category === 'special' ||
+                      b.category === 'grail' ||
+                      b.id === 'resource_silo',
+                  )
+                  .filter((b) => !b.dwellingTier)
+                  .map((b) => {
+                    const isBuilt = builtSet.has(b.id);
+                    const missingPrereqs = b.prerequisites.filter((p) => !builtSet.has(p));
+                    const prereqsMet = missingPrereqs.length === 0;
+                    const isGrail = b.id === 'grail_building';
+                    const affordable = canAffordCost(player.resources, b.cost);
+                    const canBuild =
+                      !isBuilt &&
+                      !town.builtToday &&
+                      prereqsMet &&
+                      affordable &&
+                      (!isGrail || canBuildGrail);
+
+                    // Live faction-specific status line
+                    let liveStatus: string | null = null;
+                    if (isBuilt) {
+                      if (b.id === 'wall_of_knowledge' || b.id === 'order_of_fire') {
+                        const targetHero = visitingHero ?? garrisonHero;
+                        const visitKey = `town_special:${town.id}:${b.id}`;
+                        if (targetHero) {
+                          const visited = targetHero.visitedTownSpecials?.includes(visitKey);
+                          liveStatus = visited
+                            ? `${targetHero.name}: Permanent +1 ${
+                                b.id === 'wall_of_knowledge' ? 'Knowledge' : 'Power'
+                              } claimed`
+                            : `${targetHero.name}: Ready to claim`;
+                        } else {
+                          liveStatus = 'Visit with any hero for permanent +1 bonus';
+                        }
+                      } else if (b.id === 'castle_gate') {
+                        const linked = (ownedTowns ?? []).filter(
+                          (t) =>
+                            t.id !== town.id &&
+                            t.faction === 'inferno' &&
+                            t.buildings.includes('castle_gate'),
+                        );
+                        liveStatus =
+                          linked.length > 0
+                            ? `Linked gates: ${linked.map((t) => t.name).join(', ')}`
+                            : 'Build another Inferno Castle Gate to link teleport network';
+                      } else if (b.id === 'library') {
+                        liveStatus = 'Expanding all Mage Guild tiers (+1 spell/tier)';
+                      } else if (b.id === 'lookout_tower') {
+                        liveStatus = 'Vision radius expanded to 20 tiles';
+                      } else if (b.id === 'treasury') {
+                        liveStatus = '+10% Kingdom Gold weekly on Day 1';
+                      } else if (b.id === 'mystic_pond') {
+                        liveStatus = 'Generates 1–4 rare resources weekly';
+                      } else if (b.id === 'fountain_of_fortune') {
+                        liveStatus = 'Defending heroes/garrison gain +2 Luck';
+                      } else if (b.id === 'brimstone_stormclouds') {
+                        liveStatus = 'Defending heroes gain +2 Spell Power';
+                      } else if (b.id === 'birthing_pools') {
+                        liveStatus = '+8 weekly Imp / Familiar growth active';
+                      } else if (b.id === 'cages') {
+                        liveStatus = '+3 weekly Hell Hound / Cerberus growth active';
+                      } else if (b.id === 'artifact_merchants') {
+                        liveStatus = 'Arcane artifact bourse constructed';
+                      }
+                    }
+
+                    return (
+                      <RichTooltip
+                        key={b.id}
+                        style={{ width: '100%' }}
+                        content={
+                          <BuildingTooltipBody
+                            building={b}
+                            faction={town.faction}
+                            builtSet={builtSet}
+                            allBuildings={buildings}
+                            treasury={player.resources}
+                            builtToday={town.builtToday}
+                            assets={assets}
+                          />
+                        }
+                      >
+                        <div
+                          onMouseEnter={() => onHoverBuilding?.(isBuilt ? null : b.id)}
+                          onMouseLeave={() => onHoverBuilding?.(null)}
+                          style={{
+                            width: '100%',
+                            padding: '10px 11px',
+                            borderRadius: 9,
+                            background: isBuilt
+                              ? `${factionMeta.accentHex}18`
+                              : canBuild
+                                ? 'rgba(212, 175, 55, 0.09)'
+                                : 'rgba(255, 255, 255, 0.03)',
+                            border: `1px solid ${
+                              isBuilt
+                                ? `${factionMeta.accentHex}70`
+                                : canBuild
+                                  ? 'rgba(247, 220, 132, 0.5)'
+                                  : 'rgba(255, 255, 255, 0.08)'
+                            }`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <SafePortraitImg
+                                src={assets?.getBuildingIconUrl?.(b.id, town.faction)}
+                                alt={b.name}
+                                size={38}
+                                accent={isBuilt ? factionMeta.accentHex : '#d4af37'}
+                                rounded={7}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontSize: '0.82rem',
+                                    fontWeight: 700,
+                                    color: isBuilt ? factionMeta.accentHex : 'var(--text-parchment)',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {b.name}
+                                </div>
+                                <div style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                                  {humanizeId(b.category)}
+                                </div>
+                              </div>
+                            </div>
+                            {isBuilt ? (
+                              <span
+                                className="pill-badge"
+                                style={{
+                                  background: 'rgba(34, 197, 94, 0.16)',
+                                  color: '#86efac',
+                                }}
+                              >
+                                <Check size={11} /> Active
+                              </span>
+                            ) : !prereqsMet ? (
+                              <Lock size={13} color="#94a3b8" />
+                            ) : null}
+                          </div>
+
+                          <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                            {b.description}
+                          </div>
+
+                          {liveStatus && (
+                            <div
+                              style={{
+                                fontSize: '0.69rem',
+                                padding: '3px 7px',
+                                borderRadius: 5,
+                                background: 'rgba(255,255,255,0.05)',
+                                color: '#fde68a',
+                              }}
+                            >
+                              {liveStatus}
+                            </div>
+                          )}
+
+                          {!isBuilt && (
+                            <>
+                              {missingPrereqs.length > 0 && (
+                                <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
+                                  Requires:{' '}
+                                  {missingPrereqs
+                                    .map(
+                                      (id) =>
+                                        buildings.find((x) => x.id === id)?.name ??
+                                        humanizeId(id),
+                                    )
+                                    .join(', ')}
+                                </div>
+                              )}
+                              {isGrail && !canBuildGrail && (
+                                <div style={{ fontSize: '0.67rem', color: '#f59e0b' }}>
+                                  Requires visiting hero carrying the unearthed Grail
+                                </div>
+                              )}
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  gap: 6,
+                                  marginTop: 'auto',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                }}
+                              >
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                  {getCostEntries(b.cost).map(({ resource, amount }) => {
+                                    const enough = (player.resources[resource] ?? 0) >= amount;
+                                    return (
+                                      <span
+                                        key={resource}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 3,
+                                          fontSize: '0.69rem',
+                                          color: enough ? 'var(--text-primary)' : '#f87171',
+                                        }}
+                                      >
+                                        <ResourceSvgIcon type={resource} size={12} />
+                                        {formatNumber(amount)}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                                <button
+                                  type="button"
+                                  className={`homm-btn ${canBuild ? 'homm-btn-primary' : ''}`}
+                                  style={{ padding: '4px 10px', fontSize: '0.7rem' }}
+                                  disabled={!canBuild}
+                                  onClick={() => onBuildStructure(b.id)}
+                                >
+                                  Construct
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </RichTooltip>
+                    );
+                  })}
+              </div>
             </div>
           )}
 

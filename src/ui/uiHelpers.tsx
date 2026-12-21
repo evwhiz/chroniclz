@@ -225,6 +225,11 @@ export function heroMeetsWisdomTier(
 // Resource Formatting & Economy Helpers
 // -----------------------------------------------------------------------------
 
+export function getCreatureAccentHex(faction: FactionId | 'neutral'): string {
+  if (faction === 'neutral') return '#f59e0b';
+  return FACTION_META[faction]?.accentHex ?? '#d4af37';
+}
+
 export function getTownTierSummary(town: TownState): {
   hallLabel: string;
   fortLabel: string;
@@ -581,6 +586,49 @@ export const FactionCrestSvg: React.FC<{
         />
         <path d="M16 7 L19.5 15 L16 23 L12.5 15 Z" fill="#f7dc84" />
         <path d="M10 13 H22" stroke="#f7dc84" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (faction === 'rampart') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          d="M16 2 L27 6 V15 C27 22.5 22 27.5 16 30 C10 27.5 5 22.5 5 15 V6 Z"
+          fill="#143d24"
+          stroke="#4ade80"
+          strokeWidth="2"
+        />
+        <path d="M16 6 L22 17 H17.5 L20.5 24 H11.5 L14.5 17 H10 Z" fill="#86efac" />
+      </svg>
+    );
+  }
+  if (faction === 'tower') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          d="M16 2 L27 6 V15 C27 22.5 22 27.5 16 30 C10 27.5 5 22.5 5 15 V6 Z"
+          fill="#1e2948"
+          stroke="#7dd3fc"
+          strokeWidth="2"
+        />
+        <path d="M16 6 L21 15 L16 24 L11 15 Z" fill="#bae6fd" />
+        <circle cx="16" cy="15" r="2.2" fill="#0284c7" />
+      </svg>
+    );
+  }
+  if (faction === 'inferno') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          d="M16 2 L27 6 V15 C27 22.5 22 27.5 16 30 C10 27.5 5 22.5 5 15 V6 Z"
+          fill="#3b0d0c"
+          stroke="#fb923c"
+          strokeWidth="2"
+        />
+        <path
+          d="M16 6 C18.5 11 22 13.5 21 19 C20 22.5 17.8 24.5 16 25 C14.2 24.5 12 22.5 11 19 C10 13.5 13.5 11 16 6 Z"
+          fill="#fdba74"
+        />
       </svg>
     );
   }

@@ -320,4 +320,28 @@ export const HERO_CLASS_STAT_WEIGHTS: Record<
     lowLevel: { attack: 15, defense: 15, power: 35, knowledge: 35 },
     highLevel: { attack: 25, defense: 25, power: 25, knowledge: 25 },
   },
+  ranger: {
+    lowLevel: { attack: 35, defense: 45, power: 10, knowledge: 10 },
+    highLevel: { attack: 30, defense: 30, power: 20, knowledge: 20 },
+  },
+  druid: {
+    lowLevel: { attack: 10, defense: 20, power: 35, knowledge: 35 },
+    highLevel: { attack: 20, defense: 20, power: 30, knowledge: 30 },
+  },
+  alchemist: {
+    lowLevel: { attack: 30, defense: 30, power: 20, knowledge: 20 },
+    highLevel: { attack: 30, defense: 30, power: 20, knowledge: 20 },
+  },
+  wizard: {
+    lowLevel: { attack: 10, defense: 10, power: 40, knowledge: 40 },
+    highLevel: { attack: 20, defense: 20, power: 30, knowledge: 30 },
+  },
+  demoniac: {
+    lowLevel: { attack: 35, defense: 35, power: 15, knowledge: 15 },
+    highLevel: { attack: 30, defense: 30, power: 20, knowledge: 20 },
+  },
+  heretic: {
+    lowLevel: { attack: 15, defense: 15, power: 35, knowledge: 35 },
+    highLevel: { attack: 20, defense: 20, power: 30, knowledge: 30 },
+  },
 };

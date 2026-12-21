@@ -44,6 +44,7 @@ import {
   SafePortraitImg,
   computePlayerDailyIncome,
   formatNumber,
+  getCreatureAccentHex,
   getHeroEffectiveStats,
   getTownTierSummary,
   type UiAssetResolver,
@@ -275,8 +276,8 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               <div>
                 <strong style={{ color: colorInfo.light }}>{currentPlayer.name}</strong>
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
-                  {FACTION_META[currentPlayer.faction].name} · {playerTowns.length} Towns ·{' '}
-                  {playerHeroes.length} Heroes
+                  {FACTION_META[currentPlayer.faction].name} ({FACTION_META[currentPlayer.faction].subtitle}) ·{' '}
+                  {playerTowns.length} Towns · {playerHeroes.length} Heroes
                 </div>
               </div>
             }
@@ -842,12 +843,18 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                     style={{ width: '100%' }}
                     content={
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                        <strong className="font-display" style={{ color: FACTION_META[town.faction].accentHex }}>
                           {town.name} ({FACTION_META[town.faction].name})
                         </strong>
                         <div style={{ fontSize: '0.71rem', color: 'var(--text-parchment)' }}>
                           {getTownTierSummary(town).label}
                         </div>
+                        {town.hasGrail && (
+                          <div style={{ fontSize: '0.68rem', color: '#fde68a' }}>
+                            ★ {FACTION_META[town.faction].grailBuildingName}:{' '}
+                            {FACTION_META[town.faction].grailBonusDescription}
+                          </div>
+                        )}
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                           {town.buildings.length} structures built ·{' '}
                           <span style={{ color: town.builtToday ? '#fca5a5' : '#4ade80' }}>
@@ -1139,12 +1146,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                   <div key={idx} className="hud-hero-dock-slot empty" />
                 );
               }
-              const accent =
-                cr.faction === 'castle'
-                  ? '#e5c158'
-                  : cr.faction === 'necropolis'
-                    ? '#4ade80'
-                    : '#f97316';
+              const accent = getCreatureAccentHex(cr.faction);
               return (
                 <RichTooltip
                   key={idx}

@@ -385,9 +385,12 @@ export function getHeroMaxMana(hero: HeroState): number {
   const stats = getHeroEffectiveStats(hero);
   const baseMana = stats.knowledge * 10;
   const intBonus = getHeroSkillValue(hero, 'intelligence');
-  // Intelligence values may be stored as percentage (25/50/100) or fraction (0.25/0.5/1.0)
-  const mult = intBonus > 2 ? 1 + intBonus / 100 : 1 + intBonus;
-  return Math.max(10, Math.round(baseMana * mult));
+  const intFrac = intBonus > 2 ? intBonus / 100 : intBonus;
+  const specMult =
+    hero.specialty.kind === 'skill' && hero.specialty.targetId === 'intelligence'
+      ? 1 + 0.05 * hero.level
+      : 1;
+  return Math.max(10, Math.round(baseMana * (1 + intFrac * specMult)));
 }
 
 export function getHeroScoutingRadius(hero: HeroState): number {
@@ -398,7 +401,12 @@ export function getHeroScoutingRadius(hero: HeroState): number {
 export function getHeroMaxMovement(state: GameState, hero: HeroState): number {
   if (hero.inBoat) {
     const navVal = getHeroSkillValue(hero, 'navigation');
-    const navMult = navVal > 2 ? 1 + navVal / 100 : 1 + navVal;
+    const navFrac = navVal > 2 ? navVal / 100 : navVal;
+    const navSpecMult =
+      hero.specialty.kind === 'skill' && hero.specialty.targetId === 'navigation'
+        ? 1 + 0.05 * hero.level
+        : 1;
+    const navMult = 1 + navFrac * navSpecMult;
     const seaArtifactBonus = sumArtifactEffect(hero, 'sea_movement');
     // Owned lighthouses (both map objects and Castle town lighthouses) grant +500 sea movement
     let lighthouseBonus = 0;
@@ -492,14 +500,43 @@ export function getHeroMorale(
   return Math.max(MIN_MORALE, Math.min(MAX_MORALE, morale));
 }
 
+export function getGrailHeroStatBonuses(
+  state: GameState,
+  ownerId: string | null | undefined,
+): { attack: number; power: number } {
+  if (!ownerId) return { attack: 0, power: 0 };
+  let attack = 0;
+  let power = 0;
+  let hasTowerGrail = false;
+  let hasInfernoGrail = false;
+  for (const town of Object.values(state.towns)) {
+    if (town.ownerId !== ownerId || !town.hasGrail) continue;
+    if (town.faction === 'tower') hasTowerGrail = true;
+    if (town.faction === 'inferno') hasInfernoGrail = true;
+  }
+  if (hasTowerGrail) power += 2; // Skyship: +2 Spell Power to all owned heroes
+  if (hasInfernoGrail) attack += 2; // Deity of Fire: +2 Attack to all owned heroes
+  return { attack, power };
+}
+
 export function getHeroLuck(
   hero: HeroState | null | undefined,
+  state?: GameState,
 ): number {
   if (!hero) return 0;
   let luck = 0;
   luck += getHeroSkillValue(hero, 'luck');
   luck += sumArtifactEffect(hero, 'luck');
   luck += hero.temporaryBonuses.luckUntilNextBattle;
+
+  // Rampart Grail (Spirit Guardian) gives +2 luck to all owned heroes
+  if (state) {
+    const hasRampartGrail = Object.values(state.towns).some(
+      (t) => t.ownerId === hero.ownerId && t.faction === 'rampart' && t.hasGrail,
+    );
+    if (hasRampartGrail) luck += 2;
+  }
+
   return Math.max(MIN_LUCK, Math.min(MAX_LUCK, luck));
 }
 
@@ -601,7 +638,11 @@ export function getPlayerDailyIncome(
     if (!hero.alive || hero.ownerId !== playerId) continue;
     const estatesGold = getHeroSkillValue(hero, 'estates');
     if (estatesGold > 0) {
-      income.gold += estatesGold;
+      const estatesSpecMult =
+        hero.specialty.kind === 'skill' && hero.specialty.targetId === 'estates'
+          ? 1 + 0.05 * hero.level
+          : 1;
+      income.gold += Math.round(estatesGold * estatesSpecMult);
     }
     if (hero.specialty.kind === 'resource' && hero.specialty.targetId) {
       const res = hero.specialty.targetId as ResourceType;

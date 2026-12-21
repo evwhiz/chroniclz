@@ -16,9 +16,12 @@ import {
   CASTLE_CREATURE_IDS,
   DIAGONAL_MOVEMENT_MULTIPLIER,
   FACTION_META,
+  INFERNO_CREATURE_IDS,
   NECROPOLIS_CREATURE_IDS,
+  RAMPART_CREATURE_IDS,
   ROAD_MOVEMENT_MULTIPLIER,
   TERRAIN_MOVEMENT_COST,
+  TOWER_CREATURE_IDS,
 } from '../core';
 import type {
   AdventureMap,
@@ -100,6 +103,9 @@ const DIRS: readonly { dx: number; dy: number; diag: boolean }[] = [
 
 const CASTLE_CREATURE_SET = new Set<string>(CASTLE_CREATURE_IDS);
 const NECRO_CREATURE_SET = new Set<string>(NECROPOLIS_CREATURE_IDS);
+const RAMPART_CREATURE_SET = new Set<string>(RAMPART_CREATURE_IDS);
+const TOWER_CREATURE_SET = new Set<string>(TOWER_CREATURE_IDS);
+const INFERNO_CREATURE_SET = new Set<string>(INFERNO_CREATURE_IDS);
 
 function getSkillLevel(
   hero: HeroState,
@@ -111,7 +117,7 @@ function getSkillLevel(
 
 /**
  * Determine if the hero's entire living army shares a single faction native
- * terrain (e.g. all Castle units on grass, or all Necropolis units on dirt).
+ * terrain (e.g. Castle/Rampart on grass, Necropolis on dirt, Tower on snow, Inferno on lava).
  */
 function getHeroNativeFaction(hero: HeroState): FactionId | null {
   let faction: FactionId | null = null;
@@ -120,6 +126,9 @@ function getHeroNativeFaction(hero: HeroState): FactionId | null {
     let slotFaction: FactionId | null = null;
     if (CASTLE_CREATURE_SET.has(slot.creatureId)) slotFaction = 'castle';
     else if (NECRO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'necropolis';
+    else if (RAMPART_CREATURE_SET.has(slot.creatureId)) slotFaction = 'rampart';
+    else if (TOWER_CREATURE_SET.has(slot.creatureId)) slotFaction = 'tower';
+    else if (INFERNO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'inferno';
     else return null; // Neutral units negate native terrain bonus
 
     if (faction === null) faction = slotFaction;

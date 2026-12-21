@@ -793,10 +793,10 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'self',
     description: 'Calls an empty vessel across the waves to an adjacent coastal water tile.',
     scaling: {
-      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to summon an unoccupied boat to adjacent water.' },
-      basic: { manaCost: 7, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to summon an existing boat to adjacent water.' },
-      advanced: { manaCost: 7, baseValue: 75, powerMultiplier: 0, durationRounds: 1, description: '75% chance to summon or conjure a boat to adjacent water.' },
-      expert: { manaCost: 7, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: '100% guaranteed to summon or conjure a boat to adjacent water.' },
+      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: 'Summons or conjures a boat to an adjacent coastal water tile.' },
+      basic: { manaCost: 7, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: 'Summons an existing boat or conjures one at adjacent coastal water.' },
+      advanced: { manaCost: 7, baseValue: 75, powerMultiplier: 0, durationRounds: 1, description: 'Summons or conjures a boat to adjacent coastal water.' },
+      expert: { manaCost: 7, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: 'Summons or conjures a boat to adjacent coastal water at reduced mana.' },
     },
   },
   ice_bolt: {
@@ -840,10 +840,10 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
     targetType: 'self',
     description: 'Sinks an unoccupied nearby boat to deny enemy naval crossings.',
     scaling: {
-      none: { manaCost: 8, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to destroy an adjacent unoccupied boat.' },
-      basic: { manaCost: 6, baseValue: 50, powerMultiplier: 0, durationRounds: 1, description: '50% chance to destroy an adjacent unoccupied boat.' },
-      advanced: { manaCost: 6, baseValue: 75, powerMultiplier: 0, durationRounds: 1, description: '75% chance to destroy an adjacent unoccupied boat.' },
-      expert: { manaCost: 6, baseValue: 100, powerMultiplier: 0, durationRounds: 1, description: '100% guaranteed to sink an adjacent unoccupied boat.' },
+      none: { manaCost: 8, baseValue: 2, powerMultiplier: 0, durationRounds: 1, description: 'Sinks an unoccupied boat within 2 tiles.' },
+      basic: { manaCost: 6, baseValue: 2, powerMultiplier: 0, durationRounds: 1, description: 'Sinks an unoccupied boat within 2 tiles.' },
+      advanced: { manaCost: 6, baseValue: 6, powerMultiplier: 0, durationRounds: 1, description: 'Sinks an unoccupied boat within 6 tiles.' },
+      expert: { manaCost: 6, baseValue: 12, powerMultiplier: 0, durationRounds: 1, description: 'Sinks an unoccupied boat within 12 tiles.' },
     },
   },
   weakness: {

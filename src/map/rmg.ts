@@ -10,6 +10,7 @@
 
 import {
   BORDER_GUARD_COLORS,
+  FACTIONS,
   MAP_SIZE_CONFIGS,
   RESOURCE_SCARCITY_CONFIGS,
 } from '../core';
@@ -145,7 +146,7 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   const playerFactions: FactionId[] = [];
   for (let i = 0; i < playerCount; i++) {
     playerFactions.push(
-      config.players[i]?.faction ?? (i % 2 === 0 ? 'castle' : 'necropolis'),
+      config.players[i]?.faction ?? FACTIONS[i % FACTIONS.length],
     );
   }
 
@@ -953,7 +954,7 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
 
     // Neutral Expansion Town on Medium+, or Guarded Garrison on Small
     if (width >= 72 || playerCount <= 4) {
-      const neutralFaction: FactionId = i % 2 === 0 ? 'castle' : 'necropolis';
+      const neutralFaction: FactionId = FACTIONS[(playerCount + i) % FACTIONS.length];
       b.placeObject({
         id: `obj_town_neutral_${i}`,
         type: 'town',

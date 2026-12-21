@@ -8,17 +8,21 @@ import {
   COMBAT_GRID_ROWS,
   DIFFICULTY_CONFIGS,
   DIFFICULTY_ORDER,
+  FACTIONS,
   FACTION_CREATURE_IDS,
   GAME_TITLE,
   HALL_OF_FAME_RANKS,
+  INFERNO_CREATURE_IDS,
   MAP_SIZE_CONFIGS,
   MAP_SIZE_ORDER,
   NECROPOLIS_CREATURE_IDS,
   NEUTRAL_CREATURE_IDS,
+  RAMPART_CREATURE_IDS,
   RESOURCE_SCARCITY_CONFIGS,
   RESOURCE_SCARCITY_ORDER,
   SPELL_SCHOOLS,
   SPELL_TIER_REQUIRED_WISDOM,
+  TOWER_CREATURE_IDS,
   calculateHallOfFameScore,
   formatWisdomRequirement,
   getRequiredWisdomForSpell,
@@ -31,12 +35,15 @@ import {
   CREATURE_LIST,
   HEROES,
   HERO_LIST,
+  INFERNO_BUILDINGS,
   MAP_OBJECTS,
   NECROPOLIS_BUILDINGS,
+  RAMPART_BUILDINGS,
   SECONDARY_SKILLS,
   SECONDARY_SKILL_LIST,
   SPELLS,
   SPELL_LIST,
+  TOWER_BUILDINGS,
   getBuildingDef,
   getCreature,
   getFactionBuildings,
@@ -53,15 +60,19 @@ import {
 } from '../audio';
 
 describe('Core Constants & Static Data Integrity', () => {
-  it('defines all 28 Castle & Necropolis creatures plus 4 neutral dragons with authentic abilities', () => {
+  it('defines all 70 faction creatures (Castle, Necropolis, Rampart, Tower, Inferno) plus 2 neutral dragons with authentic abilities', () => {
     expect(CASTLE_CREATURE_IDS).toHaveLength(14);
     expect(NECROPOLIS_CREATURE_IDS).toHaveLength(14);
-    expect(FACTION_CREATURE_IDS).toHaveLength(28);
-    expect(NEUTRAL_CREATURE_IDS).toHaveLength(4);
-    expect(CREATURE_LIST).toHaveLength(32);
+    expect(RAMPART_CREATURE_IDS).toHaveLength(14);
+    expect(TOWER_CREATURE_IDS).toHaveLength(14);
+    expect(INFERNO_CREATURE_IDS).toHaveLength(14);
+    expect(FACTION_CREATURE_IDS).toHaveLength(70);
+    expect(NEUTRAL_CREATURE_IDS).toHaveLength(2);
+    expect(CREATURE_LIST).toHaveLength(72);
 
-    expect(getFactionCreatures('castle')).toHaveLength(14);
-    expect(getFactionCreatures('necropolis')).toHaveLength(14);
+    for (const faction of FACTIONS) {
+      expect(getFactionCreatures(faction)).toHaveLength(14);
+    }
 
     for (const id of [...FACTION_CREATURE_IDS, ...NEUTRAL_CREATURE_IDS]) {
       const def = getCreature(id);
@@ -101,12 +112,11 @@ describe('Core Constants & Static Data Integrity', () => {
     }
   });
 
-  it('defines 16 heroes (8 Castle Knights/Clerics + 8 Necropolis Death Knights/Necromancers)', () => {
-    expect(HERO_LIST).toHaveLength(16);
-    const castleHeroes = getFactionHeroes('castle');
-    const necroHeroes = getFactionHeroes('necropolis');
-    expect(castleHeroes).toHaveLength(8);
-    expect(necroHeroes).toHaveLength(8);
+  it('defines 40 heroes (8 per faction across Castle, Necropolis, Rampart, Tower, Inferno)', () => {
+    expect(HERO_LIST).toHaveLength(40);
+    for (const faction of FACTIONS) {
+      expect(getFactionHeroes(faction)).toHaveLength(8);
+    }
 
     for (const hero of HERO_LIST) {
       expect(getHeroTemplate(hero.id)).toEqual(hero);
@@ -200,15 +210,24 @@ describe('Core Constants & Static Data Integrity', () => {
     expect(ARTIFACTS.dead_mans_boots).toBeDefined();
   });
 
-  it('defines complete Castle & Necropolis building trees with valid prerequisites & creature links', () => {
+  it('defines complete 5-faction building trees with valid prerequisites & creature links', () => {
     const castleBuildings = getFactionBuildings('castle');
     const necroBuildings = getFactionBuildings('necropolis');
+    const rampartBuildings = getFactionBuildings('rampart');
+    const towerBuildings = getFactionBuildings('tower');
+    const infernoBuildings = getFactionBuildings('inferno');
     expect(castleBuildings.length).toBe(Object.keys(CASTLE_BUILDINGS).length);
     expect(necroBuildings.length).toBe(Object.keys(NECROPOLIS_BUILDINGS).length);
+    expect(rampartBuildings.length).toBe(Object.keys(RAMPART_BUILDINGS).length);
+    expect(towerBuildings.length).toBe(Object.keys(TOWER_BUILDINGS).length);
+    expect(infernoBuildings.length).toBe(Object.keys(INFERNO_BUILDINGS).length);
     expect(castleBuildings.length).toBeGreaterThanOrEqual(34);
     expect(necroBuildings.length).toBeGreaterThanOrEqual(34);
+    expect(rampartBuildings.length).toBeGreaterThanOrEqual(34);
+    expect(towerBuildings.length).toBeGreaterThanOrEqual(34);
+    expect(infernoBuildings.length).toBeGreaterThanOrEqual(34);
 
-    for (const faction of ['castle', 'necropolis'] as const) {
+    for (const faction of FACTIONS) {
       const tree = getFactionBuildings(faction);
       const idSet = new Set(tree.map((b) => b.id));
       for (const b of tree) {
@@ -225,11 +244,26 @@ describe('Core Constants & Static Data Integrity', () => {
     // Faction specials & Grail monuments
     expect(getBuildingDef('grail_building', 'castle')?.name).toBe('Colossus');
     expect(getBuildingDef('grail_building', 'necropolis')?.name).toBe('Soul Prison');
+    expect(getBuildingDef('grail_building', 'rampart')?.name).toBe('Spirit Guardian');
+    expect(getBuildingDef('grail_building', 'tower')?.name).toBe('Skyship');
+    expect(getBuildingDef('grail_building', 'inferno')?.name).toBe('Deity of Fire');
     expect(getBuildingDef('stables', 'castle')).toBeDefined();
     expect(getBuildingDef('brotherhood_of_the_sword', 'castle')).toBeDefined();
     expect(getBuildingDef('skeleton_transformer', 'necropolis')).toBeDefined();
     expect(getBuildingDef('necromancy_amplifier', 'necropolis')).toBeDefined();
     expect(getBuildingDef('cover_of_darkness', 'necropolis')).toBeDefined();
+    expect(getBuildingDef('mystic_pond', 'rampart')).toBeDefined();
+    expect(getBuildingDef('fountain_of_fortune', 'rampart')).toBeDefined();
+    expect(getBuildingDef('treasury', 'rampart')).toBeDefined();
+    expect(getBuildingDef('artifact_merchants', 'tower')).toBeDefined();
+    expect(getBuildingDef('library', 'tower')).toBeDefined();
+    expect(getBuildingDef('wall_of_knowledge', 'tower')).toBeDefined();
+    expect(getBuildingDef('lookout_tower', 'tower')).toBeDefined();
+    expect(getBuildingDef('birthing_pools', 'inferno')).toBeDefined();
+    expect(getBuildingDef('brimstone_stormclouds', 'inferno')).toBeDefined();
+    expect(getBuildingDef('castle_gate', 'inferno')).toBeDefined();
+    expect(getBuildingDef('order_of_fire', 'inferno')).toBeDefined();
+    expect(getBuildingDef('cages', 'inferno')).toBeDefined();
 
     // Map object catalog sanity
     expect(Object.keys(MAP_OBJECTS).length).toBeGreaterThanOrEqual(40);
@@ -290,7 +324,7 @@ describe('Core Constants & Static Data Integrity', () => {
 
   it('runs AudioEngine safely in headless Node/Vitest without AudioContext', () => {
     const engine = createAudioEngine({ autoAttachUnlockListeners: false });
-    expect(ALL_MUSIC_MOODS).toHaveLength(9);
+    expect(ALL_MUSIC_MOODS).toHaveLength(12);
     expect(ALL_SFX_NAMES).toHaveLength(30);
 
     for (const mood of ALL_MUSIC_MOODS) {

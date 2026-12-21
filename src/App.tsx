@@ -13,6 +13,7 @@ import {
   type HallOfFameEntry,
   type HeroState,
   type HexCoord,
+  type LevelUpChoice,
   type MapCoord,
   type MapLayer,
   type MapTile,
@@ -166,6 +167,29 @@ function mapBuildingToTownTab(buildingId: BuildingId): TownTabId {
   if (buildingId === 'blacksmith') return 'blacksmith';
   if (buildingId === 'shipyard') return 'shipyard';
   if (buildingId === 'skeleton_transformer') return 'transformer';
+  if (
+    buildingId === 'mystic_pond' ||
+    buildingId === 'fountain_of_fortune' ||
+    buildingId === 'treasury' ||
+    buildingId === 'artifact_merchants' ||
+    buildingId === 'library' ||
+    buildingId === 'wall_of_knowledge' ||
+    buildingId === 'lookout_tower' ||
+    buildingId === 'birthing_pools' ||
+    buildingId === 'brimstone_stormclouds' ||
+    buildingId === 'castle_gate' ||
+    buildingId === 'order_of_fire' ||
+    buildingId === 'cages' ||
+    buildingId === 'stables' ||
+    buildingId === 'griffin_bastion' ||
+    buildingId === 'brotherhood_of_the_sword' ||
+    buildingId === 'lighthouse' ||
+    buildingId === 'cover_of_darkness' ||
+    buildingId === 'necromancy_amplifier' ||
+    buildingId === 'unearthed_graves'
+  ) {
+    return 'specials';
+  }
   if (buildingId.startsWith('dwelling_')) return 'recruit';
   return 'build';
 }
@@ -242,6 +266,7 @@ export function App(): React.ReactElement {
     useState<CombatHoverPreviewState | null>(null);
   const [adventureHover, setAdventureHover] = useState<AdventureHoverState | null>(null);
   const [activePrompt, setActivePrompt] = useState<AdventurePrompt | null>(null);
+  const [pendingLevelUpQueue, setPendingLevelUpQueue] = useState<LevelUpChoice[]>([]);
   const [inspectTooltip, setInspectTooltip] = useState<InspectTooltipData | null>(null);
 
   // Timers for debounced hovers & transient toasts
@@ -464,12 +489,21 @@ export function App(): React.ReactElement {
       } else if (game.combat) {
         const attacker = game.players.find((p) => p.id === game.combat?.attackerPlayerId);
         const f = attacker?.faction ?? currentPlayer?.faction ?? 'castle';
-        mood = f === 'necropolis' ? 'combat_necropolis' : 'combat_castle';
+        mood = f === 'necropolis' || f === 'inferno' ? 'combat_necropolis' : 'combat_castle';
       } else if (openTown) {
-        mood = openTown.faction === 'necropolis' ? 'town_necropolis' : 'town_castle';
+        mood =
+          openTown.faction === 'necropolis'
+            ? 'town_necropolis'
+            : openTown.faction === 'rampart'
+              ? 'town_rampart'
+              : openTown.faction === 'tower'
+                ? 'town_tower'
+                : openTown.faction === 'inferno'
+                  ? 'town_inferno'
+                  : 'town_castle';
       } else {
         const f = currentPlayer?.faction ?? 'castle';
-        mood = f === 'necropolis' ? 'adventure_necropolis' : 'adventure_castle';
+        mood = f === 'necropolis' || f === 'inferno' ? 'adventure_necropolis' : 'adventure_castle';
       }
     }
     audioEngine.setMood(mood);
@@ -545,18 +579,84 @@ export function App(): React.ReactElement {
     ],
   );
 
-  // Helper: inspect any pending level ups for current human player
-  const checkPendingLevelUps = useCallback((state: GameState) => {
-    const cp = state.players[state.currentPlayerIndex];
-    if (!cp || cp.type !== 'human') return;
-    for (const hid of cp.heroIds) {
-      const h = state.heroes[hid];
-      if (h && h.alive && h.pendingLevelUps && h.pendingLevelUps.length > 0) {
-        setActivePrompt({ kind: 'level_up', choice: h.pendingLevelUps[0] });
-        return;
+  // Helper: enqueue multi-level choices cleanly without dropping any sequential level-ups
+  const enqueueLevelUpChoices = useCallback(
+    (state: GameState, initialChoices: LevelUpChoice[] = []) => {
+      const humanIds = new Set(
+        state.players.filter((p) => p.type === 'human' && !p.eliminated).map((p) => p.id),
+      );
+      const queue: LevelUpChoice[] = [];
+      const seen = new Set<string>();
+
+      const pushUnique = (choice: LevelUpChoice) => {
+        const h = state.heroes[choice.heroId];
+        if (!h || !h.alive || !humanIds.has(h.ownerId)) return;
+        const key = `${choice.heroId}:${choice.newLevel}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          queue.push(choice);
+        }
+      };
+
+      for (const c of initialChoices) {
+        pushUnique(c);
       }
-    }
-  }, []);
+      const cp = state.players[state.currentPlayerIndex];
+      if (cp && cp.type === 'human') {
+        for (const hid of cp.heroIds) {
+          const h = state.heroes[hid];
+          if (h && h.alive && h.pendingLevelUps) {
+            for (const c of h.pendingLevelUps) pushUnique(c);
+          }
+        }
+      }
+      for (const p of state.players) {
+        if (p.type !== 'human' || p.eliminated) continue;
+        for (const hid of p.heroIds) {
+          const h = state.heroes[hid];
+          if (h && h.alive && h.pendingLevelUps) {
+            for (const c of h.pendingLevelUps) pushUnique(c);
+          }
+        }
+      }
+
+      if (queue.length > 0) {
+        setPendingLevelUpQueue((prev) => {
+          const merged = [...prev];
+          const existingKeys = new Set(prev.map((c) => `${c.heroId}:${c.newLevel}`));
+          for (const c of queue) {
+            const k = `${c.heroId}:${c.newLevel}`;
+            if (!existingKeys.has(k)) {
+              existingKeys.add(k);
+              merged.push(c);
+            }
+          }
+          return merged;
+        });
+        playSfxSafe('level_up');
+      }
+    },
+    [],
+  );
+
+  // Helper: inspect any pending level ups for current human player
+  const checkPendingLevelUps = useCallback(
+    (state: GameState) => {
+      const cp = state.players[state.currentPlayerIndex];
+      if (!cp || cp.type !== 'human') return;
+      const pending: LevelUpChoice[] = [];
+      for (const hid of cp.heroIds) {
+        const h = state.heroes[hid];
+        if (h && h.alive && h.pendingLevelUps && h.pendingLevelUps.length > 0) {
+          pending.push(...h.pendingLevelUps);
+        }
+      }
+      if (pending.length > 0) {
+        enqueueLevelUpChoices(state, pending);
+      }
+    },
+    [enqueueLevelUpChoices],
+  );
 
   // Handle adventure prompt returned by engine
   const handleAdventurePrompt = useCallback(
@@ -572,11 +672,17 @@ export function App(): React.ReactElement {
         return;
       }
       if (prompt.kind === 'level_up') {
-        playSfxSafe('level_up');
+        const heroChoices = state.heroes[prompt.choice.heroId]?.pendingLevelUps;
+        enqueueLevelUpChoices(
+          state,
+          heroChoices && heroChoices.length > 0 ? heroChoices : [prompt.choice],
+        );
+        setActivePrompt(null);
+        return;
       }
       setActivePrompt(prompt);
     },
-    [checkPendingLevelUps, clearAdventureHover],
+    [checkPendingLevelUps, clearAdventureHover, enqueueLevelUpChoices],
   );
 
   // Move active hero along its plotted plannedPath with animation
@@ -1602,6 +1708,7 @@ export function App(): React.ReactElement {
       setKingdomOpen(false);
       setPuzzleOpen(false);
       setActivePrompt(null);
+      setPendingLevelUpQueue([]);
       setInspectTooltip(null);
       setSelectedCombatSpellId(null);
       setCombatHoverPreview(null);
@@ -1631,6 +1738,7 @@ export function App(): React.ReactElement {
     setKingdomOpen(false);
     setPuzzleOpen(false);
     setActivePrompt(null);
+    setPendingLevelUpQueue([]);
     setInspectTooltip(null);
     setSelectedCombatSpellId(null);
     setCombatHoverPreview(null);
@@ -1927,6 +2035,7 @@ export function App(): React.ReactElement {
       setPauseOpen(false);
       setSaveLoadMode(null);
       setActivePrompt(null);
+      setPendingLevelUpQueue([]);
       setInspectTooltip(null);
       clearAdventureHover();
       const h = loaded.state.activeHeroId
@@ -1975,6 +2084,7 @@ export function App(): React.ReactElement {
       setPauseOpen(false);
       setSaveLoadMode(null);
       setActivePrompt(null);
+      setPendingLevelUpQueue([]);
       clearAdventureHover();
       const h = parsed.state.activeHeroId
         ? parsed.state.heroes[parsed.state.activeHeroId]
@@ -2001,6 +2111,7 @@ export function App(): React.ReactElement {
       puzzleOpen ||
       townPortalOpen ||
       activePrompt ||
+      pendingLevelUpQueue.length > 0 ||
       game?.victory ||
       game?.turnPhase === 'hotseat_handoff',
   );
@@ -2563,12 +2674,7 @@ export function App(): React.ReactElement {
                 setCombatToast(null);
                 setSpellbookOpen(false);
                 evaluateVictory(game);
-                if (levelUpChoices.length > 0) {
-                  setActivePrompt({ kind: 'level_up', choice: levelUpChoices[0] });
-                  playSfxSafe('level_up');
-                } else {
-                  checkPendingLevelUps(game);
-                }
+                enqueueLevelUpChoices(game, levelUpChoices);
                 playSfxSafe('click');
                 bump();
               }}
@@ -2787,23 +2893,35 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {/* Active Adventure Prompts: Level Up, Treasure Chest, Diplomacy, Info */}
-          {activePrompt?.kind === 'level_up' &&
-            game.heroes[activePrompt.choice.heroId] && (
+          {/* Active Adventure Prompts: Multi-Level Queue, Treasure Chest, Diplomacy, Info */}
+          {pendingLevelUpQueue.length > 0 &&
+            game.heroes[pendingLevelUpQueue[0].heroId] && (
               <LevelUpModal
-                hero={game.heroes[activePrompt.choice.heroId]}
-                choice={activePrompt.choice}
+                hero={game.heroes[pendingLevelUpQueue[0].heroId]}
+                choice={pendingLevelUpQueue[0]}
                 skillsById={SECONDARY_SKILLS}
                 assets={assets}
                 onSelectSkill={(skillId: SecondarySkillId) => {
-                  const res = resolveLevelUp(game, activePrompt.choice.heroId, skillId);
+                  const current = pendingLevelUpQueue[0];
+                  if (!current) return;
+                  const res = resolveLevelUp(game, current.heroId, skillId);
                   playSfxSafe(res.sfx ?? 'level_up');
-                  if (res.prompt) {
-                    setActivePrompt(res.prompt);
-                  } else {
-                    setActivePrompt(null);
-                    checkPendingLevelUps(game);
-                  }
+                  setPendingLevelUpQueue((prev) => {
+                    const rest = prev.slice(1);
+                    if (rest.length > 0) return rest;
+                    const cp = game.players[game.currentPlayerIndex];
+                    if (cp && cp.type === 'human') {
+                      const extra: LevelUpChoice[] = [];
+                      for (const hid of cp.heroIds) {
+                        const h = game.heroes[hid];
+                        if (h && h.alive && h.pendingLevelUps && h.pendingLevelUps.length > 0) {
+                          extra.push(...h.pendingLevelUps);
+                        }
+                      }
+                      return extra;
+                    }
+                    return [];
+                  });
                   bump();
                 }}
               />
@@ -2822,7 +2940,12 @@ export function App(): React.ReactElement {
                   choice,
                 );
                 playSfxSafe(res.sfx ?? 'pickup_treasure');
-                setActivePrompt(res.prompt ?? null);
+                if (res.prompt?.kind === 'level_up') {
+                  handleAdventurePrompt(game, res.prompt);
+                } else {
+                  setActivePrompt(res.prompt ?? null);
+                  checkPendingLevelUps(game);
+                }
                 bump();
               }}
             />
@@ -2875,6 +2998,7 @@ export function App(): React.ReactElement {
                   adventureControllerRef.current?.setLayer(h.coord.layer);
                   adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, true);
                 }
+                checkPendingLevelUps(game);
                 bump();
               }}
             />

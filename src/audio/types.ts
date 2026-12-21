@@ -4,12 +4,16 @@ export type MusicMood =
   | 'adventure_necropolis'
   | 'town_castle'
   | 'town_necropolis'
+  | 'town_rampart'
+  | 'town_tower'
+  | 'town_inferno'
   | 'combat_castle'
   | 'combat_necropolis'
   | 'victory'
   | 'defeat';
 
 export type MusicTheme = MusicMood;
+export type MusicTrackId = MusicMood;
 
 export type SfxName =
   | 'click'
@@ -80,6 +84,9 @@ export const ALL_MUSIC_MOODS: readonly MusicMood[] = [
   'adventure_necropolis',
   'town_castle',
   'town_necropolis',
+  'town_rampart',
+  'town_tower',
+  'town_inferno',
   'combat_castle',
   'combat_necropolis',
   'victory',

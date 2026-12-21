@@ -17,11 +17,13 @@ import type {
   HeroState,
   HeroTemporaryBonuses,
   HeroWarMachines,
+  InfernoCreatureId,
   MapSizeConfig,
   MapSizeId,
   NecropolisCreatureId,
   NeutralCreatureId,
   PlayerColor,
+  RampartCreatureId,
   ResourceBundle,
   ResourceScarcityConfig,
   ResourceScarcityId,
@@ -33,6 +35,7 @@ import type {
   SpellSchool,
   SpellTier,
   TerrainType,
+  TowerCreatureId,
 } from './types';
 
 export const GAME_SCHEMA_VERSION = 1;
@@ -108,7 +111,13 @@ export const FORTIFICATION_GROWTH_MULTIPLIER = {
 // Factions, Colors & Resources
 // -----------------------------------------------------------------------------
 
-export const FACTIONS: readonly FactionId[] = ['castle', 'necropolis'] as const;
+export const FACTIONS: readonly FactionId[] = [
+  'castle',
+  'necropolis',
+  'rampart',
+  'tower',
+  'inferno',
+] as const;
 
 export const FACTION_META: Record<
   FactionId,
@@ -150,6 +159,45 @@ export const FACTION_META: Record<
     grailBuildingName: 'Soul Prison',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, +20% Necromancy to all allied heroes.',
     resourceSiloResource: 'wood',
+    resourceSiloAmount: 1,
+  },
+  rampart: {
+    id: 'rampart',
+    name: 'Rampart',
+    subtitle: 'Woodland Realm of AvLee',
+    alignment: 'Good',
+    nativeTerrain: 'grass',
+    accentHex: '#22c55e',
+    secondaryHex: '#eab308',
+    grailBuildingName: 'Spirit Guardian',
+    grailBonusDescription: '+5000 gold/day, +50% creature growth, +2 Luck to all allied heroes.',
+    resourceSiloResource: 'crystal',
+    resourceSiloAmount: 1,
+  },
+  tower: {
+    id: 'tower',
+    name: 'Tower',
+    subtitle: 'Arcane Citadel of Bracada',
+    alignment: 'Good',
+    nativeTerrain: 'snow',
+    accentHex: '#38bdf8',
+    secondaryHex: '#94a3b8',
+    grailBuildingName: 'Skyship',
+    grailBonusDescription: '+5000 gold/day, +50% creature growth, reveals the entire world map and +2 Spell Power to allied heroes.',
+    resourceSiloResource: 'gems',
+    resourceSiloAmount: 1,
+  },
+  inferno: {
+    id: 'inferno',
+    name: 'Inferno',
+    subtitle: 'Demonic Wastes of Eeofol',
+    alignment: 'Evil',
+    nativeTerrain: 'lava',
+    accentHex: '#f97316',
+    secondaryHex: '#dc2626',
+    grailBuildingName: 'Deity of Fire',
+    grailBonusDescription: '+5000 gold/day, +50% creature growth, +15 weekly Imp growth and +2 Attack to all allied heroes.',
+    resourceSiloResource: 'mercury',
     resourceSiloAmount: 1,
   },
 };
@@ -514,15 +562,67 @@ export const NECROPOLIS_CREATURE_IDS: readonly NecropolisCreatureId[] = [
   'ghost_dragon',
 ] as const;
 
+export const RAMPART_CREATURE_IDS: readonly RampartCreatureId[] = [
+  'centaur',
+  'centaur_captain',
+  'dwarf',
+  'battle_dwarf',
+  'wood_elf',
+  'grand_elf',
+  'pegasus',
+  'silver_pegasus',
+  'dendroid_guard',
+  'dendroid_soldier',
+  'unicorn',
+  'war_unicorn',
+  'green_dragon',
+  'gold_dragon',
+] as const;
+
+export const TOWER_CREATURE_IDS: readonly TowerCreatureId[] = [
+  'gremlin',
+  'master_gremlin',
+  'stone_gargoyle',
+  'obsidian_gargoyle',
+  'stone_golem',
+  'iron_golem',
+  'mage',
+  'arch_mage',
+  'genie',
+  'master_genie',
+  'naga',
+  'naga_queen',
+  'giant',
+  'titan',
+] as const;
+
+export const INFERNO_CREATURE_IDS: readonly InfernoCreatureId[] = [
+  'imp',
+  'familiar',
+  'gog',
+  'magog',
+  'hell_hound',
+  'cerberus',
+  'demon',
+  'horned_demon',
+  'pit_fiend',
+  'pit_lord',
+  'efreeti',
+  'efreet_sultan',
+  'devil',
+  'arch_devil',
+] as const;
+
 export const FACTION_CREATURE_IDS: readonly FactionCreatureId[] = [
   ...CASTLE_CREATURE_IDS,
   ...NECROPOLIS_CREATURE_IDS,
+  ...RAMPART_CREATURE_IDS,
+  ...TOWER_CREATURE_IDS,
+  ...INFERNO_CREATURE_IDS,
 ] as const;
 
 export const NEUTRAL_CREATURE_IDS: readonly NeutralCreatureId[] = [
-  'green_dragon',
   'red_dragon',
-  'gold_dragon',
   'black_dragon',
 ] as const;
 

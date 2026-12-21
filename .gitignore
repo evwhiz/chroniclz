@@ -31,5 +31,8 @@ Thumbs.db
 .env
 .env.*
 public/assets/_raw/
+public/assets/_raw_v6/
+scripts/__pycache__/
+
 
 

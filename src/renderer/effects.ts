@@ -28,8 +28,14 @@ export type AmbientLightingMode =
   | 'necropolis'
   | 'combat_castle'
   | 'combat_necropolis'
+  | 'combat_rampart'
+  | 'combat_tower'
+  | 'combat_inferno'
   | 'town_castle'
-  | 'town_necropolis';
+  | 'town_necropolis'
+  | 'town_rampart'
+  | 'town_tower'
+  | 'town_inferno';
 
 export interface DynamicLightSpec {
   id: string;
@@ -208,7 +214,15 @@ export class EffectsManager {
       this.ambientWash
         .rect(0, 0, this.boundsW, this.boundsH)
         .fill({ color: 0x160b28, alpha: 0.22 });
-    } else if (mode === 'surface' || mode === 'town_castle') {
+    } else if (mode === 'combat_inferno' || mode === 'town_inferno') {
+      this.ambientWash
+        .rect(0, 0, this.boundsW, this.boundsH)
+        .fill({ color: 0x2b0a07, alpha: 0.14 });
+    } else if (mode === 'combat_tower' || mode === 'town_tower') {
+      this.ambientWash
+        .rect(0, 0, this.boundsW, this.boundsH)
+        .fill({ color: 0xdbeafe, alpha: 0.04 });
+    } else if (mode === 'surface' || mode === 'town_castle' || mode === 'town_rampart' || mode === 'combat_rampart') {
       // Very subtle warm golden daylight glaze
       this.ambientWash
         .rect(0, 0, this.boundsW, this.boundsH)
@@ -225,19 +239,17 @@ export class EffectsManager {
     this.ambientMotes.length = 0;
 
     const glowTex = this.sprites.getSoftGlowTexture('#ffffff');
-    const count =
-      this.ambientMode === 'underground'
-        ? 26
-        : this.ambientMode.includes('necropolis')
-          ? 28
-          : 20;
+    const isNecro = this.ambientMode.includes('necropolis');
+    const isInferno = this.ambientMode.includes('inferno');
+    const isTower = this.ambientMode.includes('tower');
+    const isRampart = this.ambientMode.includes('rampart');
+    const isUnder = this.ambientMode === 'underground';
+    const count = isUnder || isInferno ? 26 : isNecro ? 28 : 20;
 
     for (let i = 0; i < count; i++) {
       const sprite = new Sprite(glowTex);
       sprite.anchor.set(0.5);
       sprite.blendMode = 'add';
-      const isNecro = this.ambientMode.includes('necropolis');
-      const isUnder = this.ambientMode === 'underground';
       sprite.tint = isUnder
         ? i % 2 === 0
           ? 0x818cf8
@@ -246,7 +258,19 @@ export class EffectsManager {
           ? i % 2 === 0
             ? 0x4ade80
             : 0xc084fc
-          : 0xfef08a;
+          : isInferno
+            ? i % 2 === 0
+              ? 0xf97316
+              : 0xfef08a
+            : isTower
+              ? i % 2 === 0
+                ? 0xe0f2fe
+                : 0x38bdf8
+              : isRampart
+                ? i % 2 === 0
+                  ? 0xa3e635
+                  : 0xfef08a
+                : 0xfef08a;
 
       const sz = 0.04 + (i % 4) * 0.018;
       sprite.scale.set(sz);
@@ -260,10 +284,10 @@ export class EffectsManager {
         baseX: bx,
         baseY: by,
         vx: (i % 2 === 0 ? 1 : -1) * (6 + (i % 5) * 2.5),
-        vy: isNecro ? -(8 + (i % 4) * 3) : -4 + (i % 3) * 3,
+        vy: isNecro || isInferno ? -(9 + (i % 4) * 3.5) : isTower ? 5 + (i % 3) * 2.5 : -4 + (i % 3) * 3,
         phase: i * 1.1,
         speed: 1.1 + (i % 4) * 0.35,
-        alpha: isUnder ? 0.45 : isNecro ? 0.38 : 0.32,
+        alpha: isUnder ? 0.45 : isNecro || isInferno ? 0.4 : 0.32,
       });
     }
   }

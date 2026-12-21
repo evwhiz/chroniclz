@@ -8,6 +8,7 @@ import {
   MAX_ARMY_SLOTS,
   SPELL_SCHOOL_META,
   getXpForLevel,
+  heroMeetsWisdomForSpell,
 } from '../core';
 import type {
   ActiveStatusEffect,
@@ -21,6 +22,7 @@ import type {
   CombatSide,
   CombatState,
   CombatUnit,
+  CreatureDefinition,
   GameState,
   HeroState,
   HexCoord,
@@ -43,6 +45,7 @@ import {
   createEmptyArmy,
   findOpenArtifactSlot,
   getAvailableSpellsForHero,
+  getGrailHeroStatBonuses,
   getHeroEffectiveStats,
   getHeroLuck,
   getHeroMorale,
@@ -323,6 +326,16 @@ export function getUnitEffectiveSpeed(
   return Math.max(1, speed);
 }
 
+function isImmuneToFireSplash(def: CreatureDefinition): boolean {
+  return (
+    hasCreatureAbility(def, 'magic_immunity') ||
+    hasCreatureAbility(def, 'spell_immunity_1_4') ||
+    def.id === 'efreeti' ||
+    def.id === 'efreet_sultan' ||
+    def.id === 'magog'
+  );
+}
+
 function getUnitEffectiveAttack(
   state: GameState,
   combat: CombatState,
@@ -334,7 +347,8 @@ function getUnitEffectiveAttack(
   let atk = def.attack + unit.attackBonus;
   if (hero) {
     const hStats = getHeroEffectiveStats(hero);
-    atk += hStats.attack;
+    const grail = getGrailHeroStatBonuses(state, hero.ownerId);
+    atk += hStats.attack + grail.attack;
     if (
       hero.specialty.kind === 'creature' &&
       (hero.specialty.targetId === def.id || hero.specialty.targetId === def.baseCreatureId)
@@ -408,8 +422,10 @@ function getUnitEffectiveMorale(
   const def = CREATURES[unit.creatureId];
   if (hasCreatureAbility(def, 'undead')) return 0;
   let morale = unit.moraleBonus;
-  if (hasStatus(unit, 'mirth')) morale += 2;
-  if (hasStatus(unit, 'sorrow')) morale -= 2;
+  const mirth = getStatus(unit, 'mirth');
+  if (mirth) morale += Math.max(1, mirth.power);
+  const sorrow = getStatus(unit, 'sorrow');
+  if (sorrow) morale -= Math.max(1, sorrow.power);
   if (
     combat.townId &&
     unit.side === 'defender' &&
@@ -420,10 +436,23 @@ function getUnitEffectiveMorale(
   return clamp(morale, -3, 3);
 }
 
-function getUnitEffectiveLuck(unit: CombatUnit): number {
+function getUnitEffectiveLuck(
+  state: GameState,
+  combat: CombatState,
+  unit: CombatUnit,
+): number {
   let luck = unit.luckBonus;
-  if (hasStatus(unit, 'fortune')) luck += 2;
-  if (hasStatus(unit, 'misfortune')) luck -= 2;
+  const fortune = getStatus(unit, 'fortune');
+  if (fortune) luck += Math.max(1, fortune.power);
+  const misfortune = getStatus(unit, 'misfortune');
+  if (misfortune) luck -= Math.max(1, misfortune.power);
+  if (
+    combat.townId &&
+    unit.side === 'defender' &&
+    state.towns[combat.townId]?.buildings.includes('fountain_of_fortune')
+  ) {
+    luck += 2;
+  }
   return clamp(luck, -3, 3);
 }
 
@@ -588,6 +617,7 @@ function spawnSideUnits(
   hero: HeroState | null,
   enemyArmy: Army,
   isSiege: boolean,
+  tacticsAdvantageCols = 0,
 ): CombatUnit[] {
   const occupiedSlots: Array<{ slotIndex: number; slot: ArmySlot }> = [];
   for (let i = 0; i < MAX_ARMY_SLOTS; i++) {
@@ -598,7 +628,7 @@ function spawnSideUnits(
   const rows =
     DEPLOY_ROWS_BY_COUNT[occupiedSlots.length] ?? DEPLOY_ROWS_BY_COUNT[7];
   const morale = getHeroMorale(state, hero, army, enemyArmy);
-  const luck = getHeroLuck(hero);
+  const luck = getHeroLuck(hero, state);
   const hasAmmoCart = Boolean(hero?.warMachines.ammoCart);
 
   const units: CombatUnit[] = [];
@@ -607,7 +637,7 @@ function spawnSideUnits(
     if (!def) return;
     const row = rows[idx] ?? Math.min(10, idx * 2);
     const facing: 'right' | 'left' = side === 'attacker' ? 'right' : 'left';
-    const headCol =
+    const baseHeadCol =
       side === 'attacker'
         ? def.size === 2
           ? 1
@@ -619,6 +649,14 @@ function spawnSideUnits(
           : def.size === 2
             ? 13
             : 14;
+    const advanceCols =
+      !isSiege && tacticsAdvantageCols > 0 && !hasCreatureAbility(def, 'shooter')
+        ? tacticsAdvantageCols
+        : 0;
+    const headCol =
+      side === 'attacker'
+        ? Math.min(4, baseHeadCol + advanceCols)
+        : Math.max(10, baseHeadCol - advanceCols);
     const head: HexCoord = { col: headCol, row };
     const tail = getTailHex(head, facing, def.size);
 
@@ -703,11 +741,12 @@ function computeSurrenderCost(attackerArmy: Army, attackerHero: HeroState | null
       goldValue += (def.cost.gold ?? 100) * slot.count;
     }
   }
-  // Diplomacy reduces surrender cost (50% base -> down to 20% at Expert Diplomacy)
+  // Diplomacy & Statesman's Medal reduce surrender cost (50% base -> down to 20% at Expert Diplomacy)
   const dip = getHeroSkillLevel(attackerHero, 'diplomacy');
-  const mult =
+  const dipMult =
     dip === 'expert' ? 0.2 : dip === 'advanced' ? 0.3 : dip === 'basic' ? 0.4 : 0.5;
-  return Math.max(500, Math.round(goldValue * mult));
+  const medalMult = attackerHero?.equipment.neck === 'statesmans_medal' ? 0.85 : 1;
+  return Math.max(500, Math.round(goldValue * dipMult * medalMult));
 }
 
 export function startCombat(
@@ -723,6 +762,12 @@ export function startCombat(
   const town = params.townId ? state.towns[params.townId] ?? null : null;
   const siege = town ? createSiegeState(town, attackerHero) : null;
 
+  const attTactics = getHeroSkillValue(attackerHero, 'tactics');
+  const defTactics = getHeroSkillValue(defenderHero, 'tactics');
+  const tacticsToCols = (adv: number): number => (adv >= 7 ? 3 : adv >= 5 ? 2 : adv >= 3 ? 1 : 0);
+  const attAdvCols = attTactics > defTactics ? tacticsToCols(attTactics - defTactics) : 0;
+  const defAdvCols = defTactics > attTactics ? tacticsToCols(defTactics - attTactics) : 0;
+
   const attackerUnits = spawnSideUnits(
     state,
     params.attackerArmy,
@@ -730,6 +775,7 @@ export function startCombat(
     attackerHero,
     params.defenderArmy,
     Boolean(siege),
+    attAdvCols,
   );
   const defenderUnits = spawnSideUnits(
     state,
@@ -738,6 +784,7 @@ export function startCombat(
     defenderHero,
     params.attackerArmy,
     Boolean(siege),
+    defAdvCols,
   );
 
   const units = [...attackerUnits, ...defenderUnits];
@@ -848,6 +895,36 @@ function advanceCombatTurn(state: GameState, combat: CombatState): void {
         'spell',
       );
       advanceCombatTurn(state, combat);
+    } else if (nextUnit && hasStatus(nextUnit, 'berserk')) {
+      removeStatus(nextUnit, 'berserk');
+      const attacks = getValidAttackHexes(state, combat, nextUnit.id, true);
+      if (attacks.length > 0) {
+        const nearest = [...attacks].sort((a, b) => {
+          const ua = combat.units.find((u) => u.id === a.targetUnitId);
+          const ub = combat.units.find((u) => u.id === b.targetUnitId);
+          return (
+            (ua ? hexDistance(nextUnit.hex, ua.hex) : 99) -
+            (ub ? hexDistance(nextUnit.hex, ub.hex) : 99)
+          );
+        })[0];
+        const bTarget = combat.units.find((u) => u.id === nearest.targetUnitId);
+        if (bTarget && nearest.attackFromHexes.length > 0) {
+          const fromHex = nearest.attackFromHexes[0];
+          const traveled = hexesEqual(fromHex, nextUnit.hex)
+            ? 0
+            : moveUnitToHex(combat, nextUnit, fromHex);
+          if (nextUnit.count > 0) {
+            addCombatLog(
+              combat,
+              `${CREATURES[nextUnit.creatureId].pluralName} attack ${CREATURES[bTarget.creatureId].pluralName} in a Berserk rage!`,
+              'spell',
+            );
+            executeSingleStrike(state, combat, nextUnit, bTarget, false, traveled, false);
+          }
+        }
+      }
+      nextUnit.hasActedThisRound = true;
+      advanceCombatTurn(state, combat);
     }
     return;
   }
@@ -863,8 +940,9 @@ function advanceCombatTurn(state: GameState, combat: CombatState): void {
     u.hasWaitedThisRound = false;
     u.isDefending = false;
     u.retaliationsRemaining = u.maxRetaliations;
-    if (hasStatus(u, 'counterstrike')) {
-      u.retaliationsRemaining += 2;
+    const cs = getStatus(u, 'counterstrike');
+    if (cs) {
+      u.retaliationsRemaining += cs.mastery === 'advanced' || cs.mastery === 'expert' ? 2 : 1;
     }
 
     // Tick down status effects
@@ -943,12 +1021,21 @@ function executeRoundStartPassives(state: GameState, combat: CombatState): void 
       if (enemies.length > 0) {
         const target = enemies[nextInt(state, 0, enemies.length - 1)];
         const stats = getHeroEffectiveStats(hero);
+        const grailAtk = getGrailHeroStatBonuses(state, hero.ownerId).attack;
         const artLvl = getHeroSkillLevel(hero, 'artillery');
-        const shots = artLvl === 'expert' ? 2 : 1;
-        const dmgMult = artLvl === 'expert' ? 1.75 : artLvl === 'advanced' ? 1.5 : artLvl === 'basic' ? 1.25 : 1.0;
+        const shots = artLvl === 'advanced' || artLvl === 'expert' ? 2 : 1;
+        const doubleChance =
+          artLvl === 'expert' ? 1.0 : artLvl === 'advanced' ? 0.75 : artLvl === 'basic' ? 0.5 : 0;
+        const artSpecMult =
+          hero.specialty.kind === 'skill' && hero.specialty.targetId === 'artillery'
+            ? 1 + 0.05 * hero.level
+            : 1;
+        const torosarBonus =
+          hero.specialty.kind === 'stats' ? hero.specialty.flatBonus ?? 1 : 0;
         for (let s = 0; s < shots && target.count > 0; s++) {
-          const baseDmg = nextInt(state, 2, 3) * (stats.attack + 1);
-          const dmg = Math.max(5, Math.round(baseDmg * dmgMult));
+          const baseDmg = nextInt(state, 2, 3) * (stats.attack + grailAtk + torosarBonus + 1);
+          const doubleRoll = doubleChance > 0 && nextRandom(state) < doubleChance ? 2.0 : 1.0;
+          const dmg = Math.max(5, Math.round(baseDmg * doubleRoll * artSpecMult));
           const kills = applyDamageToUnit(combat, target, dmg);
           addCombatLog(
             combat,
@@ -966,8 +1053,13 @@ function executeRoundStartPassives(state: GameState, combat: CombatState): void 
       );
       if (injured) {
         const faLvl = getHeroSkillLevel(hero, 'first_aid');
-        const healMax =
+        const healBase =
           faLvl === 'expert' ? 100 : faLvl === 'advanced' ? 75 : faLvl === 'basic' ? 50 : 25;
+        const faSpecMult =
+          hero.specialty.kind === 'skill' && hero.specialty.targetId === 'first_aid'
+            ? 1 + 0.05 * hero.level
+            : 1;
+        const healMax = Math.round(healBase * faSpecMult);
         const heal = nextInt(state, Math.floor(healMax * 0.5), healMax);
         const before = injured.currentHp;
         injured.currentHp = Math.min(injured.maxHp, injured.currentHp + heal);
@@ -1155,7 +1247,8 @@ export function canUnitShoot(combat: CombatState, unit: CombatUnit): boolean {
   const def = CREATURES[unit.creatureId];
   if (!hasCreatureAbility(def, 'shooter')) return false;
   if (unit.shotsRemaining <= 0) return false;
-  if (hasStatus(unit, 'forgetfulness')) return false;
+  const fgt = getStatus(unit, 'forgetfulness');
+  if (fgt && (fgt.mastery === 'advanced' || fgt.mastery === 'expert')) return false;
 
   // Blocked in melee if any live enemy is adjacent
   const adjacentEnemy = combat.units.some(
@@ -1257,12 +1350,16 @@ export function getValidAttackHexes(
   state: GameState,
   combat: CombatState,
   unitId: string,
+  forceBerserk = false,
 ): ValidAttackOption[] {
   const unit = combat.units.find((u) => u.id === unitId);
   if (!unit || unit.count <= 0) return [];
 
-  const enemies = combat.units.filter((u) => u.side !== unit.side && u.count > 0);
-  const shooterReady = canUnitShoot(combat, unit);
+  const isBerserk = forceBerserk || hasStatus(unit, 'berserk');
+  const enemies = combat.units.filter(
+    (u) => (isBerserk ? u.id !== unit.id : u.side !== unit.side) && u.count > 0,
+  );
+  const shooterReady = isBerserk ? false : canUnitShoot(combat, unit);
   const reachable = getReachableHexes(state, combat, unitId);
   const allStandHexes = [unit.hex, ...reachable];
   const def = CREATURES[unit.creatureId];
@@ -1378,8 +1475,13 @@ export function computeDamagePreview(
   let effAtk = getUnitEffectiveAttack(state, combat, attacker, isRanged);
   const effDef = getUnitEffectiveDefense(state, combat, defender);
 
-  // Slayer spell bonus (+8 Attack vs Dragons/Behemoths/Angels/Devils)
-  if (hasStatus(attacker, 'slayer') && defDef.tier === 7) {
+  // Slayer spell bonus (+8 Attack vs Dragons/tier-7, or tier 6-7 at Advanced/Expert)
+  const slayer = getStatus(attacker, 'slayer');
+  if (
+    slayer &&
+    (defDef.tier === 7 ||
+      ((slayer.mastery === 'advanced' || slayer.mastery === 'expert') && defDef.tier >= 6))
+  ) {
     effAtk += 8;
   }
 
@@ -1394,8 +1496,12 @@ export function computeDamagePreview(
   if (isRanged) {
     const archVal = getHeroSkillValue(attHero, 'archery');
     const archFrac = archVal > 2 ? archVal / 100 : archVal;
+    const archSpecMult =
+      attHero?.specialty.kind === 'skill' && attHero.specialty.targetId === 'archery'
+        ? 1 + 0.05 * attHero.level
+        : 1;
     const artArch = sumArtifactEffect(attHero, 'archer_damage_pct');
-    bonusMod += archFrac + (artArch > 2 ? artArch / 100 : artArch);
+    bonusMod += archFrac * archSpecMult + (artArch > 2 ? artArch / 100 : artArch);
   } else {
     const offVal = getHeroSkillValue(attHero, 'offense');
     const offFrac = offVal > 2 ? offVal / 100 : offVal;
@@ -1412,11 +1518,25 @@ export function computeDamagePreview(
     }
   }
 
-  // Defensive reductions (Armorer, Shield, Air Shield)
+  // Angel / Archangel vs Devil / Arch Devil hate (+50% damage)
+  if (
+    (hasCreatureAbility(attDef, 'hates_devils') &&
+      (defender.creatureId === 'devil' || defender.creatureId === 'arch_devil')) ||
+    ((attacker.creatureId === 'devil' || attacker.creatureId === 'arch_devil') &&
+      hasCreatureAbility(defDef, 'hates_devils'))
+  ) {
+    bonusMod += 0.5;
+  }
+
+  // Defensive reductions (Armorer + Specialty, Shield, Air Shield)
   let defReduction = 1.0;
   const armorVal = getHeroSkillValue(defHero, 'armorer');
   const armorFrac = armorVal > 2 ? armorVal / 100 : armorVal;
-  defReduction *= Math.max(0.25, 1 - armorFrac);
+  const armorSpecMult =
+    defHero?.specialty.kind === 'skill' && defHero.specialty.targetId === 'armorer'
+      ? 1 + 0.05 * defHero.level
+      : 1;
+  defReduction *= Math.max(0.25, 1 - armorFrac * armorSpecMult);
 
   if (!isRanged) {
     const shield = getStatus(defender, 'shield');
@@ -1432,7 +1552,7 @@ export function computeDamagePreview(
     }
   }
 
-  // Range / Obstacle / Melee penalties
+  // Range / Obstacle / Melee / Basic Forgetfulness penalties
   const noRangePen = hasEquippedArtifactEffect(attHero, 'no_range_penalty');
   const hasRangePenalty = isRanged && dist > 10 && !noRangePen;
   const hasObstaclePenalty =
@@ -1442,11 +1562,15 @@ export function computeDamagePreview(
     hasCreatureAbility(attDef, 'shooter') &&
     !hasCreatureAbility(attDef, 'no_melee_penalty') &&
     !noRangePen;
+  const fgtStatus = isRanged ? getStatus(attacker, 'forgetfulness') : undefined;
+  const hasForgetfulnessPenalty =
+    Boolean(fgtStatus && (fgtStatus.mastery === 'none' || fgtStatus.mastery === 'basic'));
 
   let penaltyMult = 1.0;
   if (hasRangePenalty) penaltyMult *= 0.5;
   if (hasObstaclePenalty) penaltyMult *= 0.5;
   if (hasMeleePenalty) penaltyMult *= 0.5;
+  if (hasForgetfulnessPenalty) penaltyMult *= 0.5;
 
   const mult = statMod * bonusMod * defReduction * penaltyMult;
   const minDamage = Math.max(1, Math.floor(baseMin * attacker.count * mult));
@@ -1533,7 +1657,7 @@ function rollLuckMultiplier(
   combat: CombatState,
   attacker: CombatUnit,
 ): number {
-  const luck = getUnitEffectiveLuck(attacker);
+  const luck = getUnitEffectiveLuck(state, combat, attacker);
   if (luck > 0) {
     const chance = luck / 24;
     if (nextRandom(state) < chance) {
@@ -1566,6 +1690,7 @@ function executeSingleStrike(
   isRanged: boolean,
   hexesTraveled: number,
   isRetaliation: boolean,
+  damageMultOverride = 1,
 ): { damage: number; kills: number } {
   if (attacker.count <= 0 || defender.count <= 0) {
     return { damage: 0, kills: 0 };
@@ -1579,6 +1704,9 @@ function executeSingleStrike(
   });
 
   let dmg = nextInt(state, preview.minDamage, preview.maxDamage);
+  if (damageMultOverride !== 1) {
+    dmg = Math.max(1, Math.round(dmg * damageMultOverride));
+  }
 
   // Luck roll (not on retaliation)
   if (!isRetaliation) {
@@ -1627,22 +1755,26 @@ function executeSingleStrike(
     }
   }
 
-  // Lich / Power Lich Death Cloud (ranged attack hits all living units on 6 adjacent hexes)
-  if (isRanged && hasCreatureAbility(attDef, 'death_cloud')) {
+  // Lich / Power Lich Death Cloud OR Magog Fireball splash (6 adjacent hexes)
+  if (isRanged && (hasCreatureAbility(attDef, 'death_cloud') || attacker.creatureId === 'magog')) {
+    const isMagogFireball = attacker.creatureId === 'magog';
     const cloudHexes = getHexNeighbors(defender.hex);
     const hitUnits = new Set<string>([defender.id]);
     for (const h of cloudHexes) {
       for (const u of combat.units) {
         if (u.count <= 0 || hitUnits.has(u.id)) continue;
         const uDef = CREATURES[u.creatureId];
-        if (hasCreatureAbility(uDef, 'undead')) continue;
+        if (!isMagogFireball && hasCreatureAbility(uDef, 'undead')) continue;
+        if (isMagogFireball && isImmuneToFireSplash(uDef)) continue;
         if (getUnitOccupiedHexes(u).some((uh) => hexesEqual(uh, h))) {
           hitUnits.add(u.id);
-          const splashDmg = Math.max(1, Math.round(dmg * 0.75));
+          const splashDmg = Math.max(1, Math.round(dmg * (isMagogFireball ? 0.5 : 0.75)));
           const splashKills = applyDamageToUnit(combat, u, splashDmg);
           addCombatLog(
             combat,
-            `Death Cloud engulfs ${uDef.pluralName} for ${splashDmg} damage (${splashKills} perished).`,
+            isMagogFireball
+              ? `Fireball blast scorches ${uDef.pluralName} for ${splashDmg} damage (${splashKills} perished).`
+              : `Death Cloud engulfs ${uDef.pluralName} for ${splashDmg} damage (${splashKills} perished).`,
             'ability',
           );
         }
@@ -1696,16 +1828,23 @@ function executeSingleStrike(
     }
   }
 
-  // Fire Shield reflection on melee attack
-  if (!isRanged && hasStatus(defender, 'fire_shield') && dmg > 0 && attacker.count > 0) {
-    const fs = getStatus(defender, 'fire_shield')!;
-    const pct = fs.mastery === 'expert' ? 0.3 : fs.mastery === 'advanced' ? 0.25 : 0.2;
+  // Fire Shield reflection on melee attack (spell or Efreet Sultan innate 20%)
+  const fs = getStatus(defender, 'fire_shield');
+  const hasInnateFireShield = defender.creatureId === 'efreet_sultan';
+  if (!isRanged && (fs || hasInnateFireShield) && dmg > 0 && attacker.count > 0 && !isImmuneToFireSplash(attDef)) {
+    const pct = fs
+      ? fs.mastery === 'expert'
+        ? 0.3
+        : fs.mastery === 'advanced'
+          ? 0.25
+          : 0.2
+      : 0.2;
     const reflect = Math.max(1, Math.round(dmg * pct));
     const rKills = applyDamageToUnit(combat, attacker, reflect);
     addCombatLog(
       combat,
       `Fire Shield burns ${attDef.pluralName} for ${reflect} damage (${rKills} perished).`,
-      'spell',
+      fs ? 'spell' : 'ability',
     );
   }
 
@@ -1747,16 +1886,18 @@ function moveUnitToHex(
     );
   }
 
-  // Trigger hazard obstacles (Fire Wall, Land Mine, Quicksand)
-  for (const obs of combat.obstacles) {
-    if (!obs.hexes.some((h) => hexesEqual(h, destHex))) continue;
-    if (obs.kind === 'fire_wall' && obs.damage) {
-      const kills = applyDamageToUnit(combat, unit, obs.damage);
-      addCombatLog(combat, `${def.pluralName} walk through Fire Wall (${obs.damage} dmg, ${kills} slain).`, 'spell');
-    } else if (obs.kind === 'land_mine' && obs.ownerSide !== unit.side && obs.damage) {
-      const kills = applyDamageToUnit(combat, unit, obs.damage);
-      obs.remainingRounds = 0;
-      addCombatLog(combat, `${def.pluralName} trigger a Land Mine (${obs.damage} dmg, ${kills} slain)!`, 'spell');
+  // Trigger hazard obstacles (Fire Wall, Land Mine) for walking units
+  if (!hasCreatureAbility(def, 'flying')) {
+    for (const obs of combat.obstacles) {
+      if (!obs.hexes.some((h) => hexesEqual(h, destHex))) continue;
+      if (obs.kind === 'fire_wall' && obs.damage) {
+        const kills = applyDamageToUnit(combat, unit, obs.damage);
+        addCombatLog(combat, `${def.pluralName} walk through Fire Wall (${obs.damage} dmg, ${kills} slain).`, 'spell');
+      } else if (obs.kind === 'land_mine' && obs.ownerSide !== unit.side && obs.damage) {
+        const kills = applyDamageToUnit(combat, unit, obs.damage);
+        obs.remainingRounds = 0;
+        addCombatLog(combat, `${def.pluralName} trigger a Land Mine (${obs.damage} dmg, ${kills} slain)!`, 'spell');
+      }
     }
   }
 
@@ -1773,7 +1914,12 @@ function isUnitImmuneToSpell(
 ): boolean {
   const def = CREATURES[unit.creatureId];
   if (hasCreatureAbility(def, 'magic_immunity')) return true;
-  if (hasStatus(unit, 'anti_magic') && spell.id !== 'dispel') return true;
+  const antiMagic = getStatus(unit, 'anti_magic');
+  if (antiMagic && spell.id !== 'dispel') {
+    const maxImmuneTier =
+      antiMagic.mastery === 'expert' ? 5 : antiMagic.mastery === 'advanced' ? 4 : 3;
+    if (spell.tier <= maxImmuneTier) return true;
+  }
   if (hasCreatureAbility(def, 'spell_immunity_1_3') && spell.tier <= 3) return true;
   if (hasCreatureAbility(def, 'spell_immunity_1_4') && spell.tier <= 4) return true;
   if (spell.isMindSpell && (hasCreatureAbility(def, 'mind_immunity') || hasCreatureAbility(def, 'undead'))) {
@@ -1978,7 +2124,7 @@ export function getValidCombatSpellTargets(
       spellId === 'clone' ||
       (spell.statusEffect !== undefined && isPositiveStatus(spell.statusEffect) && spell.targetType !== 'all_units');
 
-    if (spell.targetType === 'all_units' || spellId === 'armageddon' || spellId === 'destroy_undead' || spellId === 'death_ripple' || (spellId === 'dispel' && scale.massTarget)) {
+    if (spell.targetType === 'all_units' || spellId === 'armageddon' || spellId === 'destroy_undead' || spellId === 'death_ripple' || (spellId === 'dispel' && (scale.massTarget || mastery === 'advanced'))) {
       validUnitIds.push(u.id);
     } else if (wantsAlly && !wantsEnemy) {
       if (u.side === side) validUnitIds.push(u.id);
@@ -2138,8 +2284,16 @@ export function castCombatSpell(
       };
     }
   } else if (spell.targetType === 'single_ally') {
-    if (!targetUnit || targetUnit.count <= 0 || targetUnit.side !== side) {
-      return { ok: false, message: `Select an allied unit for ${spell.name}.`, ended: false, sfx: 'error' };
+    const canTargetAnySide = spellId === 'dispel' && mastery === 'advanced';
+    if (!targetUnit || targetUnit.count <= 0 || (!canTargetAnySide && targetUnit.side !== side)) {
+      return {
+        ok: false,
+        message: canTargetAnySide
+          ? `Select a unit for ${spell.name}.`
+          : `Select an allied unit for ${spell.name}.`,
+        ended: false,
+        sfx: 'error',
+      };
     }
     if (isUnitImmuneToSpell(targetUnit, spell) || (spellId === 'cure' && hasCreatureAbility(CREATURES[targetUnit.creatureId], 'undead'))) {
       return {
@@ -2150,6 +2304,15 @@ export function castCombatSpell(
       };
     }
     if (spellId === 'clone') {
+      const targetDef = CREATURES[targetUnit.creatureId];
+      if (targetDef && targetDef.tier > scale.baseValue) {
+        return {
+          ok: false,
+          message: `${spell.name} (${mastery}) can only clone tier 1–${scale.baseValue} creatures.`,
+          ended: false,
+          sfx: 'error',
+        };
+      }
       const blocked = buildBlockedHexMap(combat, targetUnit);
       const hasOpenAdj = getHexNeighbors(targetUnit.hex).some((h) =>
         canUnitStandAt(combat, targetUnit, h, blocked),
@@ -2164,15 +2327,31 @@ export function castCombatSpell(
   hero.mana -= scale.manaCost;
   if (side === 'attacker') combat.attackerCastThisRound = true;
   else combat.defenderCastThisRound = true;
+  combat.castSpellsBySide = combat.castSpellsBySide ?? { attacker: [], defender: [] };
+  if (!combat.castSpellsBySide[side].includes(spellId)) {
+    combat.castSpellsBySide[side].push(spellId);
+  }
 
   const stats = getHeroEffectiveStats(hero);
-  const spellPower = stats.power;
+  const grailStats = getGrailHeroStatBonuses(state, hero.ownerId);
+  const brimstoneBonus =
+    side === 'defender' &&
+    combat.townId &&
+    state.towns[combat.townId]?.buildings.includes('brimstone_stormclouds')
+      ? 2
+      : 0;
+  const spellPower = stats.power + grailStats.power + brimstoneBonus;
   const duration =
     (scale.durationRounds ?? spellPower) + sumArtifactEffect(hero, 'spell_duration');
 
   // Sorcery & Specialty & Artifact spell power multipliers
   const sorcVal = getHeroSkillValue(hero, 'sorcery');
-  const sorcFrac = sorcVal > 2 ? sorcVal / 100 : sorcVal;
+  const sorcBase = sorcVal > 2 ? sorcVal / 100 : sorcVal;
+  const sorcSpecMult =
+    hero.specialty.kind === 'skill' && hero.specialty.targetId === 'sorcery'
+      ? 1 + 0.05 * hero.level
+      : 1;
+  const sorcFrac = sorcBase * sorcSpecMult;
   const artSp = sumArtifactEffect(hero, 'spell_power_pct');
   const artSpFrac = artSp > 2 ? artSp / 100 : artSp;
   const specBonus =
@@ -2232,9 +2411,13 @@ export function castCombatSpell(
         candidate.count = Math.ceil(nextTotal / candidate.maxHp);
         const rem = nextTotal % candidate.maxHp;
         candidate.currentHp = candidate.count > 0 ? (rem === 0 ? candidate.maxHp : rem) : 0;
+        const raisedCount = Math.max(0, candidate.count - beforeCount);
+        if (spellId === 'resurrection' && mastery === 'none' && raisedCount > 0) {
+          candidate.tempResurrectedCount = (candidate.tempResurrectedCount ?? 0) + raisedCount;
+        }
         addCombatLog(
           combat,
-          `${hero.name} casts ${spell.name} on ${cDef.pluralName}, raising ${candidate.count - beforeCount} unit(s)!`,
+          `${hero.name} casts ${spell.name} on ${cDef.pluralName}, raising ${raisedCount} unit(s)!`,
           'spell',
         );
       }
@@ -2288,14 +2471,16 @@ export function castCombatSpell(
     }
   } else if (spellId === 'earthquake' && combat.siege) {
     const hits = mastery === 'expert' ? 4 : mastery === 'advanced' ? 3 : 2;
+    const wallDmg = mastery === 'expert' ? 2 : 1;
     const intact = Object.values(combat.siege.walls).filter((w) => w.state !== 'destroyed');
     for (let i = 0; i < Math.min(hits, intact.length); i++) {
-      intact[i].hp = Math.max(0, intact[i].hp - 1);
+      intact[i].hp = Math.max(0, intact[i].hp - wallDmg);
       intact[i].state = intact[i].hp === 0 ? 'destroyed' : 'damaged';
     }
     addCombatLog(combat, `${hero.name} shakes the fortress with Earthquake!`, 'spell');
   } else if (spellId === 'fire_wall') {
-    const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, mastery === 'expert' ? 2 : 1)];
+    const extraHexes = mastery === 'advanced' || mastery === 'expert' ? 2 : 1;
+    const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, extraHexes)];
     combat.obstacles.push({
       id: `fwall_${combat.round}_${combatLogSeq++}`,
       kind: 'fire_wall',
@@ -2307,7 +2492,8 @@ export function castCombatSpell(
     });
     addCombatLog(combat, `${hero.name} conjures a Fire Wall!`, 'spell');
   } else if (spellId === 'force_field') {
-    const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, mastery === 'expert' ? 2 : 1)];
+    const extraHexes = mastery === 'advanced' || mastery === 'expert' ? 2 : 1;
+    const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, extraHexes)];
     combat.obstacles.push({
       id: `ffield_${combat.round}_${combatLogSeq++}`,
       kind: 'force_field',
@@ -2318,7 +2504,7 @@ export function castCombatSpell(
     });
     addCombatLog(combat, `${hero.name} erects a Force Field!`, 'spell');
   } else if (spellId === 'land_mine' || spellId === 'quicksand') {
-    const count = mastery === 'expert' ? 6 : mastery === 'advanced' ? 5 : 4;
+    const count = mastery === 'expert' ? 8 : mastery === 'advanced' ? 6 : 4;
     const hexes: HexCoord[] = [];
     for (let i = 0; i < count; i++) {
       hexes.push({ col: nextInt(state, 3, 11), row: nextInt(state, 0, 10) });
@@ -2404,13 +2590,21 @@ export function castCombatSpell(
         : 'attacker';
 
     const targets =
-      scale.massTarget ||
-      spell.targetType === 'all_allies' ||
-      spell.targetType === 'all_enemies'
-        ? combat.units.filter((u) => u.side === affectedSide && u.count > 0)
-        : targetUnit
-          ? [targetUnit]
-          : [];
+      spellId === 'berserk' && (scale.aoeRadius ?? 0) > 0
+        ? combat.units.filter(
+            (u) =>
+              u.count > 0 &&
+              getUnitOccupiedHexes(u).some(
+                (uh) => hexDistance(uh, centerHex) <= (scale.aoeRadius ?? 0),
+              ),
+          )
+        : scale.massTarget ||
+            spell.targetType === 'all_allies' ||
+            spell.targetType === 'all_enemies'
+          ? combat.units.filter((u) => u.side === affectedSide && u.count > 0)
+          : targetUnit
+            ? [targetUnit]
+            : [];
 
     for (const u of targets) {
       if (isUnitImmuneToSpell(u, spell)) continue;
@@ -2432,6 +2626,11 @@ export function castCombatSpell(
         if (spell.statusEffect === 'curse') removeStatus(u, 'bless');
         if (spell.statusEffect === 'mirth') removeStatus(u, 'sorrow');
         if (spell.statusEffect === 'sorrow') removeStatus(u, 'mirth');
+
+        if (spell.statusEffect === 'counterstrike' && !hasStatus(u, 'counterstrike')) {
+          u.retaliationsRemaining +=
+            mastery === 'advanced' || mastery === 'expert' ? 2 : 1;
+        }
 
         applyStatus(u, {
           type: spell.statusEffect,
@@ -2735,17 +2934,23 @@ export function performCombatAction(
       if (attDef.size === 1) {
         activeUnit.facing = target.hex.col >= activeUnit.hex.col ? 'right' : 'left';
       }
+      const blindBefore = getStatus(target, 'blind');
       executeSingleStrike(state, combat, activeUnit, target, false, traveled, false);
 
-      // Retaliation
+      // Retaliation (woken Blind units retaliate at 50% Basic/None, 25% Advanced, 0% Expert)
       if (
         target.count > 0 &&
         !hasCreatureAbility(attDef, 'no_retaliation') &&
         target.retaliationsRemaining > 0 &&
-        !hasStatus(target, 'blind')
+        (!blindBefore || blindBefore.mastery !== 'expert')
       ) {
         target.retaliationsRemaining -= 1;
-        executeSingleStrike(state, combat, target, activeUnit, false, 0, true);
+        const retalMult = blindBefore
+          ? blindBefore.mastery === 'advanced'
+            ? 0.25
+            : 0.5
+          : 1;
+        executeSingleStrike(state, combat, target, activeUnit, false, 0, true, retalMult);
       }
 
       // Crusader Double Strike
@@ -3125,21 +3330,36 @@ function finalizeOutcome(
     .filter((u) => u.side === 'defender' && !u.isClone && !u.isSummoned && u.count > 0)
     .map((u) => ({ creatureId: u.creatureId, count: u.count }));
 
-  // Level-up prediction for attacker hero (Learning skill included)
-  const attackerLevelBefore = attHero?.level;
-  let attackerLevelAfter = attHero?.level;
-  let attackerLeveledUp = false;
-  if (attHero && attackerXpGained > 0) {
-    const learningVal = getHeroSkillValue(attHero, 'learning');
+  // Level-up prediction for both attacker and defender heroes (Learning skill included)
+  const projectXpOutcome = (
+    hero: HeroState | null,
+    baseXp: number,
+  ): {
+    effectiveXp: number;
+    levelBefore: number | undefined;
+    levelAfter: number | undefined;
+    leveledUp: boolean;
+  } => {
+    if (!hero) {
+      return { effectiveXp: 0, levelBefore: undefined, levelAfter: undefined, leveledUp: false };
+    }
+    const levelBefore = hero.level;
+    if (baseXp <= 0) {
+      return { effectiveXp: 0, levelBefore, levelAfter: levelBefore, leveledUp: false };
+    }
+    const learningVal = getHeroSkillValue(hero, 'learning');
     const learningFrac = learningVal > 2 ? learningVal / 100 : learningVal;
-    const projectedXp = attHero.xp + Math.round(attackerXpGained * (1 + learningFrac));
-    let lvl = attHero.level;
+    const effectiveXp = Math.round(baseXp * (1 + learningFrac));
+    const projectedXp = hero.xp + effectiveXp;
+    let lvl = hero.level;
     while (projectedXp >= getXpForLevel(lvl + 1)) {
       lvl += 1;
     }
-    attackerLevelAfter = lvl;
-    attackerLeveledUp = lvl > attHero.level;
-  }
+    return { effectiveXp, levelBefore, levelAfter: lvl, leveledUp: lvl > levelBefore };
+  };
+
+  const attProj = projectXpOutcome(attHero, attackerXpGained);
+  const defProj = projectXpOutcome(defHero, defenderXpGained);
 
   combat.phase = 'ended';
   combat.activeUnitId = null;
@@ -3152,9 +3372,14 @@ function finalizeOutcome(
     defenderSurviving,
     attackerXpGained,
     defenderXpGained,
-    attackerLeveledUp,
-    attackerLevelBefore,
-    attackerLevelAfter,
+    attackerEffectiveXpGained: attProj.effectiveXp,
+    defenderEffectiveXpGained: defProj.effectiveXp,
+    attackerLeveledUp: attProj.leveledUp,
+    attackerLevelBefore: attProj.levelBefore,
+    attackerLevelAfter: attProj.levelAfter,
+    defenderLeveledUp: defProj.leveledUp,
+    defenderLevelBefore: defProj.levelBefore,
+    defenderLevelAfter: defProj.levelAfter,
     raisedUndead,
     ransomPaid,
     artifactsCaptured,
@@ -3185,15 +3410,49 @@ function checkCombatEnded(state: GameState, combat: CombatState): boolean {
 function buildSurvivingArmy(combat: CombatState, side: CombatSide): Army {
   const army = createEmptyArmy();
   for (const u of combat.units) {
-    if (u.side !== side || u.isClone || u.isSummoned || u.count <= 0) continue;
+    if (u.side !== side || u.isClone || u.isSummoned) continue;
+    const permanentCount = Math.max(0, u.count - (u.tempResurrectedCount ?? 0));
+    if (permanentCount <= 0) continue;
     if (u.slotIndex >= 0 && u.slotIndex < MAX_ARMY_SLOTS) {
-      army[u.slotIndex] = { creatureId: u.creatureId, count: u.count };
+      army[u.slotIndex] = { creatureId: u.creatureId, count: permanentCount };
     } else {
-      addArmyToSlots(army, u.creatureId, u.count);
+      addArmyToSlots(army, u.creatureId, permanentCount);
     }
   }
   normalizeArmy(army);
   return army;
+}
+
+function applyEagleEyeLearning(
+  state: GameState,
+  combat: CombatState,
+  hero: HeroState,
+  enemySide: CombatSide,
+): SpellId[] {
+  const eeLvl = getHeroSkillLevel(hero, 'eagle_eye');
+  if (!eeLvl || !hero.hasSpellbook) return [];
+  const enemyCasts = combat.castSpellsBySide?.[enemySide] ?? [];
+  if (enemyCasts.length === 0) return [];
+
+  const chance = eeLvl === 'expert' ? 0.6 : eeLvl === 'advanced' ? 0.5 : 0.4;
+  const maxTier = eeLvl === 'expert' ? 4 : eeLvl === 'advanced' ? 3 : 2;
+  const learned: SpellId[] = [];
+  for (const sid of enemyCasts) {
+    const spell = SPELLS[sid];
+    if (!spell || spell.tier > maxTier) continue;
+    if (hero.spellbook.includes(sid) || !heroMeetsWisdomForSpell(hero, spell.tier)) continue;
+    if (nextRandom(state) < chance) {
+      hero.spellbook.push(sid);
+      learned.push(sid);
+      addLogEntry(
+        state,
+        `${hero.name} learned ${spell.name} via Eagle Eye!`,
+        'hero',
+        hero.ownerId,
+      );
+    }
+  }
+  return learned;
 }
 
 function defeatHero(state: GameState, hero: HeroState, returnToPool: boolean): void {
@@ -3318,6 +3577,7 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
         if (slot) attHero.equipment[slot] = artId;
         else attHero.backpack.push(artId);
       }
+      applyEagleEyeLearning(state, combat, attHero, 'defender');
     }
     if (defHero) {
       if (outcome.reason === 'surrender') {
@@ -3455,6 +3715,7 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
         if (slot) defHero.equipment[slot] = artId;
         else defHero.backpack.push(artId);
       }
+      applyEagleEyeLearning(state, combat, defHero, 'attacker');
     } else if (combat.townId && state.towns[combat.townId]) {
       state.towns[combat.townId].garrisonArmy = defSurviving;
     } else if (combat.neutralObjectId && state.map.objects[combat.neutralObjectId]) {

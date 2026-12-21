@@ -30,6 +30,7 @@ import {
   FactionCrestSvg,
   SafePortraitImg,
   formatNumber,
+  getCreatureAccentHex,
   getHeroEffectiveStats,
   getHeroXpProgress,
   humanizeId,
@@ -617,13 +618,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                               )}
                               alt={creature.name}
                               size={38}
-                              accent={
-                                creature.faction === 'castle'
-                                  ? '#d4af37'
-                                  : creature.faction === 'necropolis'
-                                    ? '#4ade80'
-                                    : '#f97316'
-                              }
+                              accent={getCreatureAccentHex(creature.faction)}
                             />
                             <span
                               style={{

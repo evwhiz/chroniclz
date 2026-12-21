@@ -158,6 +158,9 @@ export function getHeroSightRadius(hero: HeroState): number {
 
 /** Compute effective sight radius for a town. */
 export function getTownSightRadius(town: TownState): number {
+  if (town.buildings.includes('lookout_tower')) {
+    return 20;
+  }
   const hasCastleOrCitadel =
     town.buildings.includes('castle') || town.buildings.includes('citadel');
   return hasCastleOrCitadel ? TOWN_FORTIFIED_SIGHT_RADIUS : TOWN_BASE_SIGHT_RADIUS;
@@ -236,12 +239,22 @@ export function updateFogOfWar(state: GameState, playerId?: string): void {
       }
     }
 
-    // 3. Reveal around allied towns.
+    // 3. Reveal around allied towns (and full map if Tower Skyship Grail is built).
+    let hasTowerSkyship = false;
     for (const town of allTowns) {
       if (!town.ownerId) continue;
       const owner = playerById.get(town.ownerId);
       if (owner && areAllies(player, owner)) {
+        if (town.faction === 'tower' && town.hasGrail) {
+          hasTowerSkyship = true;
+        }
         revealRadius(vis, width, height, town.coord, getTownSightRadius(town), 2);
+      }
+    }
+
+    if (hasTowerSkyship) {
+      for (let layer = 0; layer < 2; layer++) {
+        vis[layer].fill(2);
       }
     }
 

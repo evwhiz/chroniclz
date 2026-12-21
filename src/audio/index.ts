@@ -7,6 +7,7 @@ export {
   type AudioSettings,
   type MusicMood,
   type MusicTheme,
+  type MusicTrackId,
   type SfxId,
   type SfxName,
 } from './types';

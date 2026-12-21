@@ -78,18 +78,44 @@
   color: var(--text-primary);
 }
 
-.homm-app-root[data-faction='castle'] {
+.homm-app-root[data-faction='castle'],
+.town-fullscreen[data-faction='castle'] {
   --faction-accent: #e5c158;
   --faction-accent-bright: #fff0b3;
   --faction-glow: rgba(59, 130, 246, 0.34);
   --faction-tint: rgba(37, 99, 235, 0.12);
 }
 
-.homm-app-root[data-faction='necropolis'] {
+.homm-app-root[data-faction='necropolis'],
+.town-fullscreen[data-faction='necropolis'] {
   --faction-accent: #4ade80;
   --faction-accent-bright: #a7f3d0;
   --faction-glow: rgba(74, 222, 128, 0.32);
   --faction-tint: rgba(126, 34, 206, 0.15);
+}
+
+.homm-app-root[data-faction='rampart'],
+.town-fullscreen[data-faction='rampart'] {
+  --faction-accent: #22c55e;
+  --faction-accent-bright: #86efac;
+  --faction-glow: rgba(34, 197, 94, 0.34);
+  --faction-tint: rgba(234, 179, 8, 0.12);
+}
+
+.homm-app-root[data-faction='tower'],
+.town-fullscreen[data-faction='tower'] {
+  --faction-accent: #38bdf8;
+  --faction-accent-bright: #bae6fd;
+  --faction-glow: rgba(56, 189, 248, 0.36);
+  --faction-tint: rgba(148, 163, 184, 0.15);
+}
+
+.homm-app-root[data-faction='inferno'],
+.town-fullscreen[data-faction='inferno'] {
+  --faction-accent: #f97316;
+  --faction-accent-bright: #fdba74;
+  --faction-glow: rgba(249, 115, 22, 0.36);
+  --faction-tint: rgba(220, 38, 38, 0.16);
 }
 
 /* Fullscreen Canvas Layer */
@@ -819,6 +845,11 @@
   height: 50px;
   padding: 0 12px;
   border-radius: 10px;
+  border-color: var(--faction-glow);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.65),
+    0 0 22px var(--faction-tint),
+    inset 0 1px 0 rgba(247, 220, 132, 0.18);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -866,7 +897,19 @@
   flex: 1 1 54%;
   min-height: 240px;
   overflow: hidden;
-  border-bottom: 2px solid rgba(212, 175, 55, 0.44);
+  border-bottom: 2px solid var(--faction-glow);
+}
+
+.town-fullscreen[data-faction='rampart'] .town-scene-stage {
+  background: radial-gradient(ellipse at 50% 40%, #17492b 0%, #091d12 72%);
+}
+
+.town-fullscreen[data-faction='tower'] .town-scene-stage {
+  background: radial-gradient(ellipse at 50% 40%, #1c3a5e 0%, #0b1324 72%);
+}
+
+.town-fullscreen[data-faction='inferno'] .town-scene-stage {
+  background: radial-gradient(ellipse at 50% 40%, #5c1910 0%, #160707 72%);
 }
 
 .town-control-deck {
@@ -910,15 +953,46 @@
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: 10px;
+  bottom: 8px;
   z-index: 12;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 11px;
   pointer-events: auto;
+}
+
+.combat-live-ticker {
+  position: relative;
+  width: clamp(248px, 26vw, 360px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(7, 9, 16, 0.72);
+  border: 1px solid rgba(212, 175, 55, 0.24);
+}
+
+.combat-ticker-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 15px;
+  font-size: 0.65rem;
+  line-height: 15px;
+  min-width: 0;
+}
+
+.combat-ticker-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Right-Click Inspect Tooltip */
@@ -1017,5 +1091,26 @@
   }
   .hud-event-feed {
     width: 220px;
+  }
+  .combat-bottom-dock {
+    bottom: 6px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .combat-live-ticker {
+    width: clamp(224px, 24vw, 276px);
+    padding: 3px 6px;
+    gap: 1px;
+  }
+  .combat-ticker-row {
+    height: 13px;
+    line-height: 13px;
+    font-size: 0.62rem;
+  }
+  .combat-bottom-dock .hud-icon-btn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 0.72rem;
+    gap: 4px;
   }
 }
