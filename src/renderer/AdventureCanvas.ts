@@ -758,8 +758,16 @@ export class AdventureCanvasController {
     // Subtle idle bob on active hero, pulsing ZoC / Exchange / Dimension Door & Riding Fog wisps
     const activeHeroId = this.gameState.activeHeroId;
     for (const [id, entry] of this.heroSprites.entries()) {
-      const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 4.2);
-      entry.aura.alpha = id === activeHeroId ? pulse : 0.35;
+      const wave = Math.sin(this.animTime * 4.0);
+      const pulse = 0.76 + 0.24 * wave;
+      if (id === activeHeroId) {
+        entry.aura.alpha = pulse;
+        const s = 1 + 0.045 * wave;
+        entry.aura.scale.set(s, s);
+      } else {
+        entry.aura.alpha = 0.38;
+        entry.aura.scale.set(1, 1);
+      }
     }
     if (this.dimensionDoorTiles.length > 0) {
       this.dimensionDoorGraphic.alpha = 0.68 + 0.32 * Math.sin(this.animTime * 4.6);
@@ -1432,15 +1440,18 @@ export class AdventureCanvasController {
       entry.aura.zIndex = Math.round(wy) + 190;
       if (isSelected) {
         entry.aura
-          .ellipse(0, 0, 30, 13)
-          .stroke({ width: 3, color: 0xfde047, alpha: 0.92 });
+          .ellipse(0, 0, 35, 16)
+          .stroke({ width: 5, color: 0xf59e0b, alpha: 0.28 });
         entry.aura
-          .ellipse(0, 0, 26, 10)
-          .fill({ color: 0xfde047, alpha: 0.18 });
+          .ellipse(0, 0, 31, 13.5)
+          .stroke({ width: 2.8, color: 0xfff0a8, alpha: 0.96 });
+        entry.aura
+          .ellipse(0, 0, 26, 10.5)
+          .fill({ color: 0xfde047, alpha: 0.22 });
       } else {
         entry.aura
-          .ellipse(0, 0, 24, 10)
-          .stroke({ width: 2, color: PLAYER_COLOR_HEX[color].num, alpha: 0.78 });
+          .ellipse(0, 0, 25, 10.5)
+          .stroke({ width: 2, color: PLAYER_COLOR_HEX[color].num, alpha: 0.8 });
       }
     }
 

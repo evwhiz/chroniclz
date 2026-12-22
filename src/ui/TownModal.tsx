@@ -1,24 +1,24 @@
 import React, { useState } from 'react';
 import {
-  Anchor,
-  ArrowLeftRight,
-  ArrowUpCircle,
-  BookOpen,
-  Building2,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Coins,
-  Hammer,
-  Lock,
-  Shield,
-  Skull,
-  Sparkles,
-  Swords,
-  Users,
-  X,
-} from 'lucide-react';
+  IconAnchor,
+  IconArrowUpCircle,
+  IconBuilding,
+  IconCheck,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconChronicleBook,
+  IconCloseRune,
+  IconCoins,
+  IconCrossedSwords,
+  IconExchangeArrows,
+  IconHammer,
+  IconLock,
+  IconShield,
+  IconSkull,
+  IconSparkleStar,
+  IconUsers,
+} from './FantasyIcons';
 import {
   FACTION_META,
   MAX_ARMY_SLOTS,
@@ -288,29 +288,29 @@ export const TownModal: React.FC<TownModalProps> = ({
   };
 
   const tabs: Array<{ id: TownTabId; label: string; icon: React.ReactNode; show: boolean }> = [
-    { id: 'build', label: 'Build Tree', icon: <Building2 size={13} />, show: true },
+    { id: 'build', label: 'Build Tree', icon: <IconBuilding size={13} />, show: true },
     {
       id: 'recruit',
       label: `Recruit${totalAvailableUnits > 0 ? ` (${totalAvailableUnits})` : ''}`,
-      icon: <Swords size={13} />,
+      icon: <IconCrossedSwords size={13} />,
       show: true,
     },
-    { id: 'army', label: 'Garrison & Hero', icon: <Shield size={13} />, show: true },
+    { id: 'army', label: 'Garrison & Hero', icon: <IconShield size={13} />, show: true },
     {
       id: 'mage_guild',
       label: `Mage Guild${mageGuildLevel ? ` L${mageGuildLevel}` : ''}`,
-      icon: <BookOpen size={13} />,
+      icon: <IconChronicleBook size={13} />,
       show: true,
     },
-    { id: 'marketplace', label: 'Market', icon: <Coins size={13} />, show: true },
-    { id: 'tavern', label: 'Tavern', icon: <Users size={13} />, show: true },
-    { id: 'blacksmith', label: 'Blacksmith', icon: <Hammer size={13} />, show: true },
-    { id: 'specials', label: `${factionMeta.name} Specials`, icon: <Sparkles size={13} />, show: true },
-    { id: 'shipyard', label: 'Shipyard', icon: <Anchor size={13} />, show: town.hasWaterAccess },
+    { id: 'marketplace', label: 'Market', icon: <IconCoins size={13} />, show: true },
+    { id: 'tavern', label: 'Tavern', icon: <IconUsers size={13} />, show: true },
+    { id: 'blacksmith', label: 'Blacksmith', icon: <IconHammer size={13} />, show: true },
+    { id: 'specials', label: `${factionMeta.name} Specials`, icon: <IconSparkleStar size={13} />, show: true },
+    { id: 'shipyard', label: 'Shipyard', icon: <IconAnchor size={13} />, show: town.hasWaterAccess },
     {
       id: 'transformer',
       label: 'Skeleton Transformer',
-      icon: <Skull size={13} />,
+      icon: <IconSkull size={13} />,
       show: town.faction === 'necropolis',
     },
   ];
@@ -390,7 +390,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                           }
                         }}
                       >
-                        <ChevronLeft size={13} />
+                        <IconChevronLeft size={13} />
                       </button>
                     </RichTooltip>
                     <button
@@ -411,7 +411,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                         {Math.max(1, ownedTowns.findIndex((t) => t.id === town.id) + 1)}/
                         {ownedTowns.length}
                       </span>
-                      <ChevronDown size={11} />
+                      <IconChevronDown size={11} />
                     </button>
                     <RichTooltip content="Next Town (Hotkey: ] or → or T)">
                       <button
@@ -430,7 +430,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                           }
                         }}
                       >
-                        <ChevronRight size={13} />
+                        <IconChevronRight size={13} />
                       </button>
                     </RichTooltip>
 
@@ -584,7 +584,7 @@ export const TownModal: React.FC<TownModalProps> = ({
               }}
               onClick={onClose}
             >
-              <X size={13} />
+              <IconCloseRune size={13} />
               Leave Town
             </button>
           </div>
@@ -609,7 +609,7 @@ export const TownModal: React.FC<TownModalProps> = ({
               gap: 7,
             }}
           >
-            <Sparkles size={13} />
+            <IconSparkleStar size={13} />
             <span>{townNotice}</span>
           </div>
         )}
@@ -753,9 +753,9 @@ export const TownModal: React.FC<TownModalProps> = ({
                             </span>
                           </div>
                           {isBuilt ? (
-                            <Check size={14} color="#4ade80" />
+                            <IconCheck size={14} color="#4ade80" />
                           ) : !prereqsMet ? (
-                            <Lock size={13} color="#94a3b8" />
+                            <IconLock size={13} color="#94a3b8" />
                           ) : null}
                         </div>
 
@@ -858,7 +858,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     disabled={totalAvailableUnits <= 0}
                     onClick={onRecruitAllAvailable}
                   >
-                    <Swords size={13} />
+                    <IconCrossedSwords size={13} />
                     Recruit All Available
                   </button>
                 </div>
@@ -1042,7 +1042,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     className="hud-icon-btn"
                     onClick={onSwapGarrisonVisitingHero}
                   >
-                    <ArrowLeftRight size={13} />
+                    <IconExchangeArrows size={13} />
                     Swap Garrison ↔ Visitor
                   </button>
                 )}
@@ -1154,7 +1154,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                   style={{ height: 22, fontSize: '0.64rem', width: '100%' }}
                                   onClick={() => onUpgradeArmySlot(location, idx)}
                                 >
-                                  <ArrowUpCircle size={11} color="#4ade80" />
+                                  <IconArrowUpCircle size={11} color="#4ade80" />
                                   Upgrade
                                 </button>
                               </RichTooltip>
@@ -1208,7 +1208,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                         color: '#bae6fd',
                       }}
                     >
-                      <Sparkles size={11} />
+                      <IconSparkleStar size={11} />
                       Library Active (+1 Spell / Tier)
                     </span>
                   )}
@@ -1220,7 +1220,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     disabled={player.resources.gold < SPELLBOOK_COST}
                     onClick={onBuySpellbook}
                   >
-                    <BookOpen size={14} />
+                    <IconChronicleBook size={14} />
                     Buy Spellbook ({SPELLBOOK_COST} Gold)
                   </button>
                 )}
@@ -1340,10 +1340,10 @@ export const TownModal: React.FC<TownModalProps> = ({
                                         {sp.name}
                                       </strong>
                                       {status === 'known' ? (
-                                        <Check size={12} color="#4ade80" />
+                                        <IconCheck size={12} color="#4ade80" />
                                       ) : status === 'needs_wisdom' ||
                                         status === 'needs_spellbook' ? (
-                                        <Lock size={11} color="#f59e0b" />
+                                        <IconLock size={11} color="#f59e0b" />
                                       ) : null}
                                     </div>
                                     <div
@@ -2041,7 +2041,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                         color: hasSpellbook ? '#93c5fd' : 'var(--text-muted)',
                                       }}
                                     >
-                                      <BookOpen size={10} />
+                                      <IconChronicleBook size={10} />
                                       {hasSpellbook
                                         ? `${knownSpells.length} Known`
                                         : 'No Spellbook'}
@@ -2265,7 +2265,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                                 fontSize: '0.68rem',
                                               }}
                                             >
-                                              <Sparkles size={10} color="#fbbf24" />
+                                              <IconSparkleStar size={10} color="#fbbf24" />
                                               {art?.name ?? humanizeId(artId)}
                                             </span>
                                           </RichTooltip>
@@ -2403,7 +2403,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                     disabled={!canAffordCost(player.resources, SHIPYARD_BOAT_COST)}
                     onClick={onBuildBoat}
                   >
-                    <Anchor size={14} />
+                    <IconAnchor size={14} />
                     Build Boat (1,000g + 10 Wood)
                   </button>
                 </>
@@ -2598,10 +2598,10 @@ export const TownModal: React.FC<TownModalProps> = ({
                                   color: '#86efac',
                                 }}
                               >
-                                <Check size={11} /> Active
+                                <IconCheck size={11} /> Active
                               </span>
                             ) : !prereqsMet ? (
-                              <Lock size={13} color="#94a3b8" />
+                              <IconLock size={13} color="#94a3b8" />
                             ) : null}
                           </div>
 
@@ -2732,7 +2732,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                 disabled={alreadySkeleton}
                                 onClick={() => onTransformSkeletons(loc, idx)}
                               >
-                                <Skull size={13} color="#4ade80" />
+                                <IconSkull size={13} color="#4ade80" />
                                 <span>
                                   {slot.count} {cr?.name ?? slot.creatureId} →{' '}
                                   {slot.creatureId.includes('dragon')

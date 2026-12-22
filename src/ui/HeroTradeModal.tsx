@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
-  Award,
-  Backpack,
-  Clover,
-  Sparkles,
-  X,
-} from 'lucide-react';
+  IconArrowLeft,
+  IconArrowRight,
+  IconAward,
+  IconBackpack,
+  IconCloseRune,
+  IconCloverLuck,
+  IconExchangeArrows,
+  IconSparkleStar,
+} from './FantasyIcons';
 import {
   ARTIFACT_SLOTS,
   FACTION_META,
@@ -162,10 +162,10 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
               <span>P <strong>{eff.total.power}</strong></span>
               <span>K <strong>{eff.total.knowledge}</strong></span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, color: '#f7dc84' }}>
-                <Award size={11} /> {eff.morale >= 0 ? `+${eff.morale}` : eff.morale}
+                <IconAward size={11} /> {eff.morale >= 0 ? `+${eff.morale}` : eff.morale}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, color: '#4ade80' }}>
-                <Clover size={11} /> {eff.luck >= 0 ? `+${eff.luck}` : eff.luck}
+                <IconCloverLuck size={11} /> {eff.luck >= 0 ? `+${eff.luck}` : eff.luck}
               </span>
             </div>
           </div>
@@ -190,11 +190,11 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
                 {side === 'left' ? (
                   <>
                     <span>Transfer All</span>
-                    <ArrowRight size={11} />
+                    <IconArrowRight size={11} />
                   </>
                 ) : (
                   <>
-                    <ArrowLeft size={11} />
+                    <IconArrowLeft size={11} />
                     <span>Transfer All</span>
                   </>
                 )}
@@ -263,7 +263,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
         <div>
           <div className="hud-section-header">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Backpack size={12} />
+              <IconBackpack size={12} />
               Artifacts (Click to Give to {otherHero.name})
             </span>
           </div>
@@ -396,7 +396,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <ArrowLeftRight size={20} color="#f7dc84" />
+            <IconExchangeArrows size={20} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.1rem' }}>
                 Hero Exchange — {heroA.name} &amp; {heroB.name}
@@ -407,7 +407,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
             </div>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -427,7 +427,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
                 fontSize: '0.78rem',
               }}
             >
-              <Sparkles size={15} color="#7dd3fc" />
+              <IconSparkleStar size={15} color="#7dd3fc" />
               <strong style={{ color: '#bae6fd' }}>Scholar Knowledge Shared:</strong>
               {sharedSpells.map((spellId) => {
                 const sp = spellsById[spellId];

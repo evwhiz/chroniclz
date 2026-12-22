@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import {
-  Award,
-  Backpack,
-  BookOpen,
-  Clover,
-  Flame,
-  Shield,
-  Sparkles,
-  Swords,
-  Trash2,
-  Wand2,
-  X,
-} from 'lucide-react';
+  IconAward,
+  IconBackpack,
+  IconChronicleBook,
+  IconCloseRune,
+  IconCloverLuck,
+  IconCrossedSwords,
+  IconFlamePower,
+  IconShield,
+  IconSparkleStar,
+  IconTrash,
+  IconWandArcane,
+} from './FantasyIcons';
 import {
   ARTIFACT_SLOT_TO_TYPE,
   FACTION_META,
@@ -256,12 +256,12 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 disabled={!hero.hasSpellbook}
                 onClick={onOpenSpellbook}
               >
-                <BookOpen size={15} />
+                <IconChronicleBook size={15} />
                 Spellbook
               </button>
             </RichTooltip>
             <button type="button" className="hud-icon-btn" onClick={onClose}>
-              <X size={16} />
+              <IconCloseRune size={16} />
             </button>
           </div>
         </div>
@@ -292,28 +292,28 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     val: effective.total.attack,
                     bonus: effective.bonus.attack,
                     desc: 'Increases physical damage dealt by your army (+5% per point above enemy Defense).',
-                    icon: <Swords size={14} color="#f87171" />,
+                    icon: <IconCrossedSwords size={14} color="#f87171" />,
                   },
                   {
                     label: 'Defense',
                     val: effective.total.defense,
                     bonus: effective.bonus.defense,
                     desc: 'Reduces physical damage taken by your army (-2.5% per point above enemy Attack).',
-                    icon: <Shield size={14} color="#60a5fa" />,
+                    icon: <IconShield size={14} color="#60a5fa" />,
                   },
                   {
                     label: 'Power',
                     val: effective.total.power,
                     bonus: effective.bonus.power,
                     desc: 'Increases spell damage, healing potency, and buff/debuff duration in combat.',
-                    icon: <Flame size={14} color="#fb923c" />,
+                    icon: <IconFlamePower size={14} color="#fb923c" />,
                   },
                   {
                     label: 'Knowl.',
                     val: effective.total.knowledge,
                     bonus: effective.bonus.knowledge,
                     desc: 'Determines Maximum Mana (10 × Knowledge, boosted by Intelligence).',
-                    icon: <Wand2 size={14} color="#c084fc" />,
+                    icon: <IconWandArcane size={14} color="#c084fc" />,
                   },
                   {
                     label: 'Morale',
@@ -321,7 +321,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     bonus: 0,
                     signed: true,
                     desc: 'Positive Morale grants extra combat turns; negative Morale can cause units to freeze.',
-                    icon: <Award size={14} color="#f7dc84" />,
+                    icon: <IconAward size={14} color="#f7dc84" />,
                   },
                   {
                     label: 'Luck',
@@ -329,7 +329,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     bonus: 0,
                     signed: true,
                     desc: 'Positive Luck gives a chance to strike for double base damage.',
-                    icon: <Clover size={14} color="#4ade80" />,
+                    icon: <IconCloverLuck size={14} color="#4ade80" />,
                   },
                 ] as Array<{
                   label: string;
@@ -400,7 +400,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                 gap: 10,
               }}
             >
-              <Sparkles size={18} color="#f7dc84" />
+              <IconSparkleStar size={18} color="#f7dc84" />
               <div>
                 <div
                   style={{
@@ -579,7 +579,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                         setSelectedArmySlot(null);
                       }}
                     >
-                      <Trash2 size={11} />
+                      <IconTrash size={11} />
                       Dismiss Slot
                     </button>
                   )}
@@ -811,7 +811,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
             <div>
               <div className="hud-section-header">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Backpack size={13} />
+                  <IconBackpack size={13} />
                   Backpack ({hero.backpack.length}) — Click to Select, Double-Click to Equip
                 </span>
               </div>

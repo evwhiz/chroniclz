@@ -1,26 +1,26 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeftRight,
-  BookOpen,
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  Compass,
-  Crown,
-  FastForward,
-  Grid3X3,
-  Hourglass,
-  Layers,
-  Map as MapIcon,
-  Navigation,
-  Pause,
-  ScrollText,
-  Shovel,
-  Sparkles,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+  IconCalendarSun,
+  IconChevronLeft,
+  IconChevronRight,
+  IconChronicleBook,
+  IconCloseRune,
+  IconCompassRose,
+  IconCrown,
+  IconExchangeArrows,
+  IconFastForward,
+  IconGrid,
+  IconHorseshoe,
+  IconHourglass,
+  IconLayers,
+  IconMapScroll,
+  IconPauseMenu,
+  IconScrollText,
+  IconShovel,
+  IconSoundOff,
+  IconSoundOn,
+  IconSparkleStar,
+} from './FantasyIcons';
 import {
   FACTION_META,
   MAX_ARMY_SLOTS,
@@ -263,7 +263,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             }
           >
             <div className="hud-calendar-pill">
-              <Calendar size={13} />
+              <IconCalendarSun size={13} />
               <span>
                 M{state.date.month} · W{state.date.week} · D{state.date.day}
               </span>
@@ -309,7 +309,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 className={`hud-icon-btn ${currentLayer === 1 ? 'active' : ''}`}
                 onClick={onToggleLayer}
               >
-                <Layers size={14} />
+                <IconLayers size={14} />
                 <span>{currentLayer === 0 ? 'Surface' : 'Under'}</span>
               </button>
             </RichTooltip>
@@ -324,7 +324,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 onClick={onToggleGrid}
                 aria-label="Toggle Map Grid"
               >
-                <Grid3X3 size={14} />
+                <IconGrid size={14} />
                 <span>{showGrid ? 'Grid' : 'Smooth'}</span>
               </button>
             </RichTooltip>
@@ -338,7 +338,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 className={`hud-icon-btn ${audioSettings.muted ? '' : 'active'}`}
                 onClick={() => setAudioPopoverOpen((v) => !v)}
               >
-                {audioSettings.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                {audioSettings.muted ? <IconSoundOff size={14} /> : <IconSoundOn size={14} />}
               </button>
             </RichTooltip>
             {audioPopoverOpen && (
@@ -424,7 +424,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               className="hud-icon-btn"
               onClick={onOpenPause}
             >
-              <Pause size={14} />
+              <IconPauseMenu size={14} />
             </button>
           </RichTooltip>
         </div>
@@ -513,7 +513,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                   disabled={aiTurnStatus?.isSkipping}
                   onClick={onSkipAiTurn}
                 >
-                  <FastForward size={13} />
+                  <IconFastForward size={13} />
                   <span>{aiTurnStatus?.isSkipping ? 'Skipping…' : 'Fast-Forward'}</span>
                 </button>
               )}
@@ -552,7 +552,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <ScrollText size={15} color="#f7dc84" />
+              <IconScrollText size={15} color="#f7dc84" />
               <strong
                 className="font-display"
                 style={{ fontSize: '0.82rem', color: 'var(--gold-bright)' }}
@@ -568,7 +568,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 onClick={onDismissOvernightReport}
                 aria-label="Dismiss Overnight Report"
               >
-                <X size={12} />
+                <IconCloseRune size={12} />
               </button>
             )}
           </div>
@@ -646,7 +646,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         }}
         aria-label={railOpen ? 'Collapse Command Rail' : 'Expand Command Rail'}
       >
-        {railOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+        {railOpen ? <IconChevronRight size={16} /> : <IconChevronLeft size={16} />}
       </button>
 
       {/* Collapsible Right Rail */}
@@ -932,7 +932,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn || playerHeroes.length === 0}
               onClick={onNextHero}
             >
-              <Compass size={14} />
+              <IconCompassRose size={14} />
               <span>Hero</span>
               <span className="hotkey-tag">H</span>
             </button>
@@ -945,7 +945,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn || !hasPlannedPath}
               onClick={onMoveActiveHero}
             >
-              <Navigation size={14} />
+              <IconHorseshoe size={14} />
               <span>Move</span>
               <span className="hotkey-tag">M</span>
             </button>
@@ -964,7 +964,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn || !activeHero}
               onClick={onOpenSpellbook}
             >
-              <BookOpen size={14} />
+              <IconChronicleBook size={14} />
               <span>Spells</span>
               <span className="hotkey-tag">C</span>
             </button>
@@ -977,7 +977,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn}
               onClick={onOpenKingdomOverview}
             >
-              <Crown size={14} />
+              <IconCrown size={14} />
               <span>Realm</span>
               <span className="hotkey-tag">K</span>
             </button>
@@ -990,7 +990,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn}
               onClick={onOpenPuzzleMap}
             >
-              <MapIcon size={14} />
+              <IconMapScroll size={14} />
               <span>Puzzle</span>
               <span className="hotkey-tag">V</span>
             </button>
@@ -1003,7 +1003,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               disabled={isAiTurn || !activeHero}
               onClick={onDigGrail}
             >
-              <Shovel size={14} />
+              <IconShovel size={14} />
               <span>Dig</span>
               <span className="hotkey-tag">D</span>
             </button>
@@ -1018,7 +1018,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           disabled={isAiTurn}
           onClick={onEndTurn}
         >
-          <Hourglass size={14} />
+          <IconHourglass size={14} />
           End Turn (E)
         </button>
       </aside>
@@ -1221,7 +1221,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               }}
               onClick={onOpenSpellbook}
             >
-              <BookOpen size={16} />
+              <IconChronicleBook size={16} />
               <span style={{ fontSize: '0.58rem' }}>
                 {activeHero.hasSpellbook ? `${activeHero.spellbook.length}` : 'Lock'}
               </span>
@@ -1245,7 +1245,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                 }}
                 onClick={() => onOpenHeroTrade(adjacentTradeHero.id)}
               >
-                <ArrowLeftRight size={14} />
+                <IconExchangeArrows size={14} />
                 <span>Trade · {adjacentTradeHero.name}</span>
               </button>
             </RichTooltip>
@@ -1266,7 +1266,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               gap: 6,
             }}
           >
-            <Sparkles size={13} color="#f7dc84" />
+            <IconSparkleStar size={13} color="#f7dc84" />
             <span>
               <strong>{state.currentWeekEvent.name}:</strong>{' '}
               {state.currentWeekEvent.description}

@@ -470,12 +470,16 @@ export function App(): React.ReactElement {
       void audioEngine.unlock();
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', onFirstGesture, { once: true });
-    window.addEventListener('keydown', onFirstGesture, { once: true });
+    window.addEventListener('click', onFirstGesture, { once: true, capture: true, passive: true });
+    window.addEventListener('touchend', onFirstGesture, { once: true, capture: true, passive: true });
+    window.addEventListener('pointerup', onFirstGesture, { once: true, capture: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true, capture: true, passive: true });
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerdown', onFirstGesture);
-      window.removeEventListener('keydown', onFirstGesture);
+      window.removeEventListener('click', onFirstGesture, { capture: true });
+      window.removeEventListener('touchend', onFirstGesture, { capture: true });
+      window.removeEventListener('pointerup', onFirstGesture, { capture: true });
+      window.removeEventListener('keydown', onFirstGesture, { capture: true });
     };
   }, []);
 

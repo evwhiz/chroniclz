@@ -21,7 +21,14 @@ export interface AudioEngineOptions {
   crossfadeSeconds?: number;
 }
 
-const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchstart'] as const;
+const GESTURE_EVENTS = [
+  'click',
+  'touchend',
+  'pointerup',
+  'keydown',
+  'pointerdown',
+  'touchstart',
+] as const;
 
 export class AudioEngine implements AudioController {
   private settings: AudioSettings;
@@ -42,10 +49,41 @@ export class AudioEngine implements AudioController {
   private unlocked = false;
   private disposed = false;
   private gestureListenersAttached = false;
-  private unlockInFlight: Promise<boolean> | null = null;
+  private lifecycleListenersAttached = false;
 
   private readonly handleUserGesture = (): void => {
     void this.unlock();
+  };
+
+  private readonly handleContextStateChange = (): void => {
+    if (this.disposed || !this.ctx) return;
+
+    if (this.ctx.state === 'running') {
+      this.unlocked = true;
+      this.detachGestureListeners();
+      this.applyGainSettings();
+      if (
+        this.desiredMood !== null &&
+        this.composer &&
+        this.composer.getCurrentMood() !== this.desiredMood
+      ) {
+        this.composer.setMood(this.desiredMood, this.crossfadeSeconds);
+      }
+    } else {
+      // Android/iOS may suspend or interrupt AudioContext when backgrounded or locked
+      this.unlocked = false;
+      this.attachGestureListeners();
+    }
+  };
+
+  private readonly handleVisibilityOrFocus = (): void => {
+    if (this.disposed) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (this.ctx && this.ctx.state !== 'running') {
+      this.unlocked = false;
+      this.attachGestureListeners();
+      void this.unlock();
+    }
   };
 
   constructor(options: AudioEngineOptions = {}) {
@@ -71,6 +109,7 @@ export class AudioEngine implements AudioController {
 
     if (options.autoAttachUnlockListeners !== false) {
       this.attachGestureListeners();
+      this.attachLifecycleListeners();
     }
   }
 
@@ -93,14 +132,10 @@ export class AudioEngine implements AudioController {
       return true;
     }
 
-    if (this.unlockInFlight) {
-      return this.unlockInFlight;
-    }
-
-    this.unlockInFlight = this.performUnlock().finally(() => {
-      this.unlockInFlight = null;
-    });
-    return this.unlockInFlight;
+    // Do NOT gate on an in-flight resume promise: on Chrome Android, a resume()
+    // called during `touchstart` can remain pending forever while a subsequent
+    // `touchend` or `click` gesture IS allowed to unlock the AudioContext.
+    return this.performUnlock();
   }
 
   public setMood(mood: MusicMood | null, crossfadeSec?: number): void {
@@ -153,6 +188,12 @@ export class AudioEngine implements AudioController {
     };
 
     this.applyGainSettings();
+
+    // Tapping "Muted" -> "Audio On" on Android is a prime user gesture to unlock audio
+    if (partial.muted === false && !this.isUnlocked()) {
+      void this.unlock();
+    }
+
     return this.getSettings();
   }
 
@@ -163,6 +204,7 @@ export class AudioEngine implements AudioController {
     this.desiredMood = null;
 
     this.detachGestureListeners();
+    this.detachLifecycleListeners();
 
     this.composer?.dispose();
     this.composer = null;
@@ -187,6 +229,13 @@ export class AudioEngine implements AudioController {
     if (this.ctx) {
       const ctxToClose = this.ctx;
       this.ctx = null;
+      if (typeof ctxToClose.removeEventListener === 'function') {
+        try {
+          ctxToClose.removeEventListener('statechange', this.handleContextStateChange);
+        } catch {
+          // Ignore listener removal errors in mocked/older contexts
+        }
+      }
       if (ctxToClose.state !== 'closed') {
         void ctxToClose.close().catch(() => {
           // Ignore close failures during teardown
@@ -205,13 +254,24 @@ export class AudioEngine implements AudioController {
     }
 
     try {
+      // Create AudioContext & graph synchronously inside the gesture handler
       if (!this.ctx) {
         this.ctx = new AudioCtxCtor();
+        if (typeof this.ctx.addEventListener === 'function') {
+          this.ctx.addEventListener('statechange', this.handleContextStateChange);
+        }
         this.buildAudioGraph(this.ctx);
       }
 
-      if (this.ctx.state === 'suspended') {
-        await this.ctx.resume();
+      // Play a 1-sample silent buffer synchronously to wake mobile audio hardware
+      this.wakeMobileAudio(this.ctx);
+
+      if (this.ctx.state !== 'running') {
+        try {
+          await this.ctx.resume();
+        } catch {
+          // Ignore transient resume rejections; listeners remain attached for the next gesture
+        }
       }
 
       if (this.disposed) {
@@ -226,7 +286,11 @@ export class AudioEngine implements AudioController {
         this.applyGainSettings();
 
         // Start any mood that was requested before unlock
-        if (this.desiredMood !== null && this.composer) {
+        if (
+          this.desiredMood !== null &&
+          this.composer &&
+          this.composer.getCurrentMood() !== this.desiredMood
+        ) {
           this.composer.setMood(this.desiredMood, this.crossfadeSeconds);
         }
       }
@@ -234,6 +298,24 @@ export class AudioEngine implements AudioController {
       return running;
     } catch {
       return false;
+    }
+  }
+
+  private wakeMobileAudio(ctx: AudioContext): void {
+    try {
+      if (
+        typeof ctx.createBuffer !== 'function' ||
+        typeof ctx.createBufferSource !== 'function'
+      ) {
+        return;
+      }
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch {
+      // Best-effort hardware wake-up only
     }
   }
 
@@ -323,7 +405,10 @@ export class AudioEngine implements AudioController {
 
     this.gestureListenersAttached = true;
     for (const evt of GESTURE_EVENTS) {
-      window.addEventListener(evt, this.handleUserGesture, { passive: true });
+      window.addEventListener(evt, this.handleUserGesture, {
+        capture: true,
+        passive: true,
+      });
     }
   }
 
@@ -338,7 +423,31 @@ export class AudioEngine implements AudioController {
 
     this.gestureListenersAttached = false;
     for (const evt of GESTURE_EVENTS) {
-      window.removeEventListener(evt, this.handleUserGesture);
+      window.removeEventListener(evt, this.handleUserGesture, { capture: true });
+    }
+  }
+
+  private attachLifecycleListeners(): void {
+    if (this.lifecycleListenersAttached) return;
+    this.lifecycleListenersAttached = true;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.handleVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pageshow', this.handleVisibilityOrFocus);
+      window.addEventListener('focus', this.handleVisibilityOrFocus);
+    }
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.lifecycleListenersAttached) return;
+    this.lifecycleListenersAttached = false;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pageshow', this.handleVisibilityOrFocus);
+      window.removeEventListener('focus', this.handleVisibilityOrFocus);
     }
   }
 }

@@ -244,7 +244,7 @@ export class EffectsManager {
     const isTower = this.ambientMode.includes('tower');
     const isRampart = this.ambientMode.includes('rampart');
     const isUnder = this.ambientMode === 'underground';
-    const count = isUnder || isInferno ? 26 : isNecro ? 28 : 20;
+    const count = isUnder || isInferno ? 36 : isNecro ? 38 : isTower ? 34 : 30;
 
     for (let i = 0; i < count; i++) {
       const sprite = new Sprite(glowTex);
@@ -270,9 +270,11 @@ export class EffectsManager {
                 ? i % 2 === 0
                   ? 0xa3e635
                   : 0xfef08a
-                : 0xfef08a;
+                : i % 3 === 0
+                  ? 0xfff7cc
+                  : 0xf5d061;
 
-      const sz = 0.04 + (i % 4) * 0.018;
+      const sz = 0.036 + (i % 5) * 0.017;
       sprite.scale.set(sz);
       const bx = ((i * 197) % Math.max(100, Math.round(this.boundsW)));
       const by = ((i * 131) % Math.max(100, Math.round(this.boundsH)));
@@ -283,11 +285,11 @@ export class EffectsManager {
         sprite,
         baseX: bx,
         baseY: by,
-        vx: (i % 2 === 0 ? 1 : -1) * (6 + (i % 5) * 2.5),
-        vy: isNecro || isInferno ? -(9 + (i % 4) * 3.5) : isTower ? 5 + (i % 3) * 2.5 : -4 + (i % 3) * 3,
-        phase: i * 1.1,
-        speed: 1.1 + (i % 4) * 0.35,
-        alpha: isUnder ? 0.45 : isNecro || isInferno ? 0.4 : 0.32,
+        vx: (i % 2 === 0 ? 1 : -1) * (5 + (i % 5) * 2.6),
+        vy: isNecro || isInferno ? -(9 + (i % 4) * 3.8) : isTower ? 5 + (i % 3) * 2.6 : -4.5 + (i % 3) * 3,
+        phase: i * 1.13,
+        speed: 1.05 + (i % 5) * 0.3,
+        alpha: isUnder ? 0.5 : isNecro || isInferno ? 0.46 : 0.38,
       });
     }
   }

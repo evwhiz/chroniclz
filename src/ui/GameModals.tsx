@@ -1,26 +1,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Award,
-  Coins,
-  Crown,
-  Download,
-  FolderOpen,
-  Grid3X3,
-  Keyboard,
-  LogOut,
-  Map as MapIcon,
-  Play,
-  Save,
-  Skull,
-  Sparkles,
-  Trash2,
-  Trophy,
-  Upload,
-  Users,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+  IconAward,
+  IconCloseRune,
+  IconCoins,
+  IconCrown,
+  IconDownload,
+  IconFolderOpen,
+  IconGrid,
+  IconKeyboard,
+  IconLogOut,
+  IconMapScroll,
+  IconPlayCrest,
+  IconSave,
+  IconSkull,
+  IconSoundOff,
+  IconSoundOn,
+  IconSparkleStar,
+  IconTrash,
+  IconTrophyChalice,
+  IconUpload,
+  IconUsers,
+} from './FantasyIcons';
 import {
   DIFFICULTY_CONFIGS,
   FACTION_META,
@@ -124,11 +124,11 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Sparkles size={17} color="#f7dc84" />
+            <IconSparkleStar size={17} color="#f7dc84" />
             <h2 style={{ fontSize: '1.1rem' }}>Chroniclz — Paused</h2>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onResume}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -141,16 +141,16 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   className="homm-btn homm-btn-primary"
                   onClick={onResume}
                 >
-                  <Play size={14} fill="currentColor" />
+                  <IconPlayCrest size={14} fill="currentColor" />
                   Resume Campaign
                 </button>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   <button type="button" className="homm-btn" onClick={onOpenSave}>
-                    <Save size={14} />
+                    <IconSave size={14} />
                     Save Game
                   </button>
                   <button type="button" className="homm-btn" onClick={onOpenLoad}>
-                    <FolderOpen size={14} />
+                    <IconFolderOpen size={14} />
                     Load Game
                   </button>
                 </div>
@@ -160,11 +160,11 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     className="homm-btn"
                     onClick={() => setShowHotkeys(true)}
                   >
-                    <Keyboard size={14} />
+                    <IconKeyboard size={14} />
                     Hotkeys
                   </button>
                   <button type="button" className="homm-btn" onClick={onOpenHallOfFame}>
-                    <Trophy size={14} />
+                    <IconTrophyChalice size={14} />
                     Hall of Fame
                   </button>
                 </div>
@@ -182,7 +182,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     }}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}>
-                      <Grid3X3 size={14} color="#f7dc84" />
+                      <IconGrid size={14} color="#f7dc84" />
                       Adventure Map Surface (G)
                     </span>
                     <button
@@ -219,7 +219,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                     style={{ height: 24, fontSize: '0.72rem' }}
                     onClick={() => onUpdateAudio({ muted: !audioSettings.muted })}
                   >
-                    {audioSettings.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                    {audioSettings.muted ? <IconSoundOff size={13} /> : <IconSoundOn size={13} />}
                     {audioSettings.muted ? 'Muted' : 'Active'}
                   </button>
                 </div>
@@ -264,7 +264,7 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                 className="homm-btn homm-btn-danger"
                 onClick={onReturnToMenu}
               >
-                <LogOut size={14} />
+                <IconLogOut size={14} />
                 Return to Start Screen
               </button>
             </>
@@ -385,16 +385,16 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             {mode === 'save' ? (
-              <Save size={18} color="#f7dc84" />
+              <IconSave size={18} color="#f7dc84" />
             ) : (
-              <FolderOpen size={18} color="#f7dc84" />
+              <IconFolderOpen size={18} color="#f7dc84" />
             )}
             <h2 style={{ fontSize: '1.08rem' }}>
               {mode === 'save' ? 'Save Campaign' : 'Load Campaign'}
             </h2>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -415,7 +415,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
                 disabled={!slotName.trim()}
                 onClick={() => onSaveSlot(slotName.trim())}
               >
-                <Save size={14} />
+                <IconSave size={14} />
                 Save
               </button>
             </div>
@@ -527,7 +527,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
                         title="Delete Save"
                         onClick={() => onDeleteSlot(slot.id)}
                       >
-                        <Trash2 size={14} />
+                        <IconTrash size={14} />
                       </button>
                     </div>
                   </div>
@@ -541,7 +541,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
           <div style={{ display: 'flex', gap: 8 }}>
             {canSave && (
               <button type="button" className="homm-btn" onClick={onExportJson}>
-                <Download size={14} />
+                <IconDownload size={14} />
                 Export JSON
               </button>
             )}
@@ -550,7 +550,7 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
               className="homm-btn"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload size={14} />
+              <IconUpload size={14} />
               Import JSON
             </button>
             <input
@@ -594,7 +594,7 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Trophy size={20} color="#f7dc84" />
+            <IconTrophyChalice size={20} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.12rem' }}>Chroniclz — Hall of Fame</h2>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
@@ -603,7 +603,7 @@ export const HallOfFameModal: React.FC<HallOfFameModalProps> = ({
             </div>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -746,7 +746,7 @@ export const LevelUpModal: React.FC<LevelUpModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Award size={22} color="#f7dc84" />
+            <IconAward size={22} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.12rem' }}>
                 {hero.name} reached Level {choice.newLevel}!
@@ -863,7 +863,7 @@ export const TreasureChestModal: React.FC<TreasureChestModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Coins size={20} color="#f7dc84" />
+            <IconCoins size={20} color="#f7dc84" />
             <h2 style={{ fontSize: '1.08rem' }}>Treasure Chest Discovered</h2>
           </div>
         </div>
@@ -889,7 +889,7 @@ export const TreasureChestModal: React.FC<TreasureChestModalProps> = ({
               style={{ flexDirection: 'column', padding: '14px 12px', gap: 6 }}
               onClick={() => onChoose('xp')}
             >
-              <Sparkles size={24} color="#60a5fa" />
+              <IconSparkleStar size={24} color="#60a5fa" />
               <span>+{formatNumber(xpAmount)} Experience</span>
             </button>
           </div>
@@ -961,7 +961,7 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <MapIcon size={19} color="#f7dc84" />
+            <IconMapScroll size={19} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.08rem' }}>Obelisk Puzzle Map</h2>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
@@ -971,7 +971,7 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
             </div>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -1136,7 +1136,7 @@ export const KingdomOverviewModal: React.FC<KingdomOverviewModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Crown size={20} color="#f7dc84" />
+            <IconCrown size={20} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.1rem' }}>
                 Kingdom of {player.name}
@@ -1148,7 +1148,7 @@ export const KingdomOverviewModal: React.FC<KingdomOverviewModalProps> = ({
             </div>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -1310,7 +1310,7 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
             gap: 14,
           }}
         >
-          <Users size={26} color={colorHex.light} />
+          <IconUsers size={26} color={colorHex.light} />
           <FactionCrestSvg faction={player.faction} size={56} />
           <div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
@@ -1327,7 +1327,7 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
             style={{ width: '100%', padding: '11px 18px', marginTop: 6 }}
             onClick={onBeginTurn}
           >
-            <Play size={15} fill="currentColor" />
+            <IconPlayCrest size={15} fill="currentColor" />
             Begin Turn
           </button>
         </div>
@@ -1376,9 +1376,9 @@ export const VictoryDefeatModal: React.FC<VictoryDefeatModalProps> = ({
           }}
         >
           {isHumanVictory ? (
-            <Trophy size={42} color="#f7dc84" />
+            <IconTrophyChalice size={42} color="#f7dc84" />
           ) : (
-            <Skull size={42} color="#f87171" />
+            <IconSkull size={42} color="#f87171" />
           )}
 
           <div>
@@ -1451,7 +1451,7 @@ export const VictoryDefeatModal: React.FC<VictoryDefeatModalProps> = ({
               style={{ flex: 1 }}
               onClick={onOpenHallOfFame}
             >
-              <Trophy size={14} />
+              <IconTrophyChalice size={14} />
               Hall of Fame
             </button>
             <button
@@ -1807,11 +1807,11 @@ export const InfoPromptModal: React.FC<InfoPromptModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sparkles size={18} color="#f7dc84" />
+            <IconSparkleStar size={18} color="#f7dc84" />
             <h2 style={{ fontSize: '1.06rem' }}>{title}</h2>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
         <div className="homm-modal-body" style={{ fontSize: '0.86rem', color: 'var(--text-parchment)' }}>
@@ -1852,7 +1852,7 @@ export const TownPortalModal: React.FC<TownPortalModalProps> = ({
         <div className="homm-modal-header">
           <h2 style={{ fontSize: '1.05rem' }}>Town Portal — Choose Destination</h2>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
         <div className="homm-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

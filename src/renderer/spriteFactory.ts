@@ -161,6 +161,14 @@ export function getHomeScreenBackdropUrl(): string {
   return resolveAssetUrl('/assets/bg/home_screen.png');
 }
 
+export function getChroniclzCrestUrl(): string {
+  return resolveAssetUrl('/assets/icons/ui/chroniclz_crest.png');
+}
+
+export function getFactionCrestUrl(faction: FactionId): string {
+  return resolveAssetUrl(`/assets/icons/factions/${faction}.png`);
+}
+
 // -----------------------------------------------------------------------------
 // Deterministic PRNG & Hand-Inked Canvas2D Helpers
 // -----------------------------------------------------------------------------

@@ -1,25 +1,25 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
-  BookOpen,
-  Castle,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Crosshair,
-  Flag,
-  Handshake,
-  Hourglass,
-  RotateCcw,
-  ScrollText,
-  Shield,
-  Skull,
-  Sparkles,
-  Star,
-  Swords,
-  Trophy,
-  X,
-} from 'lucide-react';
+  IconAlert,
+  IconAutoBattle,
+  IconCastleTower,
+  IconChevronDown,
+  IconChevronUp,
+  IconChronicleBook,
+  IconCloseRune,
+  IconCrossedSwords,
+  IconCrosshair,
+  IconFlagRetreat,
+  IconHandshake,
+  IconHourglass,
+  IconRotateCcw,
+  IconScrollText,
+  IconShield,
+  IconSkull,
+  IconSparkleStar,
+  IconStar,
+  IconTrophyChalice,
+} from './FantasyIcons';
 import {
   ARTIFACT_SLOTS,
   FACTION_META,
@@ -68,36 +68,36 @@ function getCombatTickerVisual(entry: CombatLogEntry): {
 
   if (entry.kind === 'attack') {
     if (txt.includes('retaliat')) {
-      return { icon: <RotateCcw size={11} style={{ flexShrink: 0 }} />, color: '#fb923c' };
+      return { icon: <IconRotateCcw size={11} style={{ flexShrink: 0 }} />, color: '#fb923c' };
     }
     if (txt.includes('shoot') || txt.includes('volley') || txt.includes('fire')) {
-      return { icon: <Crosshair size={11} style={{ flexShrink: 0 }} />, color: '#38bdf8' };
+      return { icon: <IconCrosshair size={11} style={{ flexShrink: 0 }} />, color: '#38bdf8' };
     }
     const hasKills = /\([1-9]\d*\s+perished\)/.test(txt) || txt.includes('slain');
     if (hasKills) {
-      return { icon: <Skull size={11} style={{ flexShrink: 0 }} />, color: '#f87171' };
+      return { icon: <IconSkull size={11} style={{ flexShrink: 0 }} />, color: '#f87171' };
     }
-    return { icon: <Swords size={11} style={{ flexShrink: 0 }} />, color: '#fca5a5' };
+    return { icon: <IconCrossedSwords size={11} style={{ flexShrink: 0 }} />, color: '#fca5a5' };
   }
   if (entry.kind === 'spell') {
-    return { icon: <Sparkles size={11} style={{ flexShrink: 0 }} />, color: '#93c5fd' };
+    return { icon: <IconSparkleStar size={11} style={{ flexShrink: 0 }} />, color: '#93c5fd' };
   }
   if (entry.kind === 'morale' || entry.kind === 'luck') {
-    return { icon: <Star size={11} style={{ flexShrink: 0 }} />, color: '#f7dc84' };
+    return { icon: <IconStar size={11} style={{ flexShrink: 0 }} />, color: '#f7dc84' };
   }
   if (entry.kind === 'siege') {
-    return { icon: <Castle size={11} style={{ flexShrink: 0 }} />, color: '#fdba74' };
+    return { icon: <IconCastleTower size={11} style={{ flexShrink: 0 }} />, color: '#fdba74' };
   }
   if (entry.kind === 'ability') {
-    return { icon: <Skull size={11} style={{ flexShrink: 0 }} />, color: '#4ade80' };
+    return { icon: <IconSkull size={11} style={{ flexShrink: 0 }} />, color: '#4ade80' };
   }
   if (txt.includes('wait')) {
-    return { icon: <Hourglass size={11} style={{ flexShrink: 0 }} />, color: '#cbd5e1' };
+    return { icon: <IconHourglass size={11} style={{ flexShrink: 0 }} />, color: '#cbd5e1' };
   }
   if (txt.includes('defen')) {
-    return { icon: <Shield size={11} style={{ flexShrink: 0 }} />, color: '#a5b4fc' };
+    return { icon: <IconShield size={11} style={{ flexShrink: 0 }} />, color: '#a5b4fc' };
   }
-  return { icon: <ScrollText size={11} style={{ flexShrink: 0 }} />, color: 'var(--text-secondary)' };
+  return { icon: <IconScrollText size={11} style={{ flexShrink: 0 }} />, color: 'var(--text-secondary)' };
 }
 
 function computeEffectiveXpFallback(hero: HeroState | null, baseXp: number): number {
@@ -352,7 +352,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
           }}
         >
           <div className="chroniclz-plaque" style={{ fontSize: '0.78rem' }}>
-            <Swords size={14} color="#f7dc84" />
+            <IconCrossedSwords size={14} color="#f7dc84" />
             <span>Round {combat.round}</span>
             <span style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-sans)', textTransform: 'none', letterSpacing: 0 }}>
               · {humanizeId(combat.terrain)}
@@ -368,7 +368,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   textTransform: 'none',
                 }}
               >
-                <Castle size={11} />
+                <IconCastleTower size={11} />
                 {humanizeId(combat.siege.fortificationLevel)} · {intactWalls}/5 Walls ·{' '}
                 {aliveTowers} Towers
               </span>
@@ -388,7 +388,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 fontSize: '0.78rem',
               }}
             >
-              <Sparkles size={14} color="#38bdf8" />
+              <IconSparkleStar size={14} color="#38bdf8" />
               <span>
                 Click a highlighted target for{' '}
                 <strong style={{ color: '#bae6fd' }}>{activeSpell.name}</strong>
@@ -399,7 +399,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 style={{ height: 22, padding: '0 7px' }}
                 onClick={onCancelSpell}
               >
-                <X size={12} /> Cancel
+                <IconCloseRune size={12} /> Cancel
               </button>
             </div>
           )}
@@ -418,7 +418,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 fontSize: '0.76rem',
               }}
             >
-              <AlertTriangle size={13} color="#f87171" />
+              <IconAlert size={13} color="#f87171" />
               <span>{combatToast}</span>
             </div>
           )}
@@ -549,7 +549,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   style={{ height: 20, padding: '0 6px', fontSize: '0.64rem' }}
                   onClick={() => setLogExpanded(false)}
                 >
-                  <X size={11} />
+                  <IconCloseRune size={11} />
                 </button>
               </div>
               {combat.log
@@ -587,7 +587,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {recentThree.length === 0 ? (
                     <div className="combat-ticker-row" style={{ color: 'var(--text-muted)' }}>
-                      <ScrollText size={11} style={{ flexShrink: 0 }} />
+                      <IconScrollText size={11} style={{ flexShrink: 0 }} />
                       <span className="combat-ticker-text">Battle joined — awaiting opening move</span>
                     </div>
                   ) : (
@@ -631,9 +631,9 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     onClick={() => setLogExpanded((v) => !v)}
                     aria-label="Toggle Combat Log"
                   >
-                    <ScrollText size={12} />
+                    <IconScrollText size={12} />
                     <span>{combat.log.length}</span>
-                    {logExpanded ? <ChevronDown size={10} /> : <ChevronUp size={10} />}
+                    {logExpanded ? <IconChevronDown size={10} /> : <IconChevronUp size={10} />}
                   </button>
                 </RichTooltip>
               </div>
@@ -731,7 +731,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               disabled={!canWait}
               onClick={onWait}
             >
-              <Hourglass size={14} />
+              <IconHourglass size={14} />
               <span>Wait (W)</span>
             </button>
           </RichTooltip>
@@ -742,7 +742,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               disabled={!canAct}
               onClick={onDefend}
             >
-              <Shield size={14} />
+              <IconShield size={14} />
               <span>Defend (D)</span>
             </button>
           </RichTooltip>
@@ -754,7 +754,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 disabled={!canOpenSpellbook}
                 onClick={onOpenSpellbook}
               >
-                <BookOpen size={14} />
+                <IconChronicleBook size={14} />
                 <span>Spells (C)</span>
               </button>
             </span>
@@ -766,7 +766,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               disabled={combat.phase !== 'active'}
               onClick={onToggleAutoCombat}
             >
-              <Cpu size={14} />
+              <IconAutoBattle size={14} />
               <span>Auto (Q)</span>
             </button>
           </RichTooltip>
@@ -777,7 +777,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               disabled={!canAct}
               onClick={onRetreat}
             >
-              <Flag size={14} />
+              <IconFlagRetreat size={14} />
               <span>Retreat</span>
             </button>
           </RichTooltip>
@@ -795,7 +795,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 disabled={!canSurrender}
                 onClick={onSurrender}
               >
-                <Handshake size={14} />
+                <IconHandshake size={14} />
                 <span>
                   Surrender{combat.surrenderCost ? ` (${formatNumber(combat.surrenderCost)}g)` : ''}
                 </span>
@@ -1116,9 +1116,9 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               <div className="homm-modal-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   {outcome.winner === 'attacker' ? (
-                    <Trophy size={24} color="#f7dc84" />
+                    <IconTrophyChalice size={24} color="#f7dc84" />
                   ) : (
-                    <Skull size={24} color="#f87171" />
+                    <IconSkull size={24} color="#f87171" />
                   )}
                   <div>
                     <h2 style={{ fontSize: '1.18rem' }}>

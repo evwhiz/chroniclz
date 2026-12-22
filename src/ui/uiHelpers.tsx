@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getResourceIconUrl } from '../renderer';
+import { getFactionCrestUrl, getResourceIconUrl } from '../renderer';
 import {
   FACTION_META,
   MINE_DAILY_YIELD,
@@ -575,6 +575,34 @@ export const FactionCrestSvg: React.FC<{
   faction: FactionId;
   size?: number;
 }> = ({ faction, size = 24 }) => {
+  const crestUrl = getFactionCrestUrl(faction);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [crestUrl]);
+
+  if (crestUrl && !imgFailed) {
+    return (
+      <img
+        src={crestUrl}
+        alt={`${FACTION_META[faction]?.name ?? faction} crest`}
+        width={size}
+        height={size}
+        draggable={false}
+        onError={() => setImgFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'contain',
+          flexShrink: 0,
+          display: 'inline-block',
+          filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72))',
+        }}
+      />
+    );
+  }
+
   if (faction === 'castle') {
     return (
       <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
