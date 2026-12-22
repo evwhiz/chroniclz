@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -42,13 +42,52 @@ jobs:
           VITE_BASE: /chroniclz/
         run: npm run build
 
+      - name: Stage production bundle into gh-pages branch
+        run: |
+          set -euo pipefail
+          SITE_DIR="${RUNNER_TEMP}/gh-pages-site"
+          rm -rf "$SITE_DIR"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages:gh-pages --depth=1
+            git worktree add "$SITE_DIR" gh-pages
+          else
+            EMPTY_TREE="$(git hash-object -t tree /dev/null)"
+            ROOT_COMMIT="$(git commit-tree "$EMPTY_TREE" -m "chore: initialize gh-pages branch")"
+            git branch -f gh-pages "$ROOT_COMMIT"
+            git worktree add "$SITE_DIR" gh-pages
+          fi
+
+          # Replace root entries while preserving .git and any existing /dev/ deployment
+          find "$SITE_DIR" -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'dev' -exec rm -rf {} +
+          cp -r dist/. "${SITE_DIR}/"
+          touch "${SITE_DIR}/.nojekyll"
+
+          git -C "$SITE_DIR" add -A
+          if ! git -C "$SITE_DIR" diff --cached --quiet; then
+            git -C "$SITE_DIR" commit -m "chore(pages): deploy prod from ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
+            git -C "$SITE_DIR" push origin gh-pages
+          else
+            echo "No changes to gh-pages production bundle."
+          fi
+
+          # Build clean Pages upload artifact excluding .git
+          rm -rf _pages_artifact
+          mkdir -p _pages_artifact
+          tar -C "$SITE_DIR" --exclude='./.git' -cf - . | tar -C _pages_artifact -xf -
+
+          git worktree remove --force "$SITE_DIR"
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: _pages_artifact
 
   deploy:
     environment:
@@ -60,3 +99,15 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Write deployment summary
+        env:
+          PROD_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          {
+            echo "### Production Deployment Complete"
+            echo ""
+            echo "- **Production URL:** ${PROD_URL}"
+            echo "- **Branch:** \`${GITHUB_REF_NAME}\`"
+            echo "- **Commit:** \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
