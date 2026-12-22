@@ -319,10 +319,11 @@ describe('Iteration 7: Sprite rectification, commander name sync & multiplayer',
     expect(badEnd.ok).toBe(false);
 
     // Active player can build/recruit and end turn (online skips hotseat_handoff)
+    p0.resources.gold = Math.max(p0.resources.gold, 5000);
     const buildRes = executeMultiplayerCommand(
       state,
       p0.id,
-      { type: 'build_structure', townId: p0TownId, buildingId: 'tavern' },
+      { type: 'build_structure', townId: p0TownId, buildingId: 'town_hall' },
       { isOnline: true },
     );
     expect(buildRes.ok).toBe(true);
