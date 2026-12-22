@@ -65,18 +65,25 @@ export function configureAssetManifest(manifest: Partial<ActiveAssetManifest>): 
   activeManifest = { ...activeManifest, ...manifest };
 }
 
+const ASSET_BASE = (import.meta.env?.BASE_URL ?? '/').replace(/\/+$/, '');
+
+export function resolveAssetUrl(path: string): string {
+  if (!path.startsWith('/')) return path;
+  return ASSET_BASE ? `${ASSET_BASE}${path}` : path;
+}
+
 function manifestResolveUrl(
   col: ManifestCollection,
   id: string,
   defaultDir: string,
 ): string | null {
   if (col instanceof Set) {
-    return col.has(id) ? `${defaultDir}/${id}.png` : null;
+    return col.has(id) ? resolveAssetUrl(`${defaultDir}/${id}.png`) : null;
   }
   const rec = col as Readonly<Record<string, string>>;
   const val = rec[id];
   if (typeof val === 'string' && val.length > 0) {
-    return val.startsWith('/') ? val : `${defaultDir}/${val}`;
+    return resolveAssetUrl(val.startsWith('/') ? val : `${defaultDir}/${val}`);
   }
   return null;
 }
@@ -151,7 +158,7 @@ function loadHtmlImage(url: string): Promise<HTMLImageElement | null> {
 }
 
 export function getHomeScreenBackdropUrl(): string {
-  return '/assets/bg/home_screen.png';
+  return resolveAssetUrl('/assets/bg/home_screen.png');
 }
 
 // -----------------------------------------------------------------------------
@@ -5245,9 +5252,11 @@ export class SpriteFactory {
         manifestResolveUrl(col, `${faction}_panorama`, '/assets/towns')
       );
     }
-    return faction === 'castle' || faction === 'necropolis'
-      ? `/assets/towns/${faction}_panorama.png`
-      : `/assets/towns/town_${faction}_panorama.png`;
+    return resolveAssetUrl(
+      faction === 'castle' || faction === 'necropolis'
+        ? `/assets/towns/${faction}_panorama.png`
+        : `/assets/towns/town_${faction}_panorama.png`,
+    );
   }
 
   public getCombatArenaUrl(arenaKey: string): string | null {
@@ -5255,7 +5264,7 @@ export class SpriteFactory {
     if (col) {
       return manifestResolveUrl(col, arenaKey, '/assets/arenas');
     }
-    return `/assets/arenas/${arenaKey}.png`;
+    return resolveAssetUrl(`/assets/arenas/${arenaKey}.png`);
   }
 
   public getSecondarySkillIconUrl(

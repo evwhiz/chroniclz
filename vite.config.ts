@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig({
+  base: process.env.VITE_BASE ?? (process.env.GITHUB_ACTIONS === 'true' ? '/chroniclz/' : '/'),
   plugins: [react()],
   resolve: {
     alias: {

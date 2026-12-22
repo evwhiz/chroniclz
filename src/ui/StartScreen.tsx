@@ -59,6 +59,7 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import { getHomeScreenBackdropUrl } from '../renderer';
 import { CreatureTooltipBody, RichTooltip, SpellTooltipBody } from './RichTooltip';
 
 export interface StartScreenProps {
@@ -710,7 +711,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const starterHeroDef = starterHeroId ? heroById[starterHeroId] : null;
 
   return (
-    <div className="start-screen-bg">
+    <div
+      className="start-screen-bg"
+      style={
+        { '--home-screen-bg': `url('${getHomeScreenBackdropUrl()}')` } as React.CSSProperties
+      }
+    >
       {/* Subtle floating ember motes */}
       <div className="chroniclz-embers-layer" aria-hidden="true">
         {AMBIENT_EMBERS.map((e, i) => (
