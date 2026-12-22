@@ -210,7 +210,7 @@ export function fogFilterStateForPlayer(
 
   // 4. Mask unrevealed Grail location until viewer visits at least 1 obelisk
   if (
-    !state.map.grail.dugUp &&
+    !state.map.grail.found &&
     !state.map.grail.builtInTownId &&
     viewer.obelisksVisited === 0
   ) {

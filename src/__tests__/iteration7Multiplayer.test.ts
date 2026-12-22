@@ -30,12 +30,12 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function makeTestConfig(overrides?: Partial<NewGameConfig>): NewGameConfig {
   return {
-    mapTemplate: 'rmg',
-    mapSize: 'S',
+    mapTemplate: 'random_generated',
+    mapSize: 'small',
     hasUnderground: false,
     seed: 1337,
-    difficulty: 'normal',
-    resourceScarcity: 'normal',
+    difficulty: 'intermediate',
+    resourceScarcity: 'ample',
     grailVictoryEnabled: true,
     turnTimerSeconds: 120,
     players: [
@@ -245,8 +245,8 @@ describe('Iteration 7: Sprite rectification, commander name sync & multiplayer',
     enemyTown.tavernHeroTemplateIds = ['sandro'];
     enemyTown.mageGuildSpells = [['magic_arrow']];
     state.map.grail.coord = { x: 10, y: 12, layer: 0 };
-    state.map.grail.dugUp = false;
-    state.map.grail.builtInTownId = null;
+    state.map.grail.found = false;
+    state.map.grail.builtInTownId = undefined;
     alpha.obelisksVisited = 0;
 
     // Ensure enemy hero is shrouded for alpha
@@ -459,8 +459,8 @@ describe('Iteration 7: Sprite rectification, commander name sync & multiplayer',
 
     const roomCode = await host.createRoom({
       hostDisplayName: 'HostOne',
-      mapTemplate: 'rmg',
-      mapSize: 'S',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
       seed: 777,
     });
     expect(roomCode.length).toBeGreaterThanOrEqual(6);
