@@ -297,7 +297,12 @@ class MoodChannel {
   }
 
   private scheduleLoop(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.ctx.state !== 'running') return;
+
+    // Prevent burst of stacked notes when returning from a backgrounded mobile tab
+    if (this.nextStepTime < this.ctx.currentTime - 0.5) {
+      this.nextStepTime = this.ctx.currentTime + 0.05;
+    }
 
     const horizon = this.ctx.currentTime + SCHEDULE_AHEAD_SEC;
     while (this.nextStepTime < horizon) {

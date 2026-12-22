@@ -24,6 +24,8 @@ export {
   configureAssetManifest,
   loadIllustratedTexture,
   getHomeScreenBackdropUrl,
+  getChroniclzCrestUrl,
+  getFactionCrestUrl,
   getCreaturePortraitUrl,
   getCreatureSpriteUrl,
   getFallbackCreaturePortraitUrl,

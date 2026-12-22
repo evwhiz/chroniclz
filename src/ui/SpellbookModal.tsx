@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, Lock, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  IconCheck,
+  IconChronicleBook,
+  IconCloseRune,
+  IconLock,
+  IconSparkleStar,
+  IconWandArcane,
+} from './FantasyIcons';
 import {
   SPELL_SCHOOL_META,
   SPELL_SCHOOLS,
@@ -111,7 +118,7 @@ export const SpellbookModal: React.FC<SpellbookModalProps> = ({
       >
         <div className="homm-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BookOpen size={20} color="#f7dc84" />
+            <IconChronicleBook size={20} color="#f7dc84" />
             <div>
               <h2 style={{ fontSize: '1.08rem' }}>
                 {hero.name}&apos;s Spellbook
@@ -127,7 +134,7 @@ export const SpellbookModal: React.FC<SpellbookModalProps> = ({
             </div>
           </div>
           <button type="button" className="hud-icon-btn" onClick={onClose}>
-            <X size={15} />
+            <IconCloseRune size={15} />
           </button>
         </div>
 
@@ -213,7 +220,7 @@ export const SpellbookModal: React.FC<SpellbookModalProps> = ({
                     padding: 20,
                   }}
                 >
-                  <Sparkles size={24} opacity={0.5} />
+                  <IconSparkleStar size={24} opacity={0.5} />
                   <span>No {contextFilter} spells learned in this school.</span>
                   <span style={{ fontSize: '0.73rem' }}>
                     Visit a Town Mage Guild or Adventure Shrine to copy spells into your Spellbook.
@@ -393,9 +400,9 @@ export const SpellbookModal: React.FC<SpellbookModalProps> = ({
                           }}
                         >
                           {heroMeetsWisdomTier(hero, activeSpell.tier) ? (
-                            <Check size={10} />
+                            <IconCheck size={10} />
                           ) : (
-                            <Lock size={10} />
+                            <IconLock size={10} />
                           )}
                           {formatWisdomRequirementLabel(activeSpell.tier)}
                         </span>
@@ -565,7 +572,7 @@ export const SpellbookModal: React.FC<SpellbookModalProps> = ({
                       disabled={!canCastSelected}
                       onClick={() => onCastSpell(activeSpell.id)}
                     >
-                      <Wand2 size={15} />
+                      <IconWandArcane size={15} />
                       Cast {activeSpell.name} ({activeScaling.manaCost} MP)
                     </button>
                   </div>

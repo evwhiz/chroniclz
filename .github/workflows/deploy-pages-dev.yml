@@ -1,0 +1,141 @@
+name: Deploy Dev to GitHub Pages
+
+on:
+  push:
+    branches:
+      - dev
+      - develop
+      - 'dev/**'
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: 'Skip unit tests (typecheck still runs)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_tests }}
+        run: npm test
+
+      - name: Build dev bundle for GitHub Pages
+        env:
+          VITE_BASE: /chroniclz/dev/
+        run: npm run build
+
+      - name: Stage dev bundle into gh-pages branch
+        run: |
+          set -euo pipefail
+          SITE_DIR="${RUNNER_TEMP}/gh-pages-site"
+          rm -rf "$SITE_DIR"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages:gh-pages --depth=1
+            git worktree add "$SITE_DIR" gh-pages
+          else
+            # First-ever bootstrap: create an orphan gh-pages branch and preserve
+            # production root (/) by building origin/main before adding /dev/.
+            EMPTY_TREE="$(git hash-object -t tree /dev/null)"
+            ROOT_COMMIT="$(git commit-tree "$EMPTY_TREE" -m "chore: initialize gh-pages branch")"
+            git branch -f gh-pages "$ROOT_COMMIT"
+            git worktree add "$SITE_DIR" gh-pages
+
+            MAIN_DIR="${RUNNER_TEMP}/main-prod-build"
+            rm -rf "$MAIN_DIR"
+            git fetch origin main --depth=1
+            git worktree add --detach "$MAIN_DIR" FETCH_HEAD
+            if cmp -s package-lock.json "${MAIN_DIR}/package-lock.json"; then
+              ln -s "${GITHUB_WORKSPACE}/node_modules" "${MAIN_DIR}/node_modules"
+            else
+              npm --prefix "$MAIN_DIR" ci
+            fi
+            (
+              cd "$MAIN_DIR"
+              VITE_BASE=/chroniclz/ npm run build
+            )
+            cp -r "${MAIN_DIR}/dist/." "${SITE_DIR}/"
+            git worktree remove --force "$MAIN_DIR"
+          fi
+
+          # Replace only /dev/ so production root (/) remains untouched
+          rm -rf "${SITE_DIR}/dev"
+          mkdir -p "${SITE_DIR}/dev"
+          cp -r dist/. "${SITE_DIR}/dev/"
+          touch "${SITE_DIR}/.nojekyll"
+
+          git -C "$SITE_DIR" add -A
+          if ! git -C "$SITE_DIR" diff --cached --quiet; then
+            git -C "$SITE_DIR" commit -m "chore(pages): deploy dev from ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
+            git -C "$SITE_DIR" push origin gh-pages
+          else
+            echo "No changes to gh-pages /dev/ bundle."
+          fi
+
+          # Build clean Pages upload artifact excluding .git
+          rm -rf _pages_artifact
+          mkdir -p _pages_artifact
+          tar -C "$SITE_DIR" --exclude='./.git' -cf - . | tar -C _pages_artifact -xf -
+
+          git worktree remove --force "$SITE_DIR"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _pages_artifact
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}dev/
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Write deployment summary
+        env:
+          DEV_URL: ${{ steps.deployment.outputs.page_url }}dev/
+        run: |
+          {
+            echo "### Development Deployment Complete"
+            echo ""
+            echo "- **Dev URL:** ${DEV_URL}"
+            echo "- **Branch:** \`${GITHUB_REF_NAME}\`"
+            echo "- **Commit:** \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

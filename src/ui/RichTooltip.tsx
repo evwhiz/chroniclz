@@ -1,14 +1,14 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeftRight,
-  Check,
-  Lock,
-  Shield,
-  Sparkles,
-  Swords,
-  Zap,
-} from 'lucide-react';
+  IconCheck,
+  IconCrossedSwords,
+  IconExchangeArrows,
+  IconLock,
+  IconShield,
+  IconSparkleStar,
+  IconZap,
+} from './FantasyIcons';
 import {
   FACTION_META,
   MAX_ARMY_SLOTS,
@@ -373,7 +373,7 @@ export const HeroTooltipBody: React.FC<{
             gap: 6,
           }}
         >
-          <ArrowLeftRight size={13} />
+          <IconExchangeArrows size={13} />
           <span>{exchangeHint}</span>
         </div>
       )}
@@ -589,7 +589,7 @@ export const SpellTooltipBody: React.FC<{
               color: meetsWisdom || !hero ? '#86efac' : '#f87171',
             }}
           >
-            {hero ? (meetsWisdom ? <Check size={11} /> : <Lock size={11} />) : null}
+            {hero ? (meetsWisdom ? <IconCheck size={11} /> : <IconLock size={11} />) : null}
             {formatWisdomRequirementLabel(spell.tier)}
           </div>
         </div>
@@ -628,7 +628,7 @@ export const SpellTooltipBody: React.FC<{
             color: '#e0f2fe',
           }}
         >
-          <Sparkles size={11} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+          <IconSparkleStar size={11} style={{ marginRight: 5, verticalAlign: '-1px' }} />
           With Spell Power <strong>{spellPower}</strong>:{' '}
           {activeScale.powerMultiplier > 0 && (
             <strong>
@@ -763,7 +763,7 @@ export const BuildingTooltipBody: React.FC<{
                   color: met ? '#86efac' : '#f87171',
                 }}
               >
-                {met ? <Check size={12} /> : <Lock size={11} />}
+                {met ? <IconCheck size={12} /> : <IconLock size={11} />}
                 <span>{name}</span>
               </div>
             );
@@ -851,7 +851,7 @@ export const CombatHoverTooltipBody: React.FC<{
                 fontWeight: 700,
               }}
             >
-              <Swords size={13} />
+              <IconCrossedSwords size={13} />
               {attackPreview.mode === 'ranged' ? 'Ranged Volley' : 'Melee Strike'}
             </span>
             <span
@@ -863,7 +863,7 @@ export const CombatHoverTooltipBody: React.FC<{
                 color: attackPreview.targetWillRetaliate ? '#fde68a' : '#86efac',
               }}
             >
-              <Shield size={10} />
+              <IconShield size={10} />
               {attackPreview.targetWillRetaliate ? 'Will Retaliate' : 'No Retaliation'}
             </span>
           </div>
@@ -889,7 +889,7 @@ export const CombatHoverTooltipBody: React.FC<{
               )}
               {attackPreview.joustBonusPct > 0 && (
                 <span style={{ color: '#4ade80' }}>
-                  <Zap size={10} style={{ verticalAlign: '-1px' }} /> +{attackPreview.joustBonusPct}% Jousting
+                  <IconZap size={10} style={{ verticalAlign: '-1px' }} /> +{attackPreview.joustBonusPct}% Jousting
                 </span>
               )}
             </div>
@@ -995,7 +995,7 @@ export const GuardedByWarningBadge: React.FC<{
         gap: 5,
       }}
     >
-      <Swords size={12} color="#f87171" />
+      <IconCrossedSwords size={12} color="#f87171" />
       <span>
         Guarded by {tier.label} {cr?.pluralName ?? humanizeId(guard.creatureId)} ({tier.range})
       </span>

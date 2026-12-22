@@ -1,22 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
-  BookOpen,
-  Compass,
-  Crown,
-  Dices,
-  FolderOpen,
-  Info,
-  Layers,
-  Play,
-  Shield,
-  Sliders,
-  Sparkles,
-  Swords,
-  Trophy,
-  Users,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+  IconChronicleBook,
+  IconCompassRose,
+  IconCrossedSwords,
+  IconCrown,
+  IconDicesRune,
+  IconFolderOpen,
+  IconInfo,
+  IconLayers,
+  IconPlayCrest,
+  IconShield,
+  IconSliders,
+  IconSoundOff,
+  IconSoundOn,
+  IconSparkleStar,
+  IconTrophyChalice,
+  IconUsers,
+} from './FantasyIcons';
 import {
   DIFFICULTY_CONFIGS,
   DIFFICULTY_ORDER,
@@ -59,7 +59,7 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
-import { getHomeScreenBackdropUrl } from '../renderer';
+import { getChroniclzCrestUrl, getHomeScreenBackdropUrl } from '../renderer';
 import { CreatureTooltipBody, RichTooltip, SpellTooltipBody } from './RichTooltip';
 
 export interface StartScreenProps {
@@ -153,16 +153,20 @@ function pickDefaultHeroForFaction(
 }
 
 const AMBIENT_EMBERS = [
-  { left: '8%', size: 3, dur: '11s', delay: '0s' },
-  { left: '16%', size: 4, dur: '14s', delay: '2.4s' },
-  { left: '25%', size: 2.5, dur: '10s', delay: '1.1s' },
-  { left: '34%', size: 3.5, dur: '13s', delay: '4.2s' },
-  { left: '46%', size: 3, dur: '12s', delay: '0.7s' },
-  { left: '58%', size: 4, dur: '15s', delay: '3.1s' },
-  { left: '68%', size: 2.5, dur: '9.5s', delay: '5.0s' },
-  { left: '77%', size: 3.5, dur: '13.5s', delay: '1.8s' },
-  { left: '86%', size: 3, dur: '11.5s', delay: '3.8s' },
-  { left: '93%', size: 4, dur: '14.5s', delay: '0.4s' },
+  { left: '5%', size: 2.5, dur: '13s', delay: '0s', bright: false },
+  { left: '11%', size: 4, dur: '11s', delay: '1.6s', bright: true },
+  { left: '17%', size: 3, dur: '15s', delay: '3.2s', bright: false },
+  { left: '24%', size: 2.5, dur: '10.5s', delay: '0.8s', bright: true },
+  { left: '31%', size: 4, dur: '14s', delay: '4.4s', bright: false },
+  { left: '39%', size: 3, dur: '12.5s', delay: '2.1s', bright: true },
+  { left: '47%', size: 2.5, dur: '16s', delay: '0.5s', bright: false },
+  { left: '55%', size: 4, dur: '11.5s', delay: '3.7s', bright: true },
+  { left: '63%', size: 3, dur: '14.5s', delay: '1.2s', bright: false },
+  { left: '70%', size: 2.5, dur: '9.8s', delay: '4.9s', bright: true },
+  { left: '77%', size: 3.5, dur: '13.5s', delay: '2.6s', bright: false },
+  { left: '84%', size: 3, dur: '11.2s', delay: '0.3s', bright: true },
+  { left: '90%', size: 4, dur: '15.2s', delay: '3.9s', bright: false },
+  { left: '95%', size: 2.5, dur: '12s', delay: '1.9s', bright: true },
 ];
 
 function makeInitialPlayers(count: number): NewGamePlayerConfig[] {
@@ -262,7 +266,7 @@ const HeroGalleryInspector: React.FC<HeroGalleryInspectorProps> = ({
             style={{ height: 22, padding: '0 7px', fontSize: '0.66rem' }}
             onClick={() => onSelectHero(undefined)}
           >
-            <Dices size={11} />
+            <IconDicesRune size={11} />
             Random
           </button>
         </div>
@@ -472,7 +476,7 @@ const HeroGalleryInspector: React.FC<HeroGalleryInspectorProps> = ({
                   color: startsWithSpellbook ? '#93c5fd' : 'var(--text-muted)',
                 }}
               >
-                <BookOpen size={11} />
+                <IconChronicleBook size={11} />
                 {startsWithSpellbook ? 'Has Spellbook' : 'No Starting Spellbook'}
               </span>
             )}
@@ -713,16 +717,22 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   return (
     <div
       className="start-screen-bg"
+      data-faction={starterFaction}
       style={
         { '--home-screen-bg': `url('${getHomeScreenBackdropUrl()}')` } as React.CSSProperties
       }
     >
-      {/* Subtle floating ember motes */}
+      {/* Dedicated animated full-bleed key art layer with slow Ken Burns drift */}
+      <div className="start-screen-backdrop" aria-hidden="true" />
+      <div className="start-screen-godrays" aria-hidden="true" />
+      <div className="start-screen-vignette" aria-hidden="true" />
+
+      {/* Dual-depth floating ember & golden dust motes */}
       <div className="chroniclz-embers-layer" aria-hidden="true">
         {AMBIENT_EMBERS.map((e, i) => (
           <span
             key={i}
-            className="chroniclz-ember"
+            className={e.bright ? 'chroniclz-ember chroniclz-ember-bright' : 'chroniclz-ember'}
             style={{
               left: e.left,
               width: e.size,
@@ -754,7 +764,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 onToggleMute();
               }}
             >
-              {audioSettings.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              {audioSettings.muted ? <IconSoundOff size={15} /> : <IconSoundOn size={15} />}
               <span>{audioSettings.muted ? 'Muted' : 'Audio On'}</span>
             </button>
           </RichTooltip>
@@ -763,6 +773,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
       {view === 'landing' ? (
         <div
+          className="start-landing-stage"
           style={{
             position: 'relative',
             zIndex: 5,
@@ -771,83 +782,46 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '22px 20px',
-            gap: 16,
+            padding: '24px 20px 28px',
+            gap: 14,
           }}
         >
-          {/* Animated Dark-Fantasy Crest */}
-          <div
-            className="start-crest-glow"
-            style={{
-              width: 92,
-              height: 92,
-              borderRadius: '50%',
-              border: '2px solid rgba(247, 220, 132, 0.78)',
-              background:
-                'radial-gradient(circle at 50% 35%, rgba(212, 175, 55, 0.3), rgba(12, 15, 26, 0.96) 72%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              position: 'relative',
-            }}
-          >
-            <svg width="62" height="62" viewBox="0 0 80 80" aria-hidden="true">
-              <defs>
-                <linearGradient id="crest-gold" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#fff3b0" />
-                  <stop offset="50%" stopColor="#d4af37" />
-                  <stop offset="100%" stopColor="#855d12" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M16 62 L62 16 M64 62 L18 16"
-                stroke="url(#crest-gold)"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M40 12 L62 20 V38 C62 54 52 64 40 70 C28 64 18 54 18 38 V20 Z"
-                fill="#12172a"
-                stroke="url(#crest-gold)"
-                strokeWidth="3"
-              />
-              <path d="M40 15 V66" stroke="rgba(247,220,132,0.45)" strokeWidth="1.5" />
-              <path d="M27 26 L36 33 L32 48 L24 41 Z" fill="#3b82f6" opacity="0.88" />
-              <path d="M53 26 L44 33 L48 48 L56 41 Z" fill="#4ade80" opacity="0.85" />
-              <path d="M28 24 L33 15 L40 21 L47 15 L52 24 Z" fill="url(#crest-gold)" />
-            </svg>
+          {/* Illustrated Chroniclz Crest Medallion with Faction-Reactive Halo */}
+          <div className="start-crest-halo start-crest-glow">
+            <img
+              src={getChroniclzCrestUrl()}
+              alt="Chroniclz Royal Crest"
+              width={104}
+              height={104}
+              draggable={false}
+              className="start-crest-img"
+            />
           </div>
 
           {/* Brand Title Block */}
-          <div style={{ textAlign: 'center', maxWidth: 680 }}>
-            <div className="chroniclz-plaque" style={{ fontSize: '0.72rem', marginBottom: 8 }}>
-              <Sparkles size={12} />
+          <div style={{ textAlign: 'center', maxWidth: 720 }}>
+            <div className="chroniclz-plaque" style={{ fontSize: '0.7rem', marginBottom: 10 }}>
+              <IconSparkleStar size={12} />
               <span>HD Turn-Based Fantasy Strategy</span>
-              <Sparkles size={12} />
+              <IconSparkleStar size={12} />
             </div>
-            <h1
-              style={{
-                fontSize: 'clamp(2.2rem, 4.4vw, 3.6rem)',
-                fontWeight: 700,
-                letterSpacing: '0.14em',
-                background:
-                  'linear-gradient(180deg, #fff9dc 0%, #f1ca5a 48%, #9b731d 100%)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                filter: 'drop-shadow(0 4px 18px rgba(0, 0, 0, 0.85))',
-                lineHeight: 1.08,
-              }}
-            >
+            <h1 className="start-title-shimmer">
               CHRONICLZ
             </h1>
+            <div className="start-filigree-rule" aria-hidden="true">
+              <span className="start-filigree-line" />
+              <span className="start-filigree-diamond" />
+              <span className="start-filigree-line" />
+            </div>
             <p
               className="font-serif"
               style={{
-                margin: '8px auto 0',
-                fontSize: '1.02rem',
-                color: '#dfd8c7',
-                textShadow: '0 2px 10px rgba(0,0,0,0.85)',
-                maxWidth: 620,
+                margin: '6px auto 0',
+                fontSize: '1.05rem',
+                color: '#ebe2cc',
+                textShadow: '0 2px 14px rgba(0,0,0,0.95)',
+                maxWidth: 640,
+                lineHeight: 1.4,
               }}
             >
               Command Castle, Necropolis, Rampart, Tower, or Inferno heroes across sunlit
@@ -857,16 +831,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
           {/* Primary Royal Obsidian Action Card */}
           <div
-            className="hud-glass-strong"
+            className="hud-glass-strong start-action-card"
             style={{
               width: '100%',
-              maxWidth: starterGalleryOpen ? 840 : 730,
+              maxWidth: starterGalleryOpen ? 860 : 750,
               borderRadius: 14,
               padding: 18,
               display: 'flex',
               flexDirection: 'column',
               gap: 12,
-              transition: 'max-width 200ms ease',
+              transition: 'max-width 200ms ease, border-color 220ms ease, box-shadow 220ms ease',
             }}
           >
             {/* Quick-start Balanced Starter Map CTA */}
@@ -886,7 +860,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             >
               <div style={{ flex: '1 1 280px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <Crown size={16} color="#f7dc84" />
+                  <IconCrown size={16} color="#f7dc84" />
                   <span
                     className="font-display"
                     style={{
@@ -925,7 +899,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 style={{ padding: '10px 18px', fontSize: '0.86rem' }}
                 onClick={handleQuickStartStarter}
               >
-                <Play size={15} fill="currentColor" />
+                <IconPlayCrest size={15} fill="currentColor" />
                 Quick Start
               </button>
             </div>
@@ -999,7 +973,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     rounded={5}
                   />
                 ) : (
-                  <Dices size={15} />
+                  <IconDicesRune size={15} />
                 )}
                 <span>
                   Hero: <strong>{starterHeroDef?.name ?? 'Random'}</strong>
@@ -1028,6 +1002,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Quick Difficulty & Scarcity inline strip for Starter Map */}
             <div
+              className="start-inline-settings"
               style={{
                 display: 'grid',
                 gridTemplateColumns: '1fr 1fr',
@@ -1108,6 +1083,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Secondary Menu Buttons */}
             <div
+              className="start-secondary-grid"
               style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
@@ -1123,7 +1099,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   setView('rmg');
                 }}
               >
-                <Sliders size={15} />
+                <IconSliders size={15} />
                 Random Map
               </button>
               <button
@@ -1135,7 +1111,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   onOpenLoadGame();
                 }}
               >
-                <FolderOpen size={15} />
+                <IconFolderOpen size={15} />
                 Load Game{saveCount > 0 ? ` (${saveCount})` : ''}
               </button>
               <button
@@ -1147,20 +1123,23 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   onOpenHallOfFame();
                 }}
               >
-                <Trophy size={15} />
+                <IconTrophyChalice size={15} />
                 Hall of Fame
               </button>
             </div>
           </div>
 
           <div
+            className="start-meta-strip"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 16,
+              justifyContent: 'center',
+              flexWrap: 'wrap',
+              gap: '8px 14px',
               fontSize: '0.75rem',
-              color: '#b8b09c',
-              textShadow: '0 1px 6px rgba(0,0,0,0.9)',
+              color: '#ccc2ab',
+              textShadow: '0 2px 10px rgba(0,0,0,0.95)',
             }}
           >
             <span>5 Playable Factions</span>
@@ -1191,7 +1170,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           >
             <div className="homm-modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Compass size={20} color="#f7dc84" />
+                <IconCompassRose size={20} color="#f7dc84" />
                 <div>
                   <h2 style={{ fontSize: '1.1rem' }}>
                     Chroniclz — Random Map Generator (RMG)
@@ -1347,7 +1326,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         }}
                       >
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <Info size={13} />
+                          <IconInfo size={13} />
                           Celestial Heavens AI — {activeDifficultyInfo.label} (
                           {activeDifficultyInfo.classicRank})
                         </span>
@@ -1499,7 +1478,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               setSeed(randomSeed());
                             }}
                           >
-                            <Dices size={15} />
+                            <IconDicesRune size={15} />
                             Roll
                           </button>
                         </RichTooltip>
@@ -1515,7 +1494,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             setHasUnderground((v) => !v);
                           }}
                         >
-                          <Layers size={14} />
+                          <IconLayers size={14} />
                           Underground
                         </button>
                       </RichTooltip>
@@ -1528,7 +1507,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             setGrailVictoryEnabled((v) => !v);
                           }}
                         >
-                          <Sparkles size={14} />
+                          <IconSparkleStar size={14} />
                           Grail
                         </button>
                       </RichTooltip>
@@ -1547,7 +1526,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   >
                     <div className="hud-section-header" style={{ marginBottom: 0 }}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Users size={13} />
+                        <IconUsers size={13} />
                         Players ({playerCount}) · Click Hero to Inspect
                       </span>
                     </div>
@@ -1710,7 +1689,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                   rounded={4}
                                 />
                               ) : (
-                                <Dices size={13} />
+                                <IconDicesRune size={13} />
                               )}
                               <span
                                 style={{
@@ -1743,7 +1722,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       gap: 8,
                     }}
                   >
-                    <Shield size={15} color="#d4af37" />
+                    <IconShield size={15} color="#d4af37" />
                     <span>
                       Every starting zone receives mirrored mines, dwellings,
                       and balanced guard values verified by BFS connectivity.
@@ -1793,7 +1772,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 className="homm-btn homm-btn-primary"
                 onClick={handleLaunchRmg}
               >
-                <Swords size={15} />
+                <IconCrossedSwords size={15} />
                 Generate &amp; Begin Campaign
               </button>
             </div>
