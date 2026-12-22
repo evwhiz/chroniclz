@@ -85,6 +85,7 @@ function buildSaveMeta(
   isAutoSave = false,
 ): SaveSlotMeta {
   const current = state.players[state.currentPlayerIndex] ?? state.players[0];
+  const humanPlayerCount = state.players.filter((p) => p.type === 'human').length;
   return {
     id: slotId,
     name: slotName,
@@ -98,6 +99,16 @@ function buildSaveMeta(
     currentPlayerFaction: current?.faction ?? 'castle',
     currentPlayerColor: current?.color ?? 'red',
     isAutoSave,
+    humanPlayerCount,
+    playerSummaries: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      faction: p.faction,
+      type: p.type,
+      team: p.team,
+      eliminated: p.eliminated,
+    })),
   };
 }
 

@@ -813,6 +813,8 @@ export function startCombat(
     obstacles,
     siege,
     autoCombat: Boolean(params.autoCombat),
+    attackerAutoCombat: Boolean(params.autoCombat),
+    defenderAutoCombat: false,
     log: [],
     outcome: null,
     surrenderCost:
@@ -2670,6 +2672,13 @@ function isCombatEnded(combat: CombatState): boolean {
   return combat.phase === 'ended';
 }
 
+export function isCombatSideAuto(combat: CombatState, side: CombatSide): boolean {
+  if (combat.autoCombat) return true;
+  return side === 'attacker'
+    ? Boolean(combat.attackerAutoCombat)
+    : Boolean(combat.defenderAutoCombat);
+}
+
 export function performCombatAction(
   state: GameState,
   action: CombatAction,
@@ -2680,7 +2689,35 @@ export function performCombatAction(
   }
 
   if (action.type === 'toggle_auto_combat') {
+    const attackerP = state.players.find((p) => p.id === combat.attackerPlayerId);
+    const defenderP = combat.defenderPlayerId
+      ? state.players.find((p) => p.id === combat.defenderPlayerId)
+      : undefined;
+    const isPvP = attackerP?.type === 'human' && defenderP?.type === 'human';
+
+    if (isPvP && action.actorSide) {
+      combat.autoCombat = false;
+      if (action.actorSide === 'attacker') {
+        combat.attackerAutoCombat = !combat.attackerAutoCombat;
+        addCombatLog(
+          combat,
+          `${attackerP.name} ${combat.attackerAutoCombat ? 'enabled' : 'disabled'} Auto-Combat.`,
+          'system',
+        );
+      } else {
+        combat.defenderAutoCombat = !combat.defenderAutoCombat;
+        addCombatLog(
+          combat,
+          `${defenderP.name} ${combat.defenderAutoCombat ? 'enabled' : 'disabled'} Auto-Combat.`,
+          'system',
+        );
+      }
+      return { ok: true, message: 'Toggled Auto-Combat.', ended: false, sfx: 'click' };
+    }
+
     combat.autoCombat = !combat.autoCombat;
+    combat.attackerAutoCombat = combat.autoCombat;
+    combat.defenderAutoCombat = combat.autoCombat;
     addCombatLog(
       combat,
       `Auto-Combat ${combat.autoCombat ? 'enabled' : 'disabled'}.`,

@@ -75,6 +75,8 @@ export interface PauseMenuModalProps {
   audioSettings: AudioSettings;
   showGrid?: boolean;
   onToggleGrid?: () => void;
+  onlineInfo?: { role: 'host' | 'guest'; roomCode: string } | null;
+  canLoad?: boolean;
   onUpdateAudio: (partial: Partial<AudioSettings>) => void;
   onResume: () => void;
   onOpenSave: () => void;
@@ -106,6 +108,8 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   audioSettings,
   showGrid = false,
   onToggleGrid,
+  onlineInfo,
+  canLoad = true,
   onUpdateAudio,
   onResume,
   onOpenSave,
@@ -135,6 +139,22 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
         <div className="homm-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {!showHotkeys ? (
             <>
+              {onlineInfo && (
+                <div
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    background: 'rgba(14, 165, 233, 0.14)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    fontSize: '0.75rem',
+                    color: '#bae6fd',
+                    textAlign: 'center',
+                  }}
+                >
+                  Online {onlineInfo.role === 'host' ? 'Host' : 'Guest'} · Room{' '}
+                  <strong>{onlineInfo.roomCode}</strong>
+                </div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <button
                   type="button"
@@ -145,11 +165,21 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   Resume Campaign
                 </button>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <button type="button" className="homm-btn" onClick={onOpenSave}>
+                  <button
+                    type="button"
+                    className="homm-btn"
+                    disabled={onlineInfo?.role === 'guest'}
+                    onClick={onOpenSave}
+                  >
                     <IconSave size={14} />
-                    Save Game
+                    {onlineInfo?.role === 'host' ? 'Save Match' : 'Save Game'}
                   </button>
-                  <button type="button" className="homm-btn" onClick={onOpenLoad}>
+                  <button
+                    type="button"
+                    className="homm-btn"
+                    disabled={!canLoad || onlineInfo?.role === 'guest'}
+                    onClick={onOpenLoad}
+                  >
                     <IconFolderOpen size={14} />
                     Load Game
                   </button>
@@ -1277,19 +1307,26 @@ export const KingdomOverviewModal: React.FC<KingdomOverviewModalProps> = ({
 export interface HotseatHandoffModalProps {
   player: PlayerState;
   date: GameState['date'];
+  reason?: 'turn' | 'defend_combat';
+  attackerLabel?: string;
+  showTeamBadge?: boolean;
   onBeginTurn: () => void;
 }
 
 export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
   player,
   date,
+  reason = 'turn',
+  attackerLabel,
+  showTeamBadge = false,
   onBeginTurn,
 }) => {
   const colorHex = PLAYER_COLOR_HEX[player.color];
+  const isDefend = reason === 'defend_combat';
   return (
     <div
       className="homm-modal-backdrop"
-      style={{ background: 'rgba(5, 6, 12, 0.96)', zIndex: 75 }}
+      style={{ background: '#05060c', zIndex: 92 }}
     >
       <div
         className="homm-modal-window hud-glass-strong"
@@ -1297,7 +1334,7 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
           width: 440,
           maxWidth: '92vw',
           textAlign: 'center',
-          borderColor: colorHex.primary,
+          borderColor: isDefend ? '#ef4444' : colorHex.primary,
         }}
       >
         <div
@@ -1310,15 +1347,27 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
             gap: 14,
           }}
         >
-          <IconUsers size={26} color={colorHex.light} />
+          <IconUsers size={26} color={isDefend ? '#f87171' : colorHex.light} />
           <FactionCrestSvg faction={player.faction} size={56} />
           <div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-              Hotseat Turn Handoff · M{date.month} W{date.week} D{date.day}
+            <div style={{ fontSize: '0.75rem', color: isDefend ? '#fca5a5' : 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+              {isDefend
+                ? `Incoming Attack · M${date.month} W${date.week} D${date.day}`
+                : `Hotseat Turn Handoff · M${date.month} W${date.week} D${date.day}`}
             </div>
-            <h2 style={{ fontSize: '1.35rem', marginTop: 4 }}>{player.name}&apos;s Turn</h2>
-            <div style={{ fontSize: '0.82rem', color: colorHex.light, marginTop: 3 }}>
+            <h2 style={{ fontSize: '1.35rem', marginTop: 4 }}>
+              {isDefend
+                ? `Pass Device to ${player.name}!`
+                : `${player.name}'s Turn`}
+            </h2>
+            {isDefend && attackerLabel && (
+              <div style={{ fontSize: '0.8rem', color: '#fecaca', marginTop: 5 }}>
+                Under attack by <strong>{attackerLabel}</strong>!
+              </div>
+            )}
+            <div style={{ fontSize: '0.82rem', color: colorHex.light, marginTop: 4 }}>
               {colorHex.label} Banner · {FACTION_META[player.faction].name}
+              {showTeamBadge ? ` · Team ${player.team + 1}` : ''}
             </div>
           </div>
           <button
@@ -1328,7 +1377,7 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
             onClick={onBeginTurn}
           >
             <IconPlayCrest size={15} fill="currentColor" />
-            Begin Turn
+            {isDefend ? 'Enter Battle & Defend' : 'Begin Turn'}
           </button>
         </div>
       </div>

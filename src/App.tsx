@@ -4,10 +4,13 @@ import {
   DIFFICULTY_CONFIGS,
   PLAYER_COLOR_HEX,
   RESOURCE_SCARCITY_CONFIGS,
+  type AdventureAnimEvent,
   type AdventureObject,
   type ArtifactSlot,
   type AudioSettings,
   type BuildingId,
+  type ChatMessage,
+  type CombatState,
   type CreatureId,
   type GameState,
   type HallOfFameEntry,
@@ -17,9 +20,13 @@ import {
   type MapCoord,
   type MapLayer,
   type MapTile,
+  type MultiplayerCommand,
+  type MultiplayerMode,
   type MusicMood,
   type NewGameConfig,
+  type OnlineLobbyState,
   type PlayerState,
+  type RemoteCombatSummary,
   type ResourceType,
   type SaveSlotMeta,
   type SecondarySkillId,
@@ -52,6 +59,7 @@ import {
   deleteSaveSlot,
   digForGrail,
   endTurn,
+  enforceTurnTimeout,
   equipArtifact,
   evaluateVictory,
   exportSaveJson,
@@ -69,6 +77,7 @@ import {
   importSaveJson,
   initiateHeroExchange,
   interactWithObject,
+  isCombatSideAuto,
   listSaveSlots,
   loadGameFromSlot,
   moveHeroAlongPath,
@@ -97,6 +106,10 @@ import {
   type AdventurePrompt,
 } from './engine';
 import {
+  OnlineSessionController,
+  parseJoinCodeFromUrl,
+} from './net';
+import {
   AdventureCanvasController,
   CombatCanvasController,
   TownCanvasController,
@@ -118,6 +131,7 @@ import { audioEngine, ALL_SFX_NAMES } from './audio';
 import {
   AdventureHoverTooltipBody,
   AdventureHud,
+  AiPrivacyCurtain,
   CombatOverlay,
   DiplomacyModal,
   FloatingTooltipCard,
@@ -128,7 +142,12 @@ import {
   InfoPromptModal,
   KingdomOverviewModal,
   LevelUpModal,
+  MatchChatDrawer,
   ObeliskPuzzleModal,
+  OnlineDisconnectOverlay,
+  OnlineLobbyModal,
+  OnlineTopPill,
+  OnlineTurnBanner,
   PauseMenuModal,
   RightClickInspectTooltip,
   SaveLoadModal,
@@ -361,7 +380,39 @@ export function App(): React.ReactElement {
   const [aiTurnStatus, setAiTurnStatus] = useState<AiTurnBannerStatus | null>(null);
   const [overnightReport, setOvernightReport] = useState<OvernightReportData | null>(null);
   const overnightTimerRef = useRef<number | null>(null);
-  const pendingOvernightItemsRef = useRef<OvernightReportItem[]>([]);
+  const pendingOvernightByPlayerRef = useRef<Record<string, OvernightReportItem[]>>({});
+  const [defendHandoff, setDefendHandoff] = useState<{
+    playerId: string;
+    attackerLabel: string;
+  } | null>(null);
+
+  // Multiplayer (Hotseat + Online WebRTC P2P / Local Broadcast) state
+  const [multiplayerMode, setMultiplayerMode] = useState<MultiplayerMode>('single');
+  const onlineSessionRef = useRef<OnlineSessionController | null>(null);
+  const [onlineLobbyOpen, setOnlineLobbyOpen] = useState(false);
+  const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
+  const [onlineLobby, setOnlineLobby] = useState<OnlineLobbyState | null>(null);
+  const [onlineRole, setOnlineRole] = useState<'host' | 'guest' | 'none'>('none');
+  const [onlineLocalPlayerId, setOnlineLocalPlayerId] = useState<string | null>(null);
+  const [onlineConnected, setOnlineConnected] = useState(false);
+  const [onlineStatusError, setOnlineStatusError] = useState<string | null>(null);
+  const [onlineStatusNotice, setOnlineStatusNotice] = useState<string | null>(null);
+  const [onlineRemoteCombat, setOnlineRemoteCombat] = useState<RemoteCombatSummary | null>(null);
+  const [onlineDisconnectedPlayerIds, setOnlineDisconnectedPlayerIds] = useState<string[]>([]);
+  const [onlineChatMessages, setOnlineChatMessages] = useState<ChatMessage[]>([]);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const chatDrawerOpenRef = useRef(false);
+  chatDrawerOpenRef.current = chatDrawerOpen;
+  const [turnTimerRemaining, setTurnTimerRemaining] = useState<number | null>(null);
+  const [latchedCombatSnapshot, setLatchedCombatSnapshot] = useState<{
+    combat: CombatState;
+    attackerHero: HeroState | null;
+    defenderHero: HeroState | null;
+    attackerPlayer: PlayerState | null;
+    defenderPlayer: PlayerState | null;
+  } | null>(null);
+  const localTimerKeyRef = useRef<string>('');
 
   const showOvernightReport = useCallback((report: OvernightReportData) => {
     setOvernightReport(report);
@@ -422,11 +473,50 @@ export function App(): React.ReactElement {
   const currentPlayer = game
     ? game.players[game.currentPlayerIndex] ?? game.players[0]
     : null;
+  const isOnlineMode = multiplayerMode === 'online_host' || multiplayerMode === 'online_guest';
+  const viewerPlayer = game
+    ? isOnlineMode && onlineLocalPlayerId
+      ? game.players.find((p) => p.id === onlineLocalPlayerId) ?? currentPlayer
+      : currentPlayer
+    : null;
+  const isLocalPlayerTurn = !game
+    ? false
+    : isOnlineMode
+      ? Boolean(
+          onlineLocalPlayerId &&
+            currentPlayer?.id === onlineLocalPlayerId &&
+            game.turnPhase === 'player_turn',
+        )
+      : game.turnPhase === 'player_turn' && currentPlayer?.type === 'human';
+  const livingHumanCount = game
+    ? game.players.filter((p) => p.type === 'human' && !p.eliminated).length
+    : 0;
+  const isHotseatMode = !isOnlineMode && livingHumanCount > 1;
+  const hasAlliedTeams = game
+    ? (() => {
+        const seen = new Set<number>();
+        for (const p of game.players) {
+          if (typeof p.team === 'number') {
+            if (seen.has(p.team)) return true;
+            seen.add(p.team);
+          }
+        }
+        return false;
+      })()
+    : false;
   const activeHero =
     game && game.activeHeroId ? game.heroes[game.activeHeroId] ?? null : null;
   const openTown = game && openTownId ? game.towns[openTownId] ?? null : null;
   const openHero = game && openHeroId ? game.heroes[openHeroId] ?? null : null;
-  const combat = game?.combat ?? null;
+  const rawCombat = game?.combat ?? null;
+  const combat =
+    rawCombat &&
+    (!isOnlineMode ||
+      (onlineLocalPlayerId !== null &&
+        (rawCombat.attackerPlayerId === onlineLocalPlayerId ||
+          rawCombat.defenderPlayerId === onlineLocalPlayerId)))
+      ? rawCombat
+      : null;
 
   // Refresh saved slots & Hall of Fame on mount
   const refreshPersistence = useCallback(async () => {
@@ -441,11 +531,18 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     void refreshPersistence();
+    const join = parseJoinCodeFromUrl();
+    if (join) {
+      setInitialJoinCode(join);
+      setOnlineLobbyOpen(true);
+    }
   }, [refreshPersistence]);
 
-  // Cleanup timers on unmount
+  // Cleanup timers & online session on unmount
   useEffect(() => {
     return () => {
+      onlineSessionRef.current?.destroy();
+      onlineSessionRef.current = null;
       if (adventureHoverTimerRef.current !== null) {
         window.clearTimeout(adventureHoverTimerRef.current);
       }
@@ -538,8 +635,10 @@ export function App(): React.ReactElement {
     (state: GameState, layerOverride?: MapLayer) => {
       const layer = layerOverride ?? currentLayer;
       const activeP = state.players[state.currentPlayerIndex] ?? state.players[0];
-      const viewer =
-        activeP?.type === 'ai'
+      const online = multiplayerMode === 'online_host' || multiplayerMode === 'online_guest';
+      const viewer = online && onlineLocalPlayerId
+        ? state.players.find((p) => p.id === onlineLocalPlayerId) ?? activeP
+        : activeP?.type === 'ai'
           ? state.players.find((p) => p.type === 'human' && !p.eliminated) ?? activeP
           : activeP;
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
@@ -580,21 +679,29 @@ export function App(): React.ReactElement {
       guardZoneTiles,
       pathTriggersCombat,
       exchangeHoverHeroId,
+      multiplayerMode,
+      onlineLocalPlayerId,
     ],
   );
 
-  // Helper: enqueue multi-level choices cleanly without dropping any sequential level-ups
+  // Helper: enqueue multi-level choices strictly for the active local human player
   const enqueueLevelUpChoices = useCallback(
     (state: GameState, initialChoices: LevelUpChoice[] = []) => {
-      const humanIds = new Set(
-        state.players.filter((p) => p.type === 'human' && !p.eliminated).map((p) => p.id),
-      );
+      const online = multiplayerMode === 'online_host' || multiplayerMode === 'online_guest';
+      const localOwnerId =
+        online && onlineLocalPlayerId
+          ? onlineLocalPlayerId
+          : state.players[state.currentPlayerIndex]?.type === 'human'
+            ? state.players[state.currentPlayerIndex].id
+            : null;
+      if (!localOwnerId) return;
+
       const queue: LevelUpChoice[] = [];
       const seen = new Set<string>();
 
       const pushUnique = (choice: LevelUpChoice) => {
         const h = state.heroes[choice.heroId];
-        if (!h || !h.alive || !humanIds.has(h.ownerId)) return;
+        if (!h || !h.alive || h.ownerId !== localOwnerId) return;
         const key = `${choice.heroId}:${choice.newLevel}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -605,18 +712,9 @@ export function App(): React.ReactElement {
       for (const c of initialChoices) {
         pushUnique(c);
       }
-      const cp = state.players[state.currentPlayerIndex];
-      if (cp && cp.type === 'human') {
-        for (const hid of cp.heroIds) {
-          const h = state.heroes[hid];
-          if (h && h.alive && h.pendingLevelUps) {
-            for (const c of h.pendingLevelUps) pushUnique(c);
-          }
-        }
-      }
-      for (const p of state.players) {
-        if (p.type !== 'human' || p.eliminated) continue;
-        for (const hid of p.heroIds) {
+      const ownerP = state.players.find((p) => p.id === localOwnerId);
+      if (ownerP && ownerP.type === 'human' && !ownerP.eliminated) {
+        for (const hid of ownerP.heroIds) {
           const h = state.heroes[hid];
           if (h && h.alive && h.pendingLevelUps) {
             for (const c of h.pendingLevelUps) pushUnique(c);
@@ -640,16 +738,20 @@ export function App(): React.ReactElement {
         playSfxSafe('level_up');
       }
     },
-    [],
+    [multiplayerMode, onlineLocalPlayerId],
   );
 
-  // Helper: inspect any pending level ups for current human player
+  // Helper: inspect any pending level ups for current local human player
   const checkPendingLevelUps = useCallback(
     (state: GameState) => {
-      const cp = state.players[state.currentPlayerIndex];
-      if (!cp || cp.type !== 'human') return;
+      const online = multiplayerMode === 'online_host' || multiplayerMode === 'online_guest';
+      const targetPlayer =
+        online && onlineLocalPlayerId
+          ? state.players.find((p) => p.id === onlineLocalPlayerId)
+          : state.players[state.currentPlayerIndex];
+      if (!targetPlayer || targetPlayer.type !== 'human') return;
       const pending: LevelUpChoice[] = [];
-      for (const hid of cp.heroIds) {
+      for (const hid of targetPlayer.heroIds) {
         const h = state.heroes[hid];
         if (h && h.alive && h.pendingLevelUps && h.pendingLevelUps.length > 0) {
           pending.push(...h.pendingLevelUps);
@@ -659,7 +761,7 @@ export function App(): React.ReactElement {
         enqueueLevelUpChoices(state, pending);
       }
     },
-    [enqueueLevelUpChoices],
+    [enqueueLevelUpChoices, multiplayerMode, onlineLocalPlayerId],
   );
 
   // Handle adventure prompt returned by engine
@@ -689,6 +791,164 @@ export function App(): React.ReactElement {
     [checkPendingLevelUps, clearAdventureHover, enqueueLevelUpChoices],
   );
 
+  // Helper: replay visible AdventureAnimEvents received from Host/Local session
+  const playAdventureAnimEvents = useCallback(
+    (events: AdventureAnimEvent[]) => {
+      for (const ev of events) {
+        if (ev.sfx) playSfxSafe(ev.sfx);
+        if (ev.kind === 'hero_move' && ev.heroId && ev.path && ev.path.length >= 2) {
+          void adventureControllerRef.current?.animateHeroMove(ev.heroId, ev.path, 85);
+        } else if (ev.kind === 'floating_text' && ev.coord && ev.text) {
+          adventureControllerRef.current?.showFloatingText(ev.coord, ev.text, ev.colorHex);
+        } else if (ev.kind === 'spell_cast' && ev.coord) {
+          adventureControllerRef.current?.showFloatingText(
+            ev.coord,
+            'Spell Cast!',
+            ev.colorHex ?? '#93c5fd',
+          );
+        }
+      }
+    },
+    [],
+  );
+
+  // Helper: create/bind OnlineSessionController for Host or Guest
+  const ensureOnlineSession = useCallback((): OnlineSessionController => {
+    if (onlineSessionRef.current) return onlineSessionRef.current;
+    const ctrl = new OnlineSessionController({
+      onLobbyChange: (nextLobby) => {
+        setOnlineLobby(nextLobby);
+        if (nextLobby?.status === 'in_game') {
+          setOnlineLobbyOpen(false);
+        }
+      },
+      onGameSync: (payload) => {
+        const prevCombat = gameRef.current?.combat;
+        gameRef.current = payload.state;
+        setOnlineLocalPlayerId(payload.localPlayerId);
+        setOnlineRemoteCombat(payload.remoteCombat);
+        setOnlineDisconnectedPlayerIds(payload.disconnectedPlayerIds);
+        setTurnTimerRemaining(payload.turnTimerRemaining);
+        setMultiplayerMode(payload.isHost ? 'online_host' : 'online_guest');
+        setOnlineLobbyOpen(false);
+
+        // Latch finished combat snapshot for non-dismissing participant in PvP battles
+        if (payload.state.combat?.phase === 'ended') {
+          const c = payload.state.combat;
+          setLatchedCombatSnapshot({
+            combat: c,
+            attackerHero: c.attackerHeroId ? payload.state.heroes[c.attackerHeroId] ?? null : null,
+            defenderHero: c.defenderHeroId ? payload.state.heroes[c.defenderHeroId] ?? null : null,
+            attackerPlayer: payload.state.players.find((p) => p.id === c.attackerPlayerId) ?? null,
+            defenderPlayer: c.defenderPlayerId
+              ? payload.state.players.find((p) => p.id === c.defenderPlayerId) ?? null
+              : null,
+          });
+        } else if (prevCombat?.phase === 'ended' && !payload.state.combat) {
+          // Keep latched summary visible so the other player can dismiss cleanly
+        } else if (!payload.state.combat) {
+          setLatchedCombatSnapshot(null);
+        }
+
+        if (payload.animEvents.length > 0) {
+          playAdventureAnimEvents(payload.animEvents);
+        }
+        if (payload.combatEvents.length > 0) {
+          for (const ce of payload.combatEvents) {
+            if (ce.sfx) playSfxSafe(ce.sfx);
+            if (ce.kind === 'spell' && ce.spellId && ce.hexes && ce.side) {
+              void combatControllerRef.current?.animateSpellCast(ce.spellId, ce.hexes, ce.side);
+            }
+          }
+        }
+        if (payload.levelUpChoices.length > 0) {
+          enqueueLevelUpChoices(payload.state, payload.levelUpChoices);
+        }
+        if (payload.overnightItems.length > 0) {
+          showOvernightReport({
+            dayLabel: `M${payload.state.date.month} · W${payload.state.date.week} · D${payload.state.date.day}`,
+            items: payload.overnightItems,
+          });
+        }
+        bump();
+      },
+      onTimerSync: (remaining) => setTurnTimerRemaining(remaining),
+      onChat: (msgs) => {
+        setOnlineChatMessages(msgs);
+        if (!chatDrawerOpenRef.current) {
+          setUnreadChatCount((c) => c + 1);
+        }
+      },
+      onPrompt: (prompt) => {
+        const st = gameRef.current;
+        if (st) handleAdventurePrompt(st, prompt);
+      },
+      onExchangeOpened: (ex) => {
+        playSfxSafe(ex.sharedSpells.length > 0 ? 'spell_buff' : 'click');
+        setTradeState(ex);
+      },
+      onCommandAck: (ack) => {
+        if (ack.sfx) playSfxSafe(ack.sfx);
+        if (ack.townNotice) showTownNotice(ack.townNotice);
+        if (ack.combatToast) showCombatToast(ack.combatToast);
+        if (!ack.ok && !ack.townNotice && !ack.combatToast && ack.message) {
+          setActivePrompt({ kind: 'info', title: 'Action Unavailable', message: ack.message });
+        }
+      },
+      onStatusChange: (status) => {
+        setOnlineRole(status.role);
+        setOnlineConnected(status.connected);
+        setOnlineStatusError(status.error);
+        setOnlineStatusNotice(status.notice);
+        if (status.role === 'host') setMultiplayerMode('online_host');
+        else if (status.role === 'guest') setMultiplayerMode('online_guest');
+      },
+      onHostClosed: (reason) => {
+        setOnlineStatusError(reason);
+        setOnlineLobby(null);
+        setOnlineRole('none');
+        setMultiplayerMode('single');
+        gameRef.current = null;
+        setActivePrompt({ kind: 'info', title: 'Room Closed', message: reason });
+        bump();
+      },
+    });
+    onlineSessionRef.current = ctrl;
+    return ctrl;
+  }, [
+    bump,
+    enqueueLevelUpChoices,
+    handleAdventurePrompt,
+    playAdventureAnimEvents,
+    showCombatToast,
+    showOvernightReport,
+    showTownNotice,
+  ]);
+
+  // Unified Command Dispatcher (Guest -> Host P2P | Host -> Authoritative Broadcast | Local -> Direct)
+  const dispatchOnlineCommand = useCallback(
+    (cmd: MultiplayerCommand) => {
+      const ctrl = onlineSessionRef.current;
+      if (!ctrl) return false;
+      if (multiplayerMode === 'online_guest') {
+        ctrl.sendCommand(cmd);
+        return true;
+      }
+      if (multiplayerMode === 'online_host') {
+        const res = ctrl.dispatchHostCommand(cmd);
+        if (res.sfx) playSfxSafe(res.sfx);
+        if (res.townNotice) showTownNotice(res.townNotice);
+        if (res.combatToast) showCombatToast(res.combatToast);
+        if (res.prompt && gameRef.current) handleAdventurePrompt(gameRef.current, res.prompt);
+        if (res.exchange) setTradeState(res.exchange);
+        bump();
+        return res.ok;
+      }
+      return false;
+    },
+    [bump, handleAdventurePrompt, multiplayerMode, showCombatToast, showTownNotice],
+  );
+
   // Move active hero along its plotted plannedPath with animation
   const handleMoveActiveHero = useCallback(async () => {
     const state = gameRef.current;
@@ -697,6 +957,15 @@ export function App(): React.ReactElement {
     }
     const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
     if (!hero || !hero.alive || !hero.plannedPath || hero.plannedPath.length === 0) {
+      return;
+    }
+
+    if (isOnlineMode) {
+      if (!isLocalPlayerTurn || hero.ownerId !== onlineLocalPlayerId) return;
+      const planned = [...hero.plannedPath];
+      hero.plannedPath = [];
+      clearAdventureHover();
+      dispatchOnlineCommand({ type: 'move_hero', heroId: hero.id, path: planned });
       return;
     }
 
@@ -778,7 +1047,17 @@ export function App(): React.ReactElement {
     } finally {
       isMovingHeroRef.current = false;
     }
-  }, [bump, clearAdventureHover, currentLayer, handleAdventurePrompt, openHeroTrade]);
+  }, [
+    bump,
+    clearAdventureHover,
+    currentLayer,
+    dispatchOnlineCommand,
+    handleAdventurePrompt,
+    isLocalPlayerTurn,
+    isOnlineMode,
+    onlineLocalPlayerId,
+    openHeroTrade,
+  ]);
 
   // Ref for latest Adventure Map tile hover handler (220ms non-intrusive tooltip)
   const tileHoverHandlerRef = useRef<
@@ -795,6 +1074,7 @@ export function App(): React.ReactElement {
       !coord ||
       !state ||
       state.combat ||
+      state.turnPhase === 'hotseat_handoff' ||
       openTownId ||
       openHeroId ||
       tradeState ||
@@ -811,7 +1091,7 @@ export function App(): React.ReactElement {
       return;
     }
 
-    const cp = state.players[state.currentPlayerIndex];
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp || cp.type !== 'human') {
       setAdventureHover(null);
       setGuardZoneTiles([]);
@@ -913,8 +1193,8 @@ export function App(): React.ReactElement {
   const tileClickHandlerRef = useRef<(coord: MapCoord, button: 'left' | 'right') => void>(() => {});
   tileClickHandlerRef.current = (coord: MapCoord, button: 'left' | 'right') => {
     const state = gameRef.current;
-    if (!state || state.combat || state.turnPhase !== 'player_turn') return;
-    const cp = state.players[state.currentPlayerIndex];
+    if (!state || state.combat || state.turnPhase === 'hotseat_handoff') return;
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp || cp.type !== 'human') return;
 
     const tile = state.map.layers[coord.layer]?.[coord.y]?.[coord.x];
@@ -976,16 +1256,28 @@ export function App(): React.ReactElement {
       return;
     }
 
+    // Left-click actions require active local player turn
+    if (state.turnPhase !== 'player_turn' || !isLocalPlayerTurn) return;
+
     // Left click dismisses tooltip
     setInspectTooltip(null);
 
     // If casting Dimension Door adventure spell, teleport to clicked tile!
     if (pendingDimensionDoor && state.activeHeroId) {
+      setPendingDimensionDoor(false);
+      if (isOnlineMode) {
+        dispatchOnlineCommand({
+          type: 'cast_adventure_spell',
+          heroId: state.activeHeroId,
+          spellId: 'dimension_door',
+          targetCoord: coord,
+        });
+        return;
+      }
       const res = castAdventureSpell(state, state.activeHeroId, 'dimension_door', {
         targetCoord: coord,
       });
       playSfxSafe(res.sfx ?? (res.ok ? 'portal' : 'error'));
-      setPendingDimensionDoor(false);
       if (res.ok) {
         adventureControllerRef.current?.centerOnTile(coord.x, coord.y, false);
         adventureControllerRef.current?.showFloatingText(coord, 'Dimension Door!', '#93c5fd');
@@ -1010,6 +1302,15 @@ export function App(): React.ReactElement {
     if (clickedFriendlyHero && activeH && clickedFriendlyHero.id !== activeH.id) {
       if (canHeroesTrade(state, activeH.id, clickedFriendlyHero.id)) {
         pendingExchangeHeroIdRef.current = null;
+        if (isOnlineMode) {
+          if (!isLocalPlayerTurn) return;
+          dispatchOnlineCommand({
+            type: 'initiate_exchange',
+            heroAId: activeH.id,
+            heroBId: clickedFriendlyHero.id,
+          });
+          return;
+        }
         openHeroTrade(activeH.id, clickedFriendlyHero.id);
         return;
       }
@@ -1225,7 +1526,7 @@ export function App(): React.ReactElement {
     }
   }, [openTown, rev]);
 
-  // Determine if human controls current combat unit
+  // Determine if local human controls current combat unit (online- & PvP-aware)
   const isHumanCombatTurn = useMemo(() => {
     if (!game || !combat || combat.phase !== 'active') return false;
     const unit = combat.units.find((u) => u.id === combat.activeUnitId);
@@ -1233,9 +1534,27 @@ export function App(): React.ReactElement {
     const sidePlayerId =
       unit.side === 'attacker' ? combat.attackerPlayerId : combat.defenderPlayerId;
     if (!sidePlayerId) return false;
+    if (isOnlineMode) {
+      return Boolean(onlineLocalPlayerId && sidePlayerId === onlineLocalPlayerId);
+    }
     const p = game.players.find((pl) => pl.id === sidePlayerId);
     return p?.type === 'human';
-  }, [game, combat, rev]);
+  }, [game, combat, isOnlineMode, onlineLocalPlayerId, rev]);
+
+  const localCombatAuto = useMemo(() => {
+    if (!combat) return false;
+    if (isOnlineMode && onlineLocalPlayerId) {
+      if (combat.attackerPlayerId === onlineLocalPlayerId) {
+        return isCombatSideAuto(combat, 'attacker');
+      }
+      if (combat.defenderPlayerId === onlineLocalPlayerId) {
+        return isCombatSideAuto(combat, 'defender');
+      }
+      return combat.autoCombat;
+    }
+    const activeUnit = combat.units.find((u) => u.id === combat.activeUnitId);
+    return activeUnit ? isCombatSideAuto(combat, activeUnit.side) : combat.autoCombat;
+  }, [combat, isOnlineMode, onlineLocalPlayerId, rev]);
 
   // Combat hex hover handler ref (live damage/kill/retaliation + unit status preview)
   const combatHoverHandlerRef = useRef<
@@ -1274,7 +1593,7 @@ export function App(): React.ReactElement {
     let attackPreview = null;
     if (
       isHumanCombatTurn &&
-      !c.autoCombat &&
+      !(activeUnit && isCombatSideAuto(c, activeUnit.side)) &&
       !selectedCombatSpellId &&
       activeUnit &&
       activeUnit.side !== hoveredUnit.side
@@ -1305,17 +1624,31 @@ export function App(): React.ReactElement {
   >(() => {});
   combatClickHandlerRef.current = (hex, attackFromHex, targetUnitId) => {
     const state = gameRef.current;
-    if (!state || !state.combat || state.combat.phase !== 'active' || state.combat.autoCombat) {
+    if (!state || !state.combat || state.combat.phase !== 'active') {
       return;
     }
     if (!isHumanCombatTurn) return;
 
     const c = state.combat;
     const activeUnit = c.units.find((u) => u.id === c.activeUnitId);
-    if (!activeUnit) return;
+    if (!activeUnit || isCombatSideAuto(c, activeUnit.side)) return;
 
     // 1. Casting armed spell (engine preserves mana & cast if invalid target!)
     if (selectedCombatSpellId) {
+      if (isOnlineMode) {
+        dispatchOnlineCommand({
+          type: 'combat_action',
+          action: {
+            type: 'cast_spell',
+            spellId: selectedCombatSpellId,
+            targetHex: hex,
+            targetUnitId,
+          },
+        });
+        setSelectedCombatSpellId(null);
+        setCombatToast(null);
+        return;
+      }
       const res = performCombatAction(state, {
         type: 'cast_spell',
         spellId: selectedCombatSpellId,
@@ -1345,6 +1678,19 @@ export function App(): React.ReactElement {
         const shooterReady = canUnitShoot(c, activeUnit);
         const beforeCount = target.count;
         const actionType = shooterReady ? 'ranged_attack' : 'melee_attack';
+        if (isOnlineMode) {
+          dispatchOnlineCommand({
+            type: 'combat_action',
+            action: {
+              type: actionType,
+              unitId: activeUnit.id,
+              targetUnitId: target.id,
+              targetHex: hex,
+              attackFromHex,
+            },
+          });
+          return;
+        }
         const res = performCombatAction(state, {
           type: actionType,
           unitId: activeUnit.id,
@@ -1373,6 +1719,17 @@ export function App(): React.ReactElement {
     }
 
     // 3. Moving to a reachable hex
+    if (isOnlineMode) {
+      dispatchOnlineCommand({
+        type: 'combat_action',
+        action: {
+          type: 'move',
+          unitId: activeUnit.id,
+          targetHex: hex,
+        },
+      });
+      return;
+    }
     const res = performCombatAction(state, {
       type: 'move',
       unitId: activeUnit.id,
@@ -1475,15 +1832,30 @@ export function App(): React.ReactElement {
     });
   }, [game, combat, rev, isHumanCombatTurn, selectedCombatSpellId]);
 
-  // Automated combat step runner (Auto-Combat or AI/Neutral side)
+  // Automated combat step runner (Host/Local ONLY — never on online Guest; respects per-side PvP auto!)
   useEffect(() => {
-    if (!game || !combat || combat.phase !== 'active') return;
-    const shouldStepAi = combat.autoCombat || !isHumanCombatTurn;
+    if (!game || !rawCombat || rawCombat.phase !== 'active') return;
+    if (defendHandoff) return;
+    if (multiplayerMode === 'online_guest') return;
+
+    const activeUnit = rawCombat.units.find((u) => u.id === rawCombat.activeUnitId);
+    if (!activeUnit) return;
+    const sidePlayerId =
+      activeUnit.side === 'attacker' ? rawCombat.attackerPlayerId : rawCombat.defenderPlayerId;
+    const sidePlayer = sidePlayerId
+      ? game.players.find((pl) => pl.id === sidePlayerId)
+      : undefined;
+    const shouldStepAi =
+      isCombatSideAuto(rawCombat, activeUnit.side) || sidePlayer?.type !== 'human';
     if (!shouldStepAi) return;
 
     const timer = window.setTimeout(() => {
       const st = gameRef.current;
       if (!st || !st.combat || st.combat.phase !== 'active') return;
+      if (multiplayerMode === 'online_host' && onlineSessionRef.current) {
+        onlineSessionRef.current.runHostAutoCombatStep((s) => stepAutoCombat(s));
+        return;
+      }
       const res = stepAutoCombat(st);
       if (res.sfx) playSfxSafe(res.sfx);
       if (res.ended) {
@@ -1494,12 +1866,54 @@ export function App(): React.ReactElement {
     }, 320);
 
     return () => window.clearTimeout(timer);
-  }, [game, combat, isHumanCombatTurn, rev, bump]);
+  }, [game, rawCombat, defendHandoff, multiplayerMode, rev, bump]);
 
-  // AI Turn Runner on Adventure Map (with Visible Step Replay & Overnight Report)
+  // Local / Hotseat 1-second per-turn timer countdown (Online mode uses Host authoritative timer)
+  useEffect(() => {
+    if (!game || isOnlineMode || game.victory) {
+      if (!isOnlineMode) setTurnTimerRemaining(null);
+      return;
+    }
+    const configured = game.config.turnTimerSeconds ?? 0;
+    if (configured <= 0) {
+      setTurnTimerRemaining(null);
+      return;
+    }
+    const key =
+      game.combat && game.combat.phase === 'active'
+        ? `c:${game.combat.id}:${game.combat.round}:${game.combat.activeUnitId ?? ''}`
+        : game.turnPhase === 'player_turn'
+          ? `t:${game.date.totalDays}:${game.currentPlayerIndex}`
+          : 'idle';
+    if (key === 'idle' || defendHandoff) {
+      return;
+    }
+    if (localTimerKeyRef.current !== key) {
+      localTimerKeyRef.current = key;
+      setTurnTimerRemaining(configured);
+    }
+
+    const interval = window.setInterval(() => {
+      setTurnTimerRemaining((prev) => {
+        if (prev === null) return configured;
+        const next = Math.max(0, prev - 1);
+        if (next === 0 && gameRef.current) {
+          enforceTurnTimeout(gameRef.current, { isOnline: false });
+          localTimerKeyRef.current = '';
+          bump();
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [game, isOnlineMode, defendHandoff, rev, bump]);
+
+  // AI Turn Runner on Adventure Map (Local / Hotseat ONLY — Online Host runs AI inside OnlineSessionController!)
   useEffect(() => {
     if (
       !game ||
+      isOnlineMode ||
       game.combat ||
       game.victory ||
       game.turnPhase !== 'ai_turn' ||
@@ -1514,6 +1928,7 @@ export function App(): React.ReactElement {
       if (
         cancelled ||
         !st ||
+        isOnlineMode ||
         st.combat ||
         st.victory ||
         st.turnPhase !== 'ai_turn' ||
@@ -1530,76 +1945,87 @@ export function App(): React.ReactElement {
           const aiPlayer = st.players[st.currentPlayerIndex];
           if (!aiPlayer) return;
 
+          const humanCount = st.players.filter((p) => p.type === 'human' && !p.eliminated).length;
+          const privateHotseat = humanCount > 1;
           const aiColorHex = PLAYER_COLOR_HEX[aiPlayer.color].light;
           setAiTurnStatus({
             playerName: aiPlayer.name,
             playerColor: aiPlayer.color,
             faction: aiPlayer.faction,
-            actionText: 'Plotting strategy…',
+            actionText: privateHotseat ? 'Concealed AI turn in progress…' : 'Plotting strategy…',
             isSkipping: false,
           });
 
           const res = runAiTurn(st);
 
-          // Record notable visible enemy actions for the Overnight Report
-          const visibleSteps = (res.steps ?? []).filter((step) => step.visibleToHuman);
-          for (const step of visibleSteps) {
+          // Route visible enemy actions to EACH player's isolated overnight report queue
+          for (const step of res.steps ?? []) {
             if (
-              step.kind === 'move' ||
-              step.kind === 'capture_mine' ||
-              step.kind === 'capture_town' ||
-              step.kind === 'combat_human'
+              step.kind !== 'move' &&
+              step.kind !== 'capture_mine' &&
+              step.kind !== 'capture_town' &&
+              step.kind !== 'combat_human'
             ) {
-              pendingOvernightItemsRef.current.push({
+              continue;
+            }
+            const viewers = step.visibleToPlayerIds ?? [];
+            for (const vid of viewers) {
+              const bucket = pendingOvernightByPlayerRef.current[vid] ?? [];
+              bucket.push({
                 kind: step.kind,
                 text: step.summary,
                 colorHex: aiColorHex,
               });
+              pendingOvernightByPlayerRef.current[vid] = bucket.slice(-8);
             }
           }
 
-          // Animate visible enemy steps unless skipped or interrupted
-          for (const step of visibleSteps) {
-            if (skipAiAnimRef.current || gameRef.current !== st) break;
+          // In single-human mode, animate visible enemy steps directly on the canvas.
+          // In multi-human Hotseat, keep the opaque AI Privacy Curtain up so P1 never sees P2's map!
+          if (!privateHotseat) {
+            const visibleSteps = (res.steps ?? []).filter((step) => step.visibleToHuman);
+            for (const step of visibleSteps) {
+              if (skipAiAnimRef.current || gameRef.current !== st) break;
 
-            setAiTurnStatus({
-              playerName: aiPlayer.name,
-              playerColor: aiPlayer.color,
-              faction: aiPlayer.faction,
-              actionText: step.summary,
-              isSkipping: skipAiAnimRef.current,
-            });
-
-            const focusCoord = step.path?.[0] ?? step.coord;
-            if (focusCoord) {
-              setCurrentLayer(focusCoord.layer);
-              adventureControllerRef.current?.setLayer(focusCoord.layer);
-              adventureControllerRef.current?.centerOnTile(focusCoord.x, focusCoord.y, false);
-              syncAdventureViews(st, focusCoord.layer);
-            }
-
-            if (step.kind === 'move' && step.heroId && step.path && step.path.length > 0) {
-              playSfxSafe('horse_step');
-              await adventureControllerRef.current?.animateHeroMove(step.heroId, step.path, 85);
-              if (gameRef.current === st) {
-                syncAdventureViews(st, step.path[step.path.length - 1].layer);
-              }
-            } else if (
-              step.coord &&
-              (step.kind === 'capture_mine' ||
-                step.kind === 'capture_town' ||
-                step.kind === 'combat_human')
-            ) {
-              const floatLabel =
-                step.kind === 'capture_town'
-                  ? 'Town Captured!'
-                  : step.kind === 'capture_mine'
-                    ? 'Mine Claimed!'
-                    : 'Under Attack!';
-              adventureControllerRef.current?.showFloatingText(step.coord, floatLabel, aiColorHex);
-              await new Promise<void>((resolve) => {
-                window.setTimeout(resolve, skipAiAnimRef.current ? 0 : 420);
+              setAiTurnStatus({
+                playerName: aiPlayer.name,
+                playerColor: aiPlayer.color,
+                faction: aiPlayer.faction,
+                actionText: step.summary,
+                isSkipping: skipAiAnimRef.current,
               });
+
+              const focusCoord = step.path?.[0] ?? step.coord;
+              if (focusCoord) {
+                setCurrentLayer(focusCoord.layer);
+                adventureControllerRef.current?.setLayer(focusCoord.layer);
+                adventureControllerRef.current?.centerOnTile(focusCoord.x, focusCoord.y, false);
+                syncAdventureViews(st, focusCoord.layer);
+              }
+
+              if (step.kind === 'move' && step.heroId && step.path && step.path.length > 0) {
+                playSfxSafe('horse_step');
+                await adventureControllerRef.current?.animateHeroMove(step.heroId, step.path, 85);
+                if (gameRef.current === st) {
+                  syncAdventureViews(st, step.path[step.path.length - 1].layer);
+                }
+              } else if (
+                step.coord &&
+                (step.kind === 'capture_mine' ||
+                  step.kind === 'capture_town' ||
+                  step.kind === 'combat_human')
+              ) {
+                const floatLabel =
+                  step.kind === 'capture_town'
+                    ? 'Town Captured!'
+                    : step.kind === 'capture_mine'
+                      ? 'Mine Claimed!'
+                      : 'Under Attack!';
+                adventureControllerRef.current?.showFloatingText(step.coord, floatLabel, aiColorHex);
+                await new Promise<void>((resolve) => {
+                  window.setTimeout(resolve, skipAiAnimRef.current ? 0 : 420);
+                });
+              }
             }
           }
 
@@ -1608,6 +2034,13 @@ export function App(): React.ReactElement {
           // If AI attacked a human player, stop immediately so human defends interactively!
           if (res.pausedForHumanCombat || st.combat) {
             playSfxSafe('combat_start');
+            if (privateHotseat && st.combat?.defenderPlayerId) {
+              const atkHero = st.combat.attackerHeroId ? st.heroes[st.combat.attackerHeroId] : null;
+              setDefendHandoff({
+                playerId: st.combat.defenderPlayerId,
+                attackerLabel: atkHero?.name ?? aiPlayer.name,
+              });
+            }
             setAiTurnStatus(null);
             isRunningAiTurnRef.current = false;
             bump();
@@ -1624,7 +2057,7 @@ export function App(): React.ReactElement {
           }
 
           const nextP = st.players[st.currentPlayerIndex];
-          if (nextP?.type === 'human') {
+          if (nextP?.type === 'human' && st.turnPhase === 'player_turn') {
             const h = st.activeHeroId ? st.heroes[st.activeHeroId] : null;
             const t = !h && st.activeTownId ? st.towns[st.activeTownId] : null;
             const focus = h?.coord ?? t?.coord;
@@ -1634,9 +2067,9 @@ export function App(): React.ReactElement {
               adventureControllerRef.current?.centerOnTile(focus.x, focus.y, false);
             }
 
-            // Show Overnight Report toast if anything visible happened or a new day/week dawned
-            const collected = pendingOvernightItemsRef.current.slice(-6);
-            pendingOvernightItemsRef.current = [];
+            // Show Overnight Report toast for THIS player ONLY
+            const collected = (pendingOvernightByPlayerRef.current[nextP.id] ?? []).slice(-6);
+            pendingOvernightByPlayerRef.current[nextP.id] = [];
             if (collected.length > 0 || endRes.dayAdvanced) {
               const dayLabel = `M${st.date.month} · W${st.date.week} · D${st.date.day}`;
               const items: OvernightReportItem[] =
@@ -1684,6 +2117,7 @@ export function App(): React.ReactElement {
     game?.turnPhase,
     game?.combat,
     game?.victory,
+    isOnlineMode,
     rev,
     bump,
     refreshPersistence,
@@ -1697,8 +2131,21 @@ export function App(): React.ReactElement {
 
   const handleStartGame = useCallback(
     (config: NewGameConfig) => {
+      onlineSessionRef.current?.destroy();
+      onlineSessionRef.current = null;
       const nextState = createNewGame(config);
       gameRef.current = nextState;
+      const humans = config.players.filter((p) => p.type === 'human').length;
+      setMultiplayerMode(humans > 1 ? 'hotseat' : 'single');
+      setOnlineRole('none');
+      setOnlineLobby(null);
+      setOnlineLobbyOpen(false);
+      setOnlineLocalPlayerId(null);
+      setOnlineRemoteCombat(null);
+      setOnlineDisconnectedPlayerIds([]);
+      setLatchedCombatSnapshot(null);
+      setDefendHandoff(null);
+      localTimerKeyRef.current = '';
       victoryRecordedRef.current = null;
       setOpenTownId(null);
       setOpenHeroId(null);
@@ -1720,7 +2167,7 @@ export function App(): React.ReactElement {
       setPendingDimensionDoor(false);
       setAiTurnStatus(null);
       dismissOvernightReport();
-      pendingOvernightItemsRef.current = [];
+      pendingOvernightByPlayerRef.current = {};
       isRunningAiTurnRef.current = false;
       skipAiAnimRef.current = false;
       clearAdventureHover();
@@ -1729,13 +2176,35 @@ export function App(): React.ReactElement {
       void saveAutosave(nextState).then(() => refreshPersistence());
       bump();
     },
-    [bump, clearAdventureHover, refreshPersistence],
+    [bump, clearAdventureHover, dismissOvernightReport, refreshPersistence],
   );
 
   const handleReturnToMenu = useCallback(() => {
+    if (onlineRole === 'host') {
+      onlineSessionRef.current?.closeRoomAsHost('Host returned to menu.');
+    } else {
+      onlineSessionRef.current?.destroy();
+    }
+    onlineSessionRef.current = null;
+    setMultiplayerMode('single');
+    setOnlineRole('none');
+    setOnlineLobby(null);
+    setOnlineLobbyOpen(false);
+    setOnlineLocalPlayerId(null);
+    setOnlineRemoteCombat(null);
+    setOnlineDisconnectedPlayerIds([]);
+    setOnlineChatMessages([]);
+    setChatDrawerOpen(false);
+    setUnreadChatCount(0);
+    setLatchedCombatSnapshot(null);
+    setDefendHandoff(null);
+    setTurnTimerRemaining(null);
+    localTimerKeyRef.current = '';
+    pendingOvernightByPlayerRef.current = {};
     gameRef.current = null;
     setOpenTownId(null);
     setOpenHeroId(null);
+    setTradeState(null);
     setSpellbookOpen(false);
     setPauseOpen(false);
     setSaveLoadMode(null);
@@ -1750,16 +2219,24 @@ export function App(): React.ReactElement {
     setPendingDimensionDoor(false);
     clearAdventureHover();
     bump();
-  }, [bump, clearAdventureHover]);
+  }, [bump, clearAdventureHover, onlineRole]);
 
   const handleEndTurn = useCallback(() => {
     const state = gameRef.current;
     if (!state || state.combat || state.turnPhase !== 'player_turn') return;
+    if (isOnlineMode) {
+      if (!isLocalPlayerTurn) return;
+      setInspectTooltip(null);
+      clearAdventureHover();
+      setPendingDimensionDoor(false);
+      dismissOvernightReport();
+      dispatchOnlineCommand({ type: 'end_turn' });
+      return;
+    }
     setInspectTooltip(null);
     clearAdventureHover();
     setPendingDimensionDoor(false);
     dismissOvernightReport();
-    pendingOvernightItemsRef.current = [];
     const res = endTurn(state);
     if (res.dayAdvanced) {
       playSfxSafe(state.date.day === 1 ? 'new_week' : 'new_day');
@@ -1768,7 +2245,7 @@ export function App(): React.ReactElement {
       playSfxSafe('click');
     }
     const nextPlayer = state.players[state.currentPlayerIndex];
-    if (nextPlayer?.type === 'human') {
+    if (nextPlayer?.type === 'human' && state.turnPhase === 'player_turn') {
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
       if (hero) {
         setCurrentLayer(hero.coord.layer);
@@ -1777,7 +2254,15 @@ export function App(): React.ReactElement {
       }
     }
     bump();
-  }, [bump, clearAdventureHover, refreshPersistence]);
+  }, [
+    bump,
+    clearAdventureHover,
+    dismissOvernightReport,
+    dispatchOnlineCommand,
+    isLocalPlayerTurn,
+    isOnlineMode,
+    refreshPersistence,
+  ]);
 
   const handleSelectHero = useCallback(
     (heroId: string) => {
@@ -1802,14 +2287,14 @@ export function App(): React.ReactElement {
   const handleNextHero = useCallback(() => {
     const state = gameRef.current;
     if (!state) return;
-    const cp = state.players[state.currentPlayerIndex];
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp) return;
     const aliveIds = cp.heroIds.filter((id) => state.heroes[id]?.alive);
     if (aliveIds.length === 0) return;
     const currIdx = state.activeHeroId ? aliveIds.indexOf(state.activeHeroId) : -1;
     const nextId = aliveIds[(currIdx + 1) % aliveIds.length];
     handleSelectHero(nextId);
-  }, [handleSelectHero]);
+  }, [handleSelectHero, viewerPlayer]);
 
   const handleSelectTown = useCallback(
     (townId: string) => {
@@ -1850,7 +2335,7 @@ export function App(): React.ReactElement {
   const handlePrevTown = useCallback(() => {
     const state = gameRef.current;
     if (!state) return;
-    const cp = state.players[state.currentPlayerIndex];
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp || cp.townIds.length === 0) return;
     const currIdx = openTownId
       ? cp.townIds.indexOf(openTownId)
@@ -1859,12 +2344,12 @@ export function App(): React.ReactElement {
         : 0;
     const prevId = cp.townIds[(currIdx - 1 + cp.townIds.length) % cp.townIds.length];
     handleSwitchTown(prevId);
-  }, [handleSwitchTown, openTownId]);
+  }, [handleSwitchTown, openTownId, viewerPlayer]);
 
   const handleNextTown = useCallback(() => {
     const state = gameRef.current;
     if (!state) return;
-    const cp = state.players[state.currentPlayerIndex];
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp || cp.townIds.length === 0) return;
     const currIdx = openTownId
       ? cp.townIds.indexOf(openTownId)
@@ -1873,7 +2358,7 @@ export function App(): React.ReactElement {
         : -1;
     const nextId = cp.townIds[(currIdx + 1) % cp.townIds.length];
     handleSwitchTown(nextId);
-  }, [handleSwitchTown, openTownId]);
+  }, [handleSwitchTown, openTownId, viewerPlayer]);
 
   const handleToggleLayer = useCallback(() => {
     const state = gameRef.current;
@@ -1888,6 +2373,11 @@ export function App(): React.ReactElement {
   const handleDigGrail = useCallback(() => {
     const state = gameRef.current;
     if (!state || !state.activeHeroId) return;
+    if (isOnlineMode) {
+      if (!isLocalPlayerTurn) return;
+      dispatchOnlineCommand({ type: 'dig_grail', heroId: state.activeHeroId });
+      return;
+    }
     const res = digForGrail(state, state.activeHeroId);
     playSfxSafe(res.sfx);
     if (res.prompt) {
@@ -1896,7 +2386,7 @@ export function App(): React.ReactElement {
       setActivePrompt({ kind: 'info', title: 'Excavation Result', message: res.message });
     }
     bump();
-  }, [bump]);
+  }, [bump, dispatchOnlineCommand, isLocalPlayerTurn, isOnlineMode]);
 
   const handleCastSpellFromBook = useCallback(
     (spellId: SpellId) => {
@@ -1914,6 +2404,13 @@ export function App(): React.ReactElement {
         const targets = getValidCombatSpellTargets(state, c, activeSide, spellId);
 
         if (targets.isAutoCast) {
+          if (isOnlineMode) {
+            dispatchOnlineCommand({
+              type: 'combat_action',
+              action: { type: 'cast_spell', spellId },
+            });
+            return;
+          }
           const res = performCombatAction(state, {
             type: 'cast_spell',
             spellId,
@@ -1942,7 +2439,7 @@ export function App(): React.ReactElement {
       }
 
       // Adventure spell
-      if (!state.activeHeroId) return;
+      if (!state.activeHeroId || !isLocalPlayerTurn) return;
       setSpellbookOpen(false);
       clearAdventureHover();
 
@@ -1963,13 +2460,22 @@ export function App(): React.ReactElement {
       }
 
       if (spellId === 'town_portal') {
-        const cp = state.players[state.currentPlayerIndex];
+        const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
         if (cp && cp.townIds.length > 1) {
           setTownPortalOpen(true);
           playSfxSafe('click');
           return;
         }
         const targetTownId = cp?.townIds[0];
+        if (isOnlineMode) {
+          dispatchOnlineCommand({
+            type: 'cast_adventure_spell',
+            heroId: state.activeHeroId,
+            spellId: 'town_portal',
+            targetTownId,
+          });
+          return;
+        }
         const res = castAdventureSpell(state, state.activeHeroId, 'town_portal', {
           targetTownId,
         });
@@ -1988,6 +2494,15 @@ export function App(): React.ReactElement {
         return;
       }
 
+      if (isOnlineMode) {
+        dispatchOnlineCommand({
+          type: 'cast_adventure_spell',
+          heroId: state.activeHeroId,
+          spellId,
+        });
+        return;
+      }
+
       const res = castAdventureSpell(state, state.activeHeroId, spellId);
       playSfxSafe(res.sfx);
       if (res.ok) {
@@ -2001,7 +2516,15 @@ export function App(): React.ReactElement {
       }
       bump();
     },
-    [bump, clearAdventureHover, showCombatToast],
+    [
+      bump,
+      clearAdventureHover,
+      dispatchOnlineCommand,
+      isLocalPlayerTurn,
+      isOnlineMode,
+      showCombatToast,
+      viewerPlayer,
+    ],
   );
 
   // ---------------------------------------------------------------------------
@@ -2010,7 +2533,10 @@ export function App(): React.ReactElement {
 
   const handleSaveSlot = useCallback(
     async (slotName: string) => {
-      const state = gameRef.current;
+      const state =
+        onlineRole === 'host'
+          ? onlineSessionRef.current?.getGameState() ?? gameRef.current
+          : gameRef.current;
       if (!state) return;
       const slotId = `slot_${Date.now()}`;
       await saveGameToSlot(state, slotId, slotName);
@@ -2018,7 +2544,7 @@ export function App(): React.ReactElement {
       await refreshPersistence();
       setSaveLoadMode(null);
     },
-    [refreshPersistence],
+    [onlineRole, refreshPersistence],
   );
 
   const handleLoadSlot = useCallback(
@@ -2116,6 +2642,8 @@ export function App(): React.ReactElement {
       townPortalOpen ||
       activePrompt ||
       pendingLevelUpQueue.length > 0 ||
+      onlineLobbyOpen ||
+      Boolean(defendHandoff) ||
       game?.victory ||
       game?.turnPhase === 'hotseat_handoff',
   );
@@ -2159,6 +2687,8 @@ export function App(): React.ReactElement {
           }
           setSpellbookOpen(true);
         }
+      } else if (!isLocalPlayerTurn) {
+        return;
       } else if (activeHero?.hasSpellbook) {
         setSpellbookOpen(true);
       } else if (activeHero) {
@@ -2178,6 +2708,10 @@ export function App(): React.ReactElement {
     onDigGrail: handleDigGrail,
     onWait: () => {
       if (gameRef.current?.combat && isHumanCombatTurn) {
+        if (isOnlineMode) {
+          dispatchOnlineCommand({ type: 'combat_action', action: { type: 'wait' } });
+          return;
+        }
         const res = performCombatAction(gameRef.current, { type: 'wait' });
         playSfxSafe(res.sfx ?? 'click');
         bump();
@@ -2185,6 +2719,10 @@ export function App(): React.ReactElement {
     },
     onDefend: () => {
       if (gameRef.current?.combat && isHumanCombatTurn) {
+        if (isOnlineMode) {
+          dispatchOnlineCommand({ type: 'combat_action', action: { type: 'defend' } });
+          return;
+        }
         const res = performCombatAction(gameRef.current, { type: 'defend' });
         playSfxSafe(res.sfx ?? 'click');
         bump();
@@ -2192,6 +2730,13 @@ export function App(): React.ReactElement {
     },
     onToggleAutoCombat: () => {
       if (gameRef.current?.combat) {
+        if (isOnlineMode) {
+          dispatchOnlineCommand({
+            type: 'combat_action',
+            action: { type: 'toggle_auto_combat' },
+          });
+          return;
+        }
         performCombatAction(gameRef.current, { type: 'toggle_auto_combat' });
         playSfxSafe('click');
         bump();
@@ -2200,7 +2745,11 @@ export function App(): React.ReactElement {
     onPause: () => setPauseOpen((v) => !v),
     onSpaceAction: () => {
       const st = gameRef.current;
-      if (!st || !st.activeHeroId) return;
+      if (!st || !st.activeHeroId || !isLocalPlayerTurn) return;
+      if (isOnlineMode) {
+        dispatchOnlineCommand({ type: 'interact_tile', heroId: st.activeHeroId });
+        return;
+      }
       const hero = st.heroes[st.activeHeroId];
       if (!hero) return;
       const tile = st.map.layers[hero.coord.layer]?.[hero.coord.y]?.[hero.coord.x];
@@ -2262,6 +2811,38 @@ export function App(): React.ReactElement {
         })()
       : openHero ?? activeHero;
 
+  const displayCombat = combat ?? latchedCombatSnapshot?.combat ?? null;
+  const displayAttackerHero = combat
+    ? combat.attackerHeroId
+      ? game?.heroes[combat.attackerHeroId] ?? null
+      : null
+    : latchedCombatSnapshot?.attackerHero ?? null;
+  const displayDefenderHero = combat
+    ? combat.defenderHeroId
+      ? game?.heroes[combat.defenderHeroId] ?? null
+      : null
+    : latchedCombatSnapshot?.defenderHero ?? null;
+  const displayAttackerPlayer = combat
+    ? game?.players.find((p) => p.id === combat.attackerPlayerId) ?? null
+    : latchedCombatSnapshot?.attackerPlayer ?? null;
+  const displayDefenderPlayer = combat
+    ? combat.defenderPlayerId
+      ? game?.players.find((p) => p.id === combat.defenderPlayerId) ?? null
+      : null
+    : latchedCombatSnapshot?.defenderPlayer ?? null;
+  const isPvPCombat = Boolean(
+    displayAttackerPlayer?.type === 'human' && displayDefenderPlayer?.type === 'human',
+  );
+  const combatWaitingLabel = (() => {
+    if (!displayCombat || !isPvPCombat || isHumanCombatTurn || displayCombat.phase !== 'active') {
+      return null;
+    }
+    const activeUnit = displayCombat.units.find((u) => u.id === displayCombat.activeUnitId);
+    const actingPlayer =
+      activeUnit?.side === 'defender' ? displayDefenderPlayer : displayAttackerPlayer;
+    return actingPlayer ? `Waiting for ${actingPlayer.name}…` : 'Waiting for opponent…';
+  })();
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
@@ -2269,7 +2850,7 @@ export function App(): React.ReactElement {
   return (
     <div
       className="homm-app-root"
-      data-faction={openTown?.faction ?? currentPlayer?.faction ?? 'castle'}
+      data-faction={openTown?.faction ?? viewerPlayer?.faction ?? 'castle'}
       onContextMenu={(e) => {
         if (game) e.preventDefault();
       }}
@@ -2280,6 +2861,9 @@ export function App(): React.ReactElement {
           onStartGame={handleStartGame}
           onOpenLoadGame={() => setSaveLoadMode('load')}
           onOpenHallOfFame={() => setHofOpen(true)}
+          onOpenOnlineLobby={() => {
+            setOnlineLobbyOpen(true);
+          }}
           saveCount={saveSlots.length}
           audioSettings={audioSettings}
           assets={assets}
@@ -2324,7 +2908,19 @@ export function App(): React.ReactElement {
             </div>
           )}
 
-          {!combat && !openTown && (
+          {/* Online Waiting Turn Banner */}
+          {isOnlineMode && !isLocalPlayerTurn && !combat && !openTown && currentPlayer && (
+            <OnlineTurnBanner
+              activePlayer={currentPlayer}
+              remoteCombat={onlineRemoteCombat}
+            />
+          )}
+
+          {!combat &&
+            !latchedCombatSnapshot &&
+            !openTown &&
+            game.turnPhase !== 'hotseat_handoff' &&
+            !defendHandoff && (
             <AdventureHud
               state={game}
               currentLayer={currentLayer}
@@ -2332,6 +2928,29 @@ export function App(): React.ReactElement {
               creaturesById={CREATURES}
               assets={assets}
               minimapCanvasRef={minimapCanvasRef}
+              viewerPlayerId={viewerPlayer?.id}
+              isLocalTurn={isLocalPlayerTurn}
+              turnTimerSeconds={turnTimerRemaining}
+              onlineTopSlot={
+                isOnlineMode && onlineLobby ? (
+                  <OnlineTopPill
+                    roomCode={onlineLobby.roomCode}
+                    role={onlineRole === 'host' ? 'host' : 'guest'}
+                    connectedCount={
+                      onlineLobby.slots.filter((s) => s.connected && s.kind !== 'ai').length
+                    }
+                    unreadChatCount={unreadChatCount}
+                    chatOpen={chatDrawerOpen}
+                    onToggleChat={() => {
+                      setChatDrawerOpen((v) => {
+                        const next = !v;
+                        if (next) setUnreadChatCount(0);
+                        return next;
+                      });
+                    }}
+                  />
+                ) : undefined
+              }
               onMinimapInteract={(clientX, clientY) => {
                 if (!minimapCanvasRef.current || !adventureControllerRef.current) return;
                 const tile = minimapClientToTile(
@@ -2361,6 +2980,7 @@ export function App(): React.ReactElement {
               onNextHero={handleNextHero}
               onMoveActiveHero={() => void handleMoveActiveHero()}
               onOpenSpellbook={() => {
+                if (!isLocalPlayerTurn) return;
                 if (activeHero?.hasSpellbook) {
                   playSfxSafe('click');
                   clearAdventureHover();
@@ -2368,8 +2988,8 @@ export function App(): React.ReactElement {
                 } else {
                   playSfxSafe('error');
                   const townName =
-                    currentPlayer?.townIds[0] && game.towns[currentPlayer.townIds[0]]
-                      ? game.towns[currentPlayer.townIds[0]].name
+                    viewerPlayer?.townIds[0] && game.towns[viewerPlayer.townIds[0]]
+                      ? game.towns[viewerPlayer.townIds[0]].name
                       : 'a Town';
                   setActivePrompt({
                     kind: 'info',
@@ -2395,8 +3015,8 @@ export function App(): React.ReactElement {
               onHudPointerEnter={clearAdventureHover}
               onRailOpenChange={setRailOpen}
               adjacentTradeHero={
-                activeHero && currentPlayer
-                  ? currentPlayer.heroIds
+                activeHero && viewerPlayer
+                  ? viewerPlayer.heroIds
                       .map((id) => game.heroes[id])
                       .find(
                         (h): h is HeroState =>
@@ -2405,7 +3025,17 @@ export function App(): React.ReactElement {
                   : null
               }
               onOpenHeroTrade={(otherHeroId) => {
-                if (activeHero) openHeroTrade(activeHero.id, otherHeroId);
+                if (!activeHero) return;
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({
+                    type: 'initiate_exchange',
+                    heroAId: activeHero.id,
+                    heroBId: otherHeroId,
+                  });
+                  return;
+                }
+                openHeroTrade(activeHero.id, otherHeroId);
               }}
               onOpenPause={() => {
                 playSfxSafe('click');
@@ -2414,7 +3044,7 @@ export function App(): React.ReactElement {
               }}
               onUpdateAudio={handleUpdateAudio}
               artifactsById={ARTIFACTS}
-              aiTurnStatus={aiTurnStatus}
+              aiTurnStatus={isHotseatMode ? null : aiTurnStatus}
               onSkipAiTurn={handleSkipAiTurn}
               overnightReport={overnightReport}
               onDismissOvernightReport={dismissOvernightReport}
@@ -2422,7 +3052,13 @@ export function App(): React.ReactElement {
           )}
 
           {/* Adventure Map 220ms Debounced Hover Tooltip (Clamped strictly inside map viewport!) */}
-          {adventureHover && !combat && !openTown && !hasModalOpen && !inspectTooltip && (
+          {adventureHover &&
+            !combat &&
+            !openTown &&
+            !hasModalOpen &&
+            !inspectTooltip &&
+            game.turnPhase !== 'hotseat_handoff' &&
+            !defendHandoff && (
             <FloatingTooltipCard
               x={adventureHover.screenX}
               y={adventureHover.screenY}
@@ -2450,10 +3086,12 @@ export function App(): React.ReactElement {
           )}
 
           {/* 3. Fullscreen Panoramic Town Modal */}
-          {openTown && currentPlayer && !combat && (
+          {openTown && viewerPlayer && !combat && (
             <TownModal
               town={openTown}
-              player={currentPlayer}
+              player={viewerPlayer}
+              date={game.date}
+              currentWeekEvent={game.currentWeekEvent}
               visitingHero={
                 openTown.visitingHeroId ? game.heroes[openTown.visitingHeroId] ?? null : null
               }
@@ -2474,16 +3112,16 @@ export function App(): React.ReactElement {
               skillsById={SECONDARY_SKILLS}
               artifactsById={ARTIFACTS}
               getTavernPreview={(tid) => getTavernHeroPreview(game, tid)}
-              ownedTowns={currentPlayer.townIds
+              ownedTowns={viewerPlayer.townIds
                 .map((id) => game.towns[id])
                 .filter((t): t is TownState => Boolean(t))}
               onSwitchTown={handleSwitchTown}
               onPrevTown={handlePrevTown}
               onNextTown={handleNextTown}
-              marketplaceCount={countPlayerMarketplaces(game, currentPlayer.id)}
+              marketplaceCount={countPlayerMarketplaces(game, viewerPlayer.id)}
               getMarketRate={(sell, buy) =>
                 getMarketplaceRate(
-                  Math.max(1, countPlayerMarketplaces(game, currentPlayer.id)),
+                  Math.max(1, countPlayerMarketplaces(game, viewerPlayer.id)),
                   sell,
                   buy,
                 )
@@ -2498,6 +3136,18 @@ export function App(): React.ReactElement {
                 townControllerRef.current?.setPreviewBuilding(buildingId);
               }}
               onBuildStructure={(buildingId) => {
+                if (isOnlineMode) {
+                  const ok = dispatchOnlineCommand({
+                    type: 'build_structure',
+                    townId: openTown.id,
+                    buildingId,
+                  });
+                  if (ok) {
+                    townControllerRef.current?.setPreviewBuilding(null);
+                    townControllerRef.current?.playBuildCelebration(buildingId);
+                  }
+                  return;
+                }
                 const res = buildStructure(game, openTown.id, buildingId);
                 playSfxSafe(res.sfx ?? (res.ok ? 'build_structure' : 'error'));
                 if (res.ok) {
@@ -2511,18 +3161,40 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onRecruitCreature={(creatureId: CreatureId, count: number) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'recruit_creature',
+                    townId: openTown.id,
+                    creatureId,
+                    count,
+                  });
+                  return;
+                }
                 const res = recruitCreature(game, openTown.id, creatureId, count);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
                 showTownNotice(res.message);
                 bump();
               }}
               onRecruitAllAvailable={() => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'recruit_all', townId: openTown.id });
+                  return;
+                }
                 const res = recruitAllAvailable(game, openTown.id);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
                 showTownNotice(res.summary);
                 bump();
               }}
               onUpgradeArmySlot={(location, slotIndex) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'upgrade_town_slot',
+                    townId: openTown.id,
+                    location,
+                    slotIndex,
+                  });
+                  return;
+                }
                 const res = upgradeCreatureInTown(game, openTown.id, location, slotIndex);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
                 showTownNotice(res.message);
@@ -2540,6 +3212,18 @@ export function App(): React.ReactElement {
                   const srcCount = srcArmy?.[from.slot]?.count ?? 0;
                   if (srcCount > 1) splitAmount = Math.floor(srcCount / 2);
                 }
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'transfer_town_army',
+                    townId: openTown.id,
+                    fromLocation: from.location,
+                    fromSlot: from.slot,
+                    toLocation: to.location,
+                    toSlot: to.slot,
+                    splitAmount,
+                  });
+                  return;
+                }
                 const res = transferTownArmy(
                   game,
                   openTown.id,
@@ -2553,6 +3237,10 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onSwapGarrisonVisitingHero={() => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'swap_town_heroes', townId: openTown.id });
+                  return;
+                }
                 const res = swapTownHeroes(game, openTown.id);
                 playSfxSafe(res.sfx ?? 'click');
                 bump();
@@ -2560,6 +3248,14 @@ export function App(): React.ReactElement {
               onBuySpellbook={() => {
                 const heroId = openTown.visitingHeroId ?? openTown.garrisonHeroId;
                 if (!heroId) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'buy_spellbook',
+                    townId: openTown.id,
+                    heroId,
+                  });
+                  return;
+                }
                 const res = buySpellbook(game, openTown.id, heroId);
                 playSfxSafe(res.sfx ?? 'spell_buff');
                 if (res.ok && res.learnedSpells && res.learnedSpells.length > 0) {
@@ -2572,34 +3268,73 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onTradeResource={(sell: ResourceType, buy: ResourceType, qty: number) => {
-                const res = tradeMarketResource(game, currentPlayer.id, sell, buy, qty);
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'trade_market',
+                    sell,
+                    buy,
+                    buyAmount: qty,
+                  });
+                  return;
+                }
+                const res = tradeMarketResource(game, viewerPlayer.id, sell, buy, qty);
                 playSfxSafe(res.sfx ?? 'pickup_resource');
                 showTownNotice(res.message);
                 bump();
               }}
               onHireHero={(templateId) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'hire_hero',
+                    townId: openTown.id,
+                    templateId,
+                  });
+                  return;
+                }
                 const res = hireHeroAtTavern(game, openTown.id, templateId);
                 playSfxSafe(res.sfx ?? (res.ok ? 'recruit_unit' : 'error'));
                 if (res.ok) {
-                  updateFogOfWar(game, currentPlayer.id);
+                  updateFogOfWar(game, viewerPlayer.id);
                 }
                 showTownNotice(res.message);
                 bump();
               }}
               onBuyWarMachine={(machine: WarMachineType) => {
                 if (!openTown.visitingHeroId) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'buy_war_machine',
+                    townId: openTown.id,
+                    heroId: openTown.visitingHeroId,
+                    machine,
+                  });
+                  return;
+                }
                 const res = buyWarMachine(game, openTown.id, openTown.visitingHeroId, machine);
                 playSfxSafe(res.sfx ?? 'build_structure');
                 showTownNotice(res.message);
                 bump();
               }}
               onBuildBoat={() => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'build_ship', townId: openTown.id });
+                  return;
+                }
                 const res = buildShip(game, openTown.id);
                 playSfxSafe(res.sfx ?? 'boat_sail');
                 showTownNotice(res.message);
                 bump();
               }}
               onTransformSkeletons={(location, slotIndex) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'transform_skeletons',
+                    townId: openTown.id,
+                    location,
+                    slotIndex,
+                  });
+                  return;
+                }
                 const res = transformSkeletons(game, openTown.id, location, slotIndex);
                 playSfxSafe(res.sfx ?? 'undead_hit');
                 showTownNotice(res.message);
@@ -2619,15 +3354,17 @@ export function App(): React.ReactElement {
           )}
 
           {/* 4. Fullscreen Tactical 15x11 Hex Combat Overlay */}
-          {combat && (
+          {displayCombat && (
             <CombatOverlay
-              combat={combat}
-              attackerHero={
-                combat.attackerHeroId ? game.heroes[combat.attackerHeroId] ?? null : null
-              }
-              defenderHero={
-                combat.defenderHeroId ? game.heroes[combat.defenderHeroId] ?? null : null
-              }
+              combat={displayCombat}
+              attackerHero={displayAttackerHero}
+              defenderHero={displayDefenderHero}
+              attackerPlayer={displayAttackerPlayer}
+              defenderPlayer={displayDefenderPlayer}
+              isPvP={isPvPCombat}
+              localAutoCombat={localCombatAuto}
+              turnTimerSeconds={combat?.phase === 'active' ? turnTimerRemaining : null}
+              waitingLabel={combatWaitingLabel}
               creaturesById={CREATURES}
               artifactsById={ARTIFACTS}
               spellsById={SPELLS}
@@ -2638,11 +3375,21 @@ export function App(): React.ReactElement {
               combatToast={combatToast}
               assets={assets}
               onWait={() => {
+                if (!combat) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'combat_action', action: { type: 'wait' } });
+                  return;
+                }
                 const res = performCombatAction(game, { type: 'wait' });
                 playSfxSafe(res.sfx ?? 'click');
                 bump();
               }}
               onDefend={() => {
+                if (!combat) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'combat_action', action: { type: 'defend' } });
+                  return;
+                }
                 const res = performCombatAction(game, { type: 'defend' });
                 playSfxSafe(res.sfx ?? 'click');
                 bump();
@@ -2657,21 +3404,57 @@ export function App(): React.ReactElement {
                 setCombatToast(null);
               }}
               onToggleAutoCombat={() => {
+                if (!combat) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'combat_action',
+                    action: { type: 'toggle_auto_combat' },
+                  });
+                  return;
+                }
                 performCombatAction(game, { type: 'toggle_auto_combat' });
                 playSfxSafe('click');
                 bump();
               }}
               onRetreat={() => {
+                if (!combat) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'combat_action', action: { type: 'retreat' } });
+                  return;
+                }
                 const res = performCombatAction(game, { type: 'retreat' });
                 playSfxSafe(res.sfx ?? 'combat_lose');
                 bump();
               }}
               onSurrender={() => {
+                if (!combat) return;
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({ type: 'combat_action', action: { type: 'surrender' } });
+                  return;
+                }
                 const res = performCombatAction(game, { type: 'surrender' });
                 playSfxSafe(res.sfx ?? 'combat_lose');
                 bump();
               }}
               onContinueAfterCombat={() => {
+                if (!combat) {
+                  setLatchedCombatSnapshot(null);
+                  setSelectedCombatSpellId(null);
+                  setCombatHoverPreview(null);
+                  setCombatToast(null);
+                  setSpellbookOpen(false);
+                  playSfxSafe('click');
+                  return;
+                }
+                if (isOnlineMode) {
+                  setSelectedCombatSpellId(null);
+                  setCombatHoverPreview(null);
+                  setCombatToast(null);
+                  setSpellbookOpen(false);
+                  setLatchedCombatSnapshot(null);
+                  dispatchOnlineCommand({ type: 'combat_continue' });
+                  return;
+                }
                 const { levelUpChoices } = completeCombatAndAwardXp(game);
                 setSelectedCombatSpellId(null);
                 setCombatHoverPreview(null);
@@ -2696,16 +3479,42 @@ export function App(): React.ReactElement {
               onEquipArtifact={(heroId, bpIdx, slot?: ArtifactSlot) => {
                 const artId = game.heroes[heroId]?.backpack[bpIdx];
                 if (!artId) return;
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({
+                    type: 'equip_artifact',
+                    heroId,
+                    artifactId: artId,
+                    slot,
+                  });
+                  return;
+                }
                 const res = equipArtifact(game, heroId, artId, slot);
                 playSfxSafe(res.sfx ?? 'click');
                 bump();
               }}
               onUnequipArtifact={(heroId, slot) => {
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({ type: 'unequip_artifact', heroId, slot });
+                  return;
+                }
                 const res = unequipArtifact(game, heroId, slot);
                 playSfxSafe(res.sfx ?? 'click');
                 bump();
               }}
               onSwapArmySlots={(heroId, fromSlot, toSlot) => {
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({
+                    type: 'swap_hero_army',
+                    heroId,
+                    fromSlot,
+                    toSlot,
+                    split: false,
+                  });
+                  return;
+                }
                 const h = game.heroes[heroId];
                 if (!h) return;
                 const res = swapArmySlots(h.army, fromSlot, h.army, toSlot);
@@ -2713,6 +3522,17 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onSplitArmySlot={(heroId, fromSlot, toSlot) => {
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({
+                    type: 'swap_hero_army',
+                    heroId,
+                    fromSlot,
+                    toSlot,
+                    split: true,
+                  });
+                  return;
+                }
                 const h = game.heroes[heroId];
                 if (!h) return;
                 const cnt = h.army[fromSlot]?.count ?? 0;
@@ -2728,6 +3548,11 @@ export function App(): React.ReactElement {
                 bump();
               }}
               onDismissArmySlot={(heroId, slotIndex) => {
+                if (isOnlineMode) {
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({ type: 'dismiss_hero_army', heroId, slotIndex });
+                  return;
+                }
                 const h = game.heroes[heroId];
                 if (!h) return;
                 const occupied = h.army.filter(Boolean).length;
@@ -2766,6 +3591,30 @@ export function App(): React.ReactElement {
                   const srcHero = game.heroes[fromHeroId];
                   const dstHero = game.heroes[toHeroId];
                   if (!srcHero || !dstHero) return;
+                  if (isOnlineMode) {
+                    if (!isLocalPlayerTurn) return;
+                    if (fromHeroId === toHeroId) {
+                      dispatchOnlineCommand({
+                        type: 'swap_hero_army',
+                        heroId: fromHeroId,
+                        fromSlot,
+                        toSlot,
+                        split: Boolean(split),
+                      });
+                    } else {
+                      const cnt = srcHero.army[fromSlot]?.count ?? 0;
+                      const splitAmount = split && cnt > 1 ? Math.floor(cnt / 2) : undefined;
+                      dispatchOnlineCommand({
+                        type: 'trade_hero_army',
+                        fromHeroId,
+                        fromSlot,
+                        toHeroId,
+                        toSlot,
+                        splitAmount,
+                      });
+                    }
+                    return;
+                  }
                   if (fromHeroId === toHeroId) {
                     const cnt = srcHero.army[fromSlot]?.count ?? 0;
                     const res =
@@ -2795,11 +3644,30 @@ export function App(): React.ReactElement {
                   bump();
                 }}
                 onTransferAllTroops={(fromHeroId, toHeroId) => {
+                  if (isOnlineMode) {
+                    if (!isLocalPlayerTurn) return;
+                    dispatchOnlineCommand({
+                      type: 'transfer_all_troops',
+                      fromHeroId,
+                      toHeroId,
+                    });
+                    return;
+                  }
                   const res = transferAllTroopsBetweenHeroes(game, fromHeroId, toHeroId);
                   playSfxSafe(res.sfx ?? 'click');
                   bump();
                 }}
                 onTransferArtifact={(fromHeroId, toHeroId, artifactId) => {
+                  if (isOnlineMode) {
+                    if (!isLocalPlayerTurn) return;
+                    dispatchOnlineCommand({
+                      type: 'transfer_hero_artifact',
+                      fromHeroId,
+                      toHeroId,
+                      artifactId,
+                    });
+                    return;
+                  }
                   const res = transferHeroArtifact(game, fromHeroId, toHeroId, artifactId);
                   playSfxSafe(res.sfx ?? 'click');
                   bump();
@@ -2826,14 +3694,16 @@ export function App(): React.ReactElement {
                         ? combat.defenderCastThisRound
                         : combat.attackerCastThisRound
                     )
-                  : game.turnPhase === 'player_turn' && !openTown
+                  : isLocalPlayerTurn && !openTown
               }
               disabledReason={
                 combat
                   ? 'You have already cast a spell this combat round.'
-                  : openTown
-                    ? 'Leave the town screen to cast adventure spells.'
-                    : undefined
+                  : !isLocalPlayerTurn
+                    ? 'Wait for your turn to cast adventure spells.'
+                    : openTown
+                      ? 'Leave the town screen to cast adventure spells.'
+                      : undefined
               }
               assets={assets}
               onCastSpell={handleCastSpellFromBook}
@@ -2845,10 +3715,10 @@ export function App(): React.ReactElement {
           )}
 
           {/* 7. Auxiliary Adventure & Prompt Modals */}
-          {kingdomOpen && currentPlayer && (
+          {kingdomOpen && viewerPlayer && (
             <KingdomOverviewModal
               state={game}
-              player={currentPlayer}
+              player={viewerPlayer}
               artifactsById={ARTIFACTS}
               assets={assets}
               onSelectHero={handleSelectHero}
@@ -2861,20 +3731,31 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {puzzleOpen && currentPlayer && (
+          {puzzleOpen && viewerPlayer && (
             <ObeliskPuzzleModal
               state={game}
-              player={currentPlayer}
+              player={viewerPlayer}
               onClose={() => setPuzzleOpen(false)}
             />
           )}
 
-          {townPortalOpen && currentPlayer && activeHero && (
+          {townPortalOpen && viewerPlayer && activeHero && (
             <TownPortalModal
-              towns={currentPlayer.townIds
+              towns={viewerPlayer.townIds
                 .map((id) => game.towns[id])
                 .filter((t): t is NonNullable<typeof t> => Boolean(t))}
               onSelectTown={(townId) => {
+                if (isOnlineMode) {
+                  setTownPortalOpen(false);
+                  if (!isLocalPlayerTurn) return;
+                  dispatchOnlineCommand({
+                    type: 'cast_adventure_spell',
+                    heroId: activeHero.id,
+                    spellId: 'town_portal',
+                    targetTownId: townId,
+                  });
+                  return;
+                }
                 const res = castAdventureSpell(game, activeHero.id, 'town_portal', {
                   targetTownId: townId,
                 });
@@ -2908,6 +3789,15 @@ export function App(): React.ReactElement {
                 onSelectSkill={(skillId: SecondarySkillId) => {
                   const current = pendingLevelUpQueue[0];
                   if (!current) return;
+                  if (isOnlineMode) {
+                    dispatchOnlineCommand({
+                      type: 'resolve_level_up',
+                      heroId: current.heroId,
+                      skillId,
+                    });
+                    setPendingLevelUpQueue((prev) => prev.slice(1));
+                    return;
+                  }
                   const res = resolveLevelUp(game, current.heroId, skillId);
                   playSfxSafe(res.sfx ?? 'level_up');
                   setPendingLevelUpQueue((prev) => {
@@ -2937,6 +3827,16 @@ export function App(): React.ReactElement {
               goldAmount={activePrompt.goldAmount}
               xpAmount={activePrompt.xpAmount}
               onChoose={(choice) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'resolve_chest',
+                    heroId: activePrompt.heroId,
+                    objectId: activePrompt.objectId,
+                    choice,
+                  });
+                  setActivePrompt(null);
+                  return;
+                }
                 const res = resolveChestChoice(
                   game,
                   activePrompt.heroId,
@@ -2955,15 +3855,25 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {activePrompt?.kind === 'diplomacy_join' && currentPlayer && (
+          {activePrompt?.kind === 'diplomacy_join' && viewerPlayer && (
             <DiplomacyModal
               creature={CREATURES[activePrompt.creatureId] ?? null}
               creatureId={activePrompt.creatureId}
               count={activePrompt.count}
               costGold={activePrompt.costGold}
-              playerGold={currentPlayer.resources.gold}
+              playerGold={viewerPlayer.resources.gold}
               assets={assets}
               onDecide={(accept) => {
+                if (isOnlineMode) {
+                  dispatchOnlineCommand({
+                    type: 'resolve_diplomacy',
+                    heroId: activePrompt.heroId,
+                    objectId: activePrompt.objectId,
+                    accept,
+                  });
+                  setActivePrompt(null);
+                  return;
+                }
                 const res = resolveDiplomacyChoice(
                   game,
                   activePrompt.heroId,
@@ -2988,25 +3898,75 @@ export function App(): React.ReactElement {
             />
           )}
 
-          {/* Hotseat Turn Handoff Privacy Overlay */}
-          {game.turnPhase === 'hotseat_handoff' && currentPlayer && !game.victory && (
-            <HotseatHandoffModal
-              player={currentPlayer}
-              date={game.date}
-              onBeginTurn={() => {
-                confirmHotseatHandoff(game);
-                playSfxSafe('new_day');
-                const h = game.activeHeroId ? game.heroes[game.activeHeroId] : null;
-                if (h) {
-                  setCurrentLayer(h.coord.layer);
-                  adventureControllerRef.current?.setLayer(h.coord.layer);
-                  adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, true);
-                }
-                checkPendingLevelUps(game);
-                bump();
-              }}
-            />
-          )}
+          {/* Hotseat AI Turn Privacy Curtain (opaque backdrop conceals human players' maps) */}
+          {isHotseatMode &&
+            game.turnPhase === 'ai_turn' &&
+            !combat &&
+            !defendHandoff &&
+            currentPlayer && (
+              <AiPrivacyCurtain
+                player={currentPlayer}
+                actionText={aiTurnStatus?.actionText}
+              />
+            )}
+
+          {/* Hotseat Turn / Combat Defense Handoff Privacy Overlay */}
+          {defendHandoff &&
+            (() => {
+              const defPlayer = game.players.find((p) => p.id === defendHandoff.playerId);
+              if (!defPlayer) return null;
+              return (
+                <HotseatHandoffModal
+                  player={defPlayer}
+                  date={game.date}
+                  reason="defend_combat"
+                  attackerLabel={defendHandoff.attackerLabel}
+                  showTeamBadge={hasAlliedTeams}
+                  onBeginTurn={() => {
+                    setDefendHandoff(null);
+                    playSfxSafe('combat_start');
+                  }}
+                />
+              );
+            })()}
+
+          {!defendHandoff &&
+            game.turnPhase === 'hotseat_handoff' &&
+            currentPlayer &&
+            !game.victory && (
+              <HotseatHandoffModal
+                player={currentPlayer}
+                date={game.date}
+                showTeamBadge={hasAlliedTeams}
+                onBeginTurn={() => {
+                  confirmHotseatHandoff(game);
+                  playSfxSafe('new_day');
+                  const h = game.activeHeroId ? game.heroes[game.activeHeroId] : null;
+                  if (h) {
+                    setCurrentLayer(h.coord.layer);
+                    adventureControllerRef.current?.setLayer(h.coord.layer);
+                    adventureControllerRef.current?.centerOnTile(h.coord.x, h.coord.y, true);
+                  } else if (currentPlayer.townIds.length > 0) {
+                    const t = game.towns[currentPlayer.townIds[0]];
+                    if (t) {
+                      setCurrentLayer(t.coord.layer);
+                      adventureControllerRef.current?.setLayer(t.coord.layer);
+                      adventureControllerRef.current?.centerOnTile(t.coord.x, t.coord.y, true);
+                    }
+                  }
+                  const queued = pendingOvernightByPlayerRef.current[currentPlayer.id];
+                  if (queued && queued.length > 0) {
+                    pendingOvernightByPlayerRef.current[currentPlayer.id] = [];
+                    showOvernightReport({
+                      dayLabel: `M${game.date.month} · W${game.date.week} · D${game.date.day}`,
+                      items: queued.slice(-6),
+                    });
+                  }
+                  checkPendingLevelUps(game);
+                  bump();
+                }}
+              />
+            )}
 
           {/* Victory / Defeat Celebration Modal */}
           {game.victory && !hofOpen && (
@@ -3034,11 +3994,71 @@ export function App(): React.ReactElement {
             />
           )}
 
+          {/* In-Match Online Chat Drawer */}
+          {isOnlineMode && chatDrawerOpen && (
+            <MatchChatDrawer
+              messages={onlineChatMessages}
+              onSend={(text) => onlineSessionRef.current?.sendChat(text)}
+              onClose={() => setChatDrawerOpen(false)}
+            />
+          )}
+
+          {/* Online Disconnect / Seat Reservation Overlays */}
+          {isOnlineMode && onlineRole === 'guest' && !onlineConnected && onlineLobby && (
+            <OnlineDisconnectOverlay
+              role="guest"
+              roomCode={onlineLobby.roomCode}
+              onRetryReconnect={() => onlineSessionRef.current?.attemptReconnect()}
+              onLeaveMatch={handleReturnToMenu}
+            />
+          )}
+
+          {isOnlineMode &&
+            onlineRole === 'host' &&
+            onlineDisconnectedPlayerIds.length > 0 &&
+            onlineLobby &&
+            (() => {
+              const isBlocking = Boolean(
+                currentPlayer && onlineDisconnectedPlayerIds.includes(currentPlayer.id),
+              );
+              const blockedId = isBlocking
+                ? currentPlayer!.id
+                : onlineDisconnectedPlayerIds[0];
+              const blockedPlayer = game.players.find((p) => p.id === blockedId);
+              return (
+                <OnlineDisconnectOverlay
+                  role="host"
+                  roomCode={onlineLobby.roomCode}
+                  disconnectedPlayerName={blockedPlayer?.name ?? 'A player'}
+                  isBlockingTurn={isBlocking}
+                  onHandSeatToAi={() => {
+                    onlineSessionRef.current?.handSeatToAi(blockedId);
+                    bump();
+                  }}
+                  onSaveAndExit={() => {
+                    void (async () => {
+                      await handleSaveSlot(`Online Save ${onlineLobby.roomCode}`);
+                      handleReturnToMenu();
+                    })();
+                  }}
+                />
+              );
+            })()}
+
           {/* Pause Menu Modal */}
           {pauseOpen && (
             <PauseMenuModal
               audioSettings={audioSettings}
               showGrid={showAdventureGrid}
+              onlineInfo={
+                isOnlineMode && onlineLobby
+                  ? {
+                      role: onlineRole === 'host' ? 'host' : 'guest',
+                      roomCode: onlineLobby.roomCode,
+                    }
+                  : null
+              }
+              canLoad={!isOnlineMode}
               onToggleGrid={toggleAdventureGrid}
               onUpdateAudio={handleUpdateAudio}
               onResume={() => {
@@ -3069,12 +4089,82 @@ export function App(): React.ReactElement {
         </>
       )}
 
+      {/* Online Multiplayer Lobby Modal (accessible from Start Screen or ?join=CODE link) */}
+      {onlineLobbyOpen && !game && (
+        <OnlineLobbyModal
+          initialJoinCode={initialJoinCode}
+          lobby={onlineLobby}
+          role={onlineRole}
+          localPlayerId={onlineLocalPlayerId}
+          connected={onlineConnected}
+          statusError={onlineStatusError}
+          statusNotice={onlineStatusNotice}
+          chatMessages={onlineChatMessages}
+          saveSlots={saveSlots}
+          assets={assets}
+          onCreateRoom={async (opts) => {
+            const loaded = opts.rehostSlotId
+              ? await loadGameFromSlot(opts.rehostSlotId)
+              : null;
+            await ensureOnlineSession().createRoom({
+              hostDisplayName: opts.hostDisplayName,
+              serverConfig: opts.serverConfig,
+              mapTemplate: opts.mapTemplate,
+              rehostSave: loaded ?? undefined,
+            });
+          }}
+          onJoinRoom={async (roomCode, displayName, serverConfig) => {
+            await ensureOnlineSession().joinRoom(roomCode, displayName, serverConfig);
+          }}
+          onLoadRehostSave={async (slotId) => {
+            const loaded = await loadGameFromSlot(slotId);
+            if (loaded) ensureOnlineSession().loadRehostSave(loaded);
+          }}
+          onClearRehostSave={() => ensureOnlineSession().clearRehostSave()}
+          onUpdateHostSettings={(patch) => ensureOnlineSession().updateHostLobbySettings(patch)}
+          onSetHostPlayerCount={(count) => ensureOnlineSession().setHostPlayerCount(count)}
+          onUpdateHostSlot={(slotIndex, patch) =>
+            ensureOnlineSession().updateHostSlot(slotIndex, patch)
+          }
+          onFillOpenWithAi={() => ensureOnlineSession().fillOpenSeatsWithAi()}
+          onKickGuest={(slotIndex) => ensureOnlineSession().kickGuest(slotIndex)}
+          onClaimSeat={(slotIndex) => ensureOnlineSession().claimSeat(slotIndex)}
+          onUpdateMySlot={(patch) => ensureOnlineSession().updateMySlot(patch)}
+          onSetReady={(ready) => ensureOnlineSession().setReady(ready)}
+          onSendChat={(text) => ensureOnlineSession().sendChat(text)}
+          onLaunchMatch={() => {
+            const res = ensureOnlineSession().launchGame();
+            if (!res.ok && res.error) {
+              setOnlineStatusError(res.error);
+            }
+          }}
+          onClose={() => {
+            playSfxSafe('click');
+            if (onlineRole === 'host') {
+              onlineSessionRef.current?.closeRoomAsHost('Host closed lobby.');
+            } else {
+              onlineSessionRef.current?.destroy();
+            }
+            setOnlineLobby(null);
+            setOnlineRole('none');
+            setOnlineLocalPlayerId(null);
+            setOnlineConnected(false);
+            setOnlineStatusError(null);
+            setOnlineStatusNotice(null);
+            setOnlineChatMessages([]);
+            setMultiplayerMode('single');
+            setInitialJoinCode(null);
+            setOnlineLobbyOpen(false);
+          }}
+        />
+      )}
+
       {/* Global Save / Load Modal (Accessible from Start Screen or Pause Menu) */}
       {saveLoadMode && (
         <SaveLoadModal
           mode={saveLoadMode}
           slots={saveSlots}
-          canSave={Boolean(game)}
+          canSave={Boolean(game) && onlineRole !== 'guest'}
           onSaveSlot={(name) => void handleSaveSlot(name)}
           onLoadSlot={(id) => void handleLoadSlot(id)}
           onDeleteSlot={(id) => void handleDeleteSlot(id)}

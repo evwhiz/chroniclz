@@ -55,14 +55,31 @@ export interface AiTurnSummary {
 
 export type AiTurnResult = AiTurnSummary;
 
-function isCoordVisibleToAnyHuman(state: GameState, coord: MapCoord): boolean {
+function getAllLivingHumanPlayerIds(state: GameState): string[] {
+  return state.players
+    .filter((p) => p.type === 'human' && !p.eliminated)
+    .map((p) => p.id);
+}
+
+function getVisibleHumanPlayerIds(state: GameState, coord: MapCoord): string[] {
+  const ids: string[] = [];
   for (const p of state.players) {
     if (p.type !== 'human' || p.eliminated) continue;
     if (getFogAt(p.visibility, state.map.width, coord) >= 1) {
-      return true;
+      ids.push(p.id);
     }
   }
-  return false;
+  return ids;
+}
+
+function getVisibleHumanPlayerIdsForPath(state: GameState, path: MapCoord[]): string[] {
+  const set = new Set<string>();
+  for (const coord of path) {
+    for (const id of getVisibleHumanPlayerIds(state, coord)) {
+      set.add(id);
+    }
+  }
+  return Array.from(set);
 }
 
 const MAP_SIZE_HERO_CAP: Record<MapSizeId, number> = {
@@ -135,13 +152,15 @@ function runAiTownManagement(
     if (canBuildStructure(state, town.id, 'grail_building').ok) {
       if (buildStructure(state, town.id, 'grail_building').ok) {
         summary.buildingsConstructed++;
+        const allHumans = getAllLivingHumanPlayerIds(state);
         summary.steps.push({
           kind: 'build',
           playerId: player.id,
           coord: { ...town.coord },
           layer: town.coord.layer,
           summary: `${player.name} constructed the Grail Monument in ${town.name}!`,
-          visibleToHuman: true,
+          visibleToHuman: allHumans.length > 0,
+          visibleToPlayerIds: allHumans,
         });
         continue;
       }
@@ -152,13 +171,15 @@ function runAiTownManagement(
         if (canBuildStructure(state, town.id, bId).ok) {
           if (buildStructure(state, town.id, bId).ok) {
             summary.buildingsConstructed++;
+            const viewers = getVisibleHumanPlayerIds(state, town.coord);
             summary.steps.push({
               kind: 'build',
               playerId: player.id,
               coord: { ...town.coord },
               layer: town.coord.layer,
               summary: `${player.name} expanded ${town.name}.`,
-              visibleToHuman: isCoordVisibleToAnyHuman(state, town.coord),
+              visibleToHuman: viewers.length > 0,
+              visibleToPlayerIds: viewers,
             });
             break;
           }
@@ -238,6 +259,7 @@ function runAiTownManagement(
           summary.heroesHired++;
           const hiredHeroId = player.heroIds[player.heroIds.length - 1];
           const hiredHero = hiredHeroId ? state.heroes[hiredHeroId] : undefined;
+          const viewers = getVisibleHumanPlayerIds(state, town.coord);
           summary.steps.push({
             kind: 'hire',
             playerId: player.id,
@@ -246,7 +268,8 @@ function runAiTownManagement(
             coord: { ...town.coord },
             layer: town.coord.layer,
             summary: `${player.name} hired ${hiredHero?.name ?? 'a hero'} at ${town.name}.`,
-            visibleToHuman: isCoordVisibleToAnyHuman(state, town.coord),
+            visibleToHuman: viewers.length > 0,
+            visibleToPlayerIds: viewers,
           });
           break;
         }
@@ -585,7 +608,7 @@ export function runAiTurn(
               : [];
 
         if (traversed.length >= 2) {
-          const visible = traversed.some((c) => isCoordVisibleToAnyHuman(state, c));
+          const viewers = getVisibleHumanPlayerIdsForPath(state, traversed);
           summary.steps.push({
             kind: 'move',
             playerId: player.id,
@@ -595,7 +618,8 @@ export function runAiTurn(
             coord: { ...traversed[traversed.length - 1] },
             layer: traversed[traversed.length - 1].layer,
             summary: `${hero.name} marched across the realm.`,
-            visibleToHuman: visible,
+            visibleToHuman: viewers.length > 0,
+            visibleToPlayerIds: viewers,
           });
         }
 
@@ -604,6 +628,7 @@ export function runAiTurn(
           if (!minesBefore.has(mineId)) {
             const mineObj = state.map.objects[mineId];
             if (mineObj) {
+              const viewers = getVisibleHumanPlayerIds(state, mineObj.coord);
               summary.steps.push({
                 kind: 'capture_mine',
                 playerId: player.id,
@@ -612,7 +637,8 @@ export function runAiTurn(
                 coord: { ...mineObj.coord },
                 layer: mineObj.coord.layer,
                 summary: `${hero.name} captured ${mineObj.name}!`,
-                visibleToHuman: isCoordVisibleToAnyHuman(state, mineObj.coord),
+                visibleToHuman: viewers.length > 0,
+                visibleToPlayerIds: viewers,
               });
             }
           }
@@ -623,6 +649,7 @@ export function runAiTurn(
           if (!townsBefore.has(townId)) {
             const t = state.towns[townId];
             if (t) {
+              const allHumans = getAllLivingHumanPlayerIds(state);
               summary.steps.push({
                 kind: 'capture_town',
                 playerId: player.id,
@@ -631,7 +658,8 @@ export function runAiTurn(
                 coord: { ...t.coord },
                 layer: t.coord.layer,
                 summary: `${hero.name} captured ${t.name}!`,
-                visibleToHuman: true,
+                visibleToHuman: allHumans.length > 0,
+                visibleToPlayerIds: allHumans,
               });
             }
           }
@@ -645,6 +673,13 @@ export function runAiTurn(
           if (defPlayer?.type === 'human') {
             // Pause AI turn immediately so the human player defends interactively!
             summary.pausedForHumanCombat = true;
+            const viewerSet = new Set<string>(getVisibleHumanPlayerIds(state, cand.coord));
+            viewerSet.add(defPlayer.id);
+            for (const p of state.players) {
+              if (p.type === 'human' && !p.eliminated && isPlayerAllied(state, p.id, defPlayer.id)) {
+                viewerSet.add(p.id);
+              }
+            }
             summary.steps.push({
               kind: 'combat_human',
               playerId: player.id,
@@ -654,12 +689,14 @@ export function runAiTurn(
               layer: cand.coord.layer,
               summary: `${hero.name} attacked ${defPlayer.name}!`,
               visibleToHuman: true,
+              visibleToPlayerIds: Array.from(viewerSet),
             });
             return summary;
           }
           const finish = resolveActiveCombatAutomatically(state);
           if (finish?.capturedTownId && state.towns[finish.capturedTownId]) {
             const ct = state.towns[finish.capturedTownId];
+            const allHumans = getAllLivingHumanPlayerIds(state);
             summary.steps.push({
               kind: 'capture_town',
               playerId: player.id,
@@ -668,7 +705,8 @@ export function runAiTurn(
               coord: { ...ct.coord },
               layer: ct.coord.layer,
               summary: `${hero.name} conquered ${ct.name}!`,
-              visibleToHuman: true,
+              visibleToHuman: allHumans.length > 0,
+              visibleToPlayerIds: allHumans,
             });
           }
         }

@@ -1194,6 +1194,9 @@ export interface CombatState {
   obstacles: CombatObstacle[];
   siege: SiegeState | null;
   autoCombat: boolean;
+  /** Per-side auto-combat overrides for live PvP battles. */
+  attackerAutoCombat?: boolean;
+  defenderAutoCombat?: boolean;
   log: CombatLogEntry[];
   outcome: CombatOutcome | null;
   surrenderCost?: number;
@@ -1219,6 +1222,8 @@ export interface CombatAction {
   attackFromHex?: HexCoord;
   targetUnitId?: string;
   spellId?: SpellId;
+  /** Side issuing toggle_auto_combat in PvP battles. */
+  actorSide?: CombatSide;
 }
 
 // -----------------------------------------------------------------------------
@@ -1277,6 +1282,8 @@ export interface NewGameConfig {
   difficulty: DifficultyId;
   resourceScarcity: ResourceScarcityId;
   grailVictoryEnabled: boolean;
+  /** Optional per-turn timer in seconds (0 or undefined = unlimited). */
+  turnTimerSeconds?: number;
   players: NewGamePlayerConfig[];
 }
 
@@ -1332,6 +1339,8 @@ export interface AiTurnStep {
   layer?: MapLayer;
   summary: string;
   visibleToHuman: boolean;
+  /** Exact non-eliminated human player IDs allowed to see this step. */
+  visibleToPlayerIds?: string[];
 }
 
 export interface GameState {
@@ -1359,6 +1368,16 @@ export interface GameState {
   rngState: number;
 }
 
+export interface SaveSlotPlayerSummary {
+  id: string;
+  name: string;
+  color: PlayerColor;
+  faction: FactionId;
+  type: PlayerType;
+  team: number;
+  eliminated: boolean;
+}
+
 export interface SaveSlotMeta {
   id: string;
   name: string;
@@ -1372,6 +1391,8 @@ export interface SaveSlotMeta {
   currentPlayerFaction: FactionId;
   currentPlayerColor: PlayerColor;
   isAutoSave?: boolean;
+  humanPlayerCount?: number;
+  playerSummaries?: SaveSlotPlayerSummary[];
 }
 
 export interface SerializedGameState {
@@ -1477,3 +1498,161 @@ export interface AudioController {
   isUnlocked(): boolean;
   dispose(): void;
 }
+
+// -----------------------------------------------------------------------------
+// 11. Multiplayer Contracts (Hotseat + Online WebRTC P2P / Local Broadcast)
+// -----------------------------------------------------------------------------
+
+export type MultiplayerMode = 'single' | 'hotseat' | 'online_host' | 'online_guest';
+
+export interface OnlinePeerServerConfig {
+  host: string;
+  port: number;
+  path: string;
+  key: string;
+  secure: boolean;
+  localMode?: boolean;
+}
+
+export interface OnlineLobbySlot {
+  slotIndex: number;
+  playerId: string;
+  kind: 'host' | 'open' | 'human_joined' | 'ai';
+  peerId: string | null;
+  guestName: string | null;
+  name: string;
+  nameCustomized?: boolean;
+  color: PlayerColor;
+  faction: FactionId;
+  team: number;
+  startingHeroTemplateId?: string;
+  ready: boolean;
+  connected: boolean;
+}
+
+export interface OnlineLobbyState {
+  roomCode: string;
+  mode: 'new_game' | 'rehost_save';
+  savedSlotId?: string;
+  savedSlotName?: string;
+  savedDateLabel?: string;
+  mapTemplate: MapTemplateId;
+  mapSize: MapSizeId;
+  hasUnderground: boolean;
+  seed: number;
+  difficulty: DifficultyId;
+  resourceScarcity: ResourceScarcityId;
+  grailVictoryEnabled: boolean;
+  turnTimerSeconds: number;
+  slots: OnlineLobbySlot[];
+  status: 'lobby' | 'in_game' | 'closed';
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderColor?: PlayerColor;
+  text: string;
+  timestamp: number;
+  system?: boolean;
+}
+
+export interface RemoteCombatSummary {
+  attackerName: string;
+  attackerColor: PlayerColor;
+  defenderName: string;
+  defenderColor?: PlayerColor;
+  isPvP: boolean;
+  round: number;
+  isSiege: boolean;
+  locationName?: string;
+}
+
+export interface AdventureAnimEvent {
+  kind: 'hero_move' | 'floating_text' | 'spell_cast';
+  heroId?: string;
+  path?: MapCoord[];
+  coord?: MapCoord;
+  text?: string;
+  colorHex?: string;
+  sfx?: SfxId;
+  visibleToPlayerIds: string[];
+}
+
+export interface CombatVisualEvent {
+  kind: 'attack' | 'spell' | 'damage' | 'sfx';
+  attackerUnitId?: string;
+  targetUnitId?: string;
+  spellId?: SpellId;
+  hexes?: HexCoord[];
+  side?: CombatSide;
+  damage?: number;
+  kills?: number;
+  isCritical?: boolean;
+  sfx?: SfxId;
+}
+
+export type MultiplayerCommand =
+  | { type: 'move_hero'; heroId: string; path: MapCoord[] }
+  | { type: 'interact_tile'; heroId: string }
+  | { type: 'dig_grail'; heroId: string }
+  | {
+      type: 'cast_adventure_spell';
+      heroId: string;
+      spellId: SpellId;
+      targetCoord?: MapCoord;
+      targetTownId?: string;
+    }
+  | { type: 'resolve_chest'; heroId: string; objectId: string; choice: 'gold' | 'xp' }
+  | { type: 'resolve_diplomacy'; heroId: string; objectId: string; accept: boolean }
+  | { type: 'resolve_level_up'; heroId: string; skillId: SecondarySkillId }
+  | { type: 'end_turn' }
+  | { type: 'build_structure'; townId: string; buildingId: BuildingId }
+  | { type: 'recruit_creature'; townId: string; creatureId: CreatureId; count: number }
+  | { type: 'recruit_all'; townId: string }
+  | {
+      type: 'upgrade_town_slot';
+      townId: string;
+      location: 'garrison' | 'visiting';
+      slotIndex: number;
+    }
+  | {
+      type: 'transfer_town_army';
+      townId: string;
+      fromLocation: 'garrison' | 'visiting';
+      fromSlot: number;
+      toLocation: 'garrison' | 'visiting';
+      toSlot: number;
+      splitAmount?: number;
+    }
+  | { type: 'swap_town_heroes'; townId: string }
+  | { type: 'buy_spellbook'; townId: string; heroId: string }
+  | { type: 'trade_market'; sell: ResourceType; buy: ResourceType; buyAmount: number }
+  | { type: 'hire_hero'; townId: string; templateId: string }
+  | { type: 'buy_war_machine'; townId: string; heroId: string; machine: WarMachineType }
+  | { type: 'build_ship'; townId: string }
+  | {
+      type: 'transform_skeletons';
+      townId: string;
+      location: 'garrison' | 'visiting';
+      slotIndex: number;
+    }
+  | { type: 'equip_artifact'; heroId: string; artifactId: ArtifactId; slot?: ArtifactSlot }
+  | { type: 'unequip_artifact'; heroId: string; slot: ArtifactSlot }
+  | { type: 'swap_hero_army'; heroId: string; fromSlot: number; toSlot: number; split?: boolean }
+  | { type: 'dismiss_hero_army'; heroId: string; slotIndex: number }
+  | { type: 'initiate_exchange'; heroAId: string; heroBId: string }
+  | {
+      type: 'trade_hero_army';
+      fromHeroId: string;
+      fromSlot: number;
+      toHeroId: string;
+      toSlot: number;
+      splitAmount?: number;
+    }
+  | { type: 'transfer_all_troops'; fromHeroId: string; toHeroId: string }
+  | { type: 'transfer_hero_artifact'; fromHeroId: string; toHeroId: string; artifactId: ArtifactId }
+  | { type: 'combat_action'; action: CombatAction }
+  | { type: 'combat_continue' };
+
