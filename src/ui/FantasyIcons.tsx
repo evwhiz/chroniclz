@@ -4,6 +4,7 @@ export interface FantasyIconProps {
   size?: number | string;
   color?: string;
   fill?: string;
+  opacity?: number | string;
   className?: string;
   style?: React.CSSProperties;
   strokeWidth?: number;
@@ -23,6 +24,7 @@ interface FrameProps extends FantasyIconProps {
 
 const IconSvg: React.FC<FrameProps> = ({
   size = 16,
+  opacity,
   className,
   style,
   viewBox = '0 0 24 24',
@@ -33,6 +35,7 @@ const IconSvg: React.FC<FrameProps> = ({
     height={size}
     viewBox={viewBox}
     fill="none"
+    opacity={opacity}
     xmlns="http://www.w3.org/2000/svg"
     className={className}
     aria-hidden="true"
