@@ -8,6 +8,7 @@ import {
   DIFFICULTY_CONFIGS,
   FACTIONS,
   FACTION_CREATURE_IDS,
+  FACTION_META,
   GAME_SCHEMA_VERSION,
   RESOURCE_SCARCITY_CONFIGS,
   WEEKS_PER_MONTH,
@@ -230,6 +231,12 @@ export function createNewGame(config: NewGameConfig): GameState {
     if (tplId) {
       state.heroPoolTemplateIds = state.heroPoolTemplateIds.filter((id) => id !== tplId);
       const hero = spawnHeroFromTemplate(state, tplId, player.id, spawnCoord);
+      if (
+        !pCfg.startingHeroTemplateId &&
+        (!player.name.trim() || player.name.trim() === FACTION_META[player.faction].subtitle)
+      ) {
+        player.name = hero.name;
+      }
       if (startingTown) {
         startingTown.visitingHeroId = hero.id;
         hero.visitingTownId = startingTown.id;
@@ -540,7 +547,11 @@ export function advanceDay(state: GameState): DayAdvanceReport {
 // Turn Rotation & Hotseat Handoff
 // -----------------------------------------------------------------------------
 
-export function endTurn(state: GameState): EndTurnResult {
+export interface EndTurnOptions {
+  skipHotseatHandoff?: boolean;
+}
+
+export function endTurn(state: GameState, options?: EndTurnOptions): EndTurnResult {
   const existingVictory = evaluateVictory(state);
   if (existingVictory) {
     return {
@@ -602,7 +613,12 @@ export function endTurn(state: GameState): EndTurnResult {
   const humanCount = state.players.filter((p) => p.type === 'human' && !p.eliminated).length;
   if (nextPlayer.type === 'ai') {
     state.turnPhase = 'ai_turn';
-  } else if (humanCount > 1 && prevPlayer && prevPlayer.id !== nextPlayer.id) {
+  } else if (
+    !options?.skipHotseatHandoff &&
+    humanCount > 1 &&
+    prevPlayer &&
+    prevPlayer.id !== nextPlayer.id
+  ) {
     // Clean Hotseat handoff screen between distinct human players
     state.turnPhase = 'hotseat_handoff';
   } else {

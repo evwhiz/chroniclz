@@ -23,6 +23,7 @@ import {
 import {
   ARTIFACT_SLOTS,
   FACTION_META,
+  PLAYER_COLOR_HEX,
   getXpForLevel,
   type ArmySlot,
   type ArtifactDefinition,
@@ -34,6 +35,7 @@ import {
   type CreatureId,
   type HeroState,
   type PartialResourceBundle,
+  type PlayerState,
   type SpellDefinition,
   type SpellId,
 } from '../core';
@@ -52,6 +54,7 @@ import {
   RichTooltip,
   type CombatAttackPreviewData,
 } from './RichTooltip';
+import { TurnTimerPill } from './MultiplayerHud';
 
 export interface CombatHoverPreviewState {
   screenX: number;
@@ -160,6 +163,12 @@ export interface CombatOverlayProps {
   combat: CombatState;
   attackerHero: HeroState | null;
   defenderHero: HeroState | null;
+  attackerPlayer?: PlayerState | null;
+  defenderPlayer?: PlayerState | null;
+  isPvP?: boolean;
+  localAutoCombat?: boolean;
+  turnTimerSeconds?: number | null;
+  waitingLabel?: string | null;
   creaturesById: Record<CreatureId, CreatureDefinition>;
   artifactsById: Record<ArtifactId, ArtifactDefinition>;
   spellsById: Record<SpellId, SpellDefinition>;
@@ -183,6 +192,12 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   combat,
   attackerHero,
   defenderHero,
+  attackerPlayer,
+  defenderPlayer,
+  isPvP = false,
+  localAutoCombat,
+  turnTimerSeconds = null,
+  waitingLabel = null,
   creaturesById,
   artifactsById,
   spellsById,
@@ -211,8 +226,9 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
     .filter((u): u is NonNullable<typeof u> => Boolean(u && u.count > 0));
 
   const activeSpell = selectedSpellId ? spellsById[selectedSpellId] : null;
+  const effectiveAuto = localAutoCombat ?? combat.autoCombat;
   const canAct =
-    isHumanTurn && combat.phase === 'active' && !combat.autoCombat && Boolean(activeUnit);
+    isHumanTurn && combat.phase === 'active' && !effectiveAuto && Boolean(activeUnit);
   const canWait = canAct && Boolean(activeUnit && !activeUnit.hasWaitedThisRound);
   const activeSide = activeUnit?.side ?? 'attacker';
   const activeSideHero = activeSide === 'attacker' ? attackerHero : defenderHero;
@@ -231,9 +247,9 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   );
 
   const spellDisabledTooltip = !canAct
-    ? combat.autoCombat
+    ? effectiveAuto
       ? 'Disable Auto-Combat (Q) to cast spells manually.'
-      : 'Wait for your unit’s turn to cast a spell.'
+      : waitingLabel ?? 'Wait for your unit’s turn to cast a spell.'
     : !activeSideHero
       ? 'No hero is commanding this side.'
       : !activeSideHero.hasSpellbook
@@ -241,6 +257,13 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         : alreadyCastThisRound
           ? 'You have already cast a spell this combat round (1 spell per round).'
           : 'Open Hero Spellbook to cast a Combat Spell (Hotkey: C).';
+
+  const attackerAccent = attackerPlayer
+    ? PLAYER_COLOR_HEX[attackerPlayer.color].primary
+    : '#3b82f6';
+  const defenderAccent = defenderPlayer
+    ? PLAYER_COLOR_HEX[defenderPlayer.color].primary
+    : '#ef4444';
 
   const intactWalls = combat.siege
     ? Object.values(combat.siege.walls).filter((w) => w.state !== 'destroyed').length
@@ -269,7 +292,12 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             alignItems: 'center',
             gap: 10,
             minWidth: 225,
-            borderColor: 'rgba(59, 130, 246, 0.55)',
+            borderColor: activeSide === 'attacker' && combat.phase === 'active'
+              ? attackerAccent
+              : `${attackerAccent}88`,
+            boxShadow: activeSide === 'attacker' && combat.phase === 'active'
+              ? `0 0 18px ${attackerAccent}55`
+              : undefined,
           }}
         >
           <SafePortraitImg
@@ -373,7 +401,26 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 {aliveTowers} Towers
               </span>
             )}
+            {turnTimerSeconds !== null && combat.phase === 'active' && (
+              <TurnTimerPill secondsRemaining={turnTimerSeconds} />
+            )}
           </div>
+
+          {isPvP && combat.phase === 'active' && (
+            <div
+              className="hud-glass-strong"
+              style={{
+                padding: '4px 12px',
+                borderRadius: 999,
+                fontSize: '0.72rem',
+                borderColor: activeSide === 'attacker' ? attackerAccent : defenderAccent,
+                color: waitingLabel ? 'var(--text-secondary)' : 'var(--gold-bright)',
+              }}
+            >
+              {waitingLabel ??
+                `${(activeSide === 'attacker' ? attackerPlayer : defenderPlayer)?.name ?? (activeSide === 'attacker' ? 'Attacker' : 'Defender')} to act`}
+            </div>
+          )}
 
           {activeSpell && (
             <div
@@ -434,7 +481,12 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             alignItems: 'center',
             gap: 10,
             minWidth: 225,
-            borderColor: 'rgba(239, 68, 68, 0.55)',
+            borderColor: activeSide === 'defender' && combat.phase === 'active'
+              ? defenderAccent
+              : `${defenderAccent}88`,
+            boxShadow: activeSide === 'defender' && combat.phase === 'active'
+              ? `0 0 18px ${defenderAccent}55`
+              : undefined,
             flexDirection: 'row-reverse',
             textAlign: 'right',
           }}
@@ -762,7 +814,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
           <RichTooltip content="Toggle tactical Auto-Combat AI control (Hotkey: Q)">
             <button
               type="button"
-              className={`hud-icon-btn ${combat.autoCombat ? 'active' : ''}`}
+              className={`hud-icon-btn ${effectiveAuto ? 'active' : ''}`}
               disabled={combat.phase !== 'active'}
               onClick={onToggleAutoCombat}
             >

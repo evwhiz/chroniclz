@@ -9,3 +9,4 @@ export * from './combatEngine';
 export * from './adventureActions';
 export * from './gameEngine';
 export * from './aiEngine';
+export * from './multiplayerEngine';

@@ -1,4 +1,27 @@
-export { StartScreen, type StartScreenProps } from './StartScreen';
+export {
+  StartScreen,
+  HeroGalleryInspector,
+  type StartScreenProps,
+  type HeroGalleryInspectorProps,
+} from './StartScreen';
+export {
+  OnlineLobbyModal,
+  type OnlineLobbyModalProps,
+} from './OnlineLobbyModal';
+export {
+  TurnTimerPill,
+  OnlineTopPill,
+  OnlineTurnBanner,
+  MatchChatDrawer,
+  OnlineDisconnectOverlay,
+  AiPrivacyCurtain,
+  type TurnTimerPillProps,
+  type OnlineTopPillProps,
+  type OnlineTurnBannerProps,
+  type MatchChatDrawerProps,
+  type OnlineDisconnectOverlayProps,
+  type AiPrivacyCurtainProps,
+} from './MultiplayerHud';
 export {
   AdventureHud,
   type AdventureHudProps,

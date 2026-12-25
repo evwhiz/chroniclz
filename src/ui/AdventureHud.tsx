@@ -54,6 +54,7 @@ import {
   HeroTooltipBody,
   RichTooltip,
 } from './RichTooltip';
+import { TurnTimerPill } from './MultiplayerHud';
 
 export interface AiTurnBannerStatus {
   playerName: string;
@@ -109,6 +110,10 @@ export interface AdventureHudProps {
   onSkipAiTurn?: () => void;
   overnightReport?: OvernightReportData | null;
   onDismissOvernightReport?: () => void;
+  viewerPlayerId?: string;
+  isLocalTurn?: boolean;
+  turnTimerSeconds?: number | null;
+  onlineTopSlot?: React.ReactNode;
 }
 
 export const AdventureHud: React.FC<AdventureHudProps> = ({
@@ -144,13 +149,21 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   onSkipAiTurn,
   overnightReport,
   onDismissOvernightReport,
+  viewerPlayerId,
+  isLocalTurn = true,
+  turnTimerSeconds = null,
+  onlineTopSlot,
 }) => {
   const [railOpen, setRailOpen] = useState(true);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const [minimapDragging, setMinimapDragging] = useState(false);
 
-  const currentPlayer = state.players[state.currentPlayerIndex] ?? state.players[0];
-  const isAiTurn = state.turnPhase === 'ai_turn' || currentPlayer?.type === 'ai';
+  const activeTurnPlayer = state.players[state.currentPlayerIndex] ?? state.players[0];
+  const currentPlayer =
+    (viewerPlayerId ? state.players.find((p) => p.id === viewerPlayerId) : null) ??
+    activeTurnPlayer;
+  const isAiTurn =
+    state.turnPhase === 'ai_turn' || activeTurnPlayer?.type === 'ai' || !isLocalTurn;
 
   const dailyIncome = currentPlayer
     ? computePlayerDailyIncome(state, currentPlayer.id, artifactsById)
@@ -168,7 +181,11 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
         .filter((t): t is TownState => Boolean(t))
     : [];
 
-  const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+  const activeHeroRaw = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+  const activeHero =
+    activeHeroRaw && currentPlayer && activeHeroRaw.ownerId === currentPlayer.id
+      ? activeHeroRaw
+      : playerHeroes[0] ?? null;
   const hasPlannedPath = Boolean(
     activeHero && activeHero.plannedPath && activeHero.plannedPath.length > 0,
   );
@@ -269,6 +286,12 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               </span>
             </div>
           </RichTooltip>
+
+          {turnTimerSeconds !== null && (
+            <TurnTimerPill secondsRemaining={turnTimerSeconds} />
+          )}
+
+          {onlineTopSlot}
 
           {/* Active Player Banner */}
           <RichTooltip
@@ -1019,7 +1042,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           onClick={onEndTurn}
         >
           <IconHourglass size={14} />
-          End Turn (E)
+          {!isLocalTurn ? "Opponent's Turn" : 'End Turn (E)'}
         </button>
       </aside>
 

@@ -3,6 +3,7 @@ import {
   IconAnchor,
   IconArrowUpCircle,
   IconBuilding,
+  IconCalendarSun,
   IconCheck,
   IconChevronDown,
   IconChevronLeft,
@@ -36,6 +37,7 @@ import {
   type BuildingId,
   type CreatureDefinition,
   type CreatureId,
+  type GameDate,
   type HeroState,
   type HeroTemplate,
   type PlayerState,
@@ -46,6 +48,7 @@ import {
   type SpellId,
   type TownState,
   type WarMachineType,
+  type WeekEvent,
 } from '../core';
 import {
   FactionCrestSvg,
@@ -127,6 +130,8 @@ export interface TownModalProps {
   onTransformSkeletons: (location: 'garrison' | 'visiting', slotIndex: number) => void;
   onOpenVisitingHeroSheet?: () => void;
   ownedTowns?: TownState[];
+  date?: GameDate;
+  currentWeekEvent?: WeekEvent;
   onSwitchTown?: (townId: string) => void;
   onPrevTown?: () => void;
   onNextTown?: () => void;
@@ -190,6 +195,8 @@ export const TownModal: React.FC<TownModalProps> = ({
   onTransformSkeletons,
   onOpenVisitingHeroSheet,
   ownedTowns,
+  date,
+  currentWeekEvent,
   onSwitchTown,
   onPrevTown,
   onNextTown,
@@ -556,8 +563,36 @@ export const TownModal: React.FC<TownModalProps> = ({
             </div>
           </div>
 
-          {/* Single-Row Resource Strip + Leave Town */}
+          {/* Single-Row Calendar + Resource Strip + Leave Town */}
           <div className="town-header-right">
+            {date && (
+              <RichTooltip
+                content={
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 240 }}>
+                    <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+                      Month {date.month}, Week {date.week}, Day {date.day} (Day {date.day} of 7)
+                    </strong>
+                    {currentWeekEvent && (
+                      <>
+                        <div style={{ color: '#fde68a', fontWeight: 600 }}>
+                          {currentWeekEvent.name}
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: '0.73rem' }}>
+                          {currentWeekEvent.description}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                }
+              >
+                <div className="hud-calendar-pill town-header-calendar">
+                  <IconCalendarSun size={13} />
+                  <span>
+                    M{date.month} · W{date.week} · Day {date.day}
+                  </span>
+                </div>
+              </RichTooltip>
+            )}
             <div className="town-header-resources">
               {RESOURCE_TYPES.map((res) => (
                 <RichTooltip
