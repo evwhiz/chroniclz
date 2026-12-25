@@ -2122,6 +2122,11 @@ export class CombatCanvasController {
       }
 
       if (e.button === 0) {
+        if (this.inspectMode) {
+          const unit = this.findUnitAtHex(this.hoveredHex);
+          if (unit) this.callbacks.onUnitRightClick?.(unit);
+          return;
+        }
         this.callbacks.onHexClick?.(
           this.hoveredHex,
           this.hoveredApproachHex,
@@ -2240,7 +2245,7 @@ export class CombatCanvasController {
       if (!tappedUnit && this.reachableSet.has(hexKey(hex))) {
         this.callbacks.onHexClick?.(hex, undefined, undefined);
       } else if (tappedUnit) {
-        this.callbacks.onHexHover?.(hex, undefined, tappedUnit.id, e.clientX, e.clientY);
+        this.callbacks.onUnitRightClick?.(tappedUnit);
       }
       return;
     }
@@ -2260,7 +2265,7 @@ export class CombatCanvasController {
       this.hoveredHex = hex;
       this.hoveredTargetUnitId = tappedUnit.id;
       this.redrawTacticalOverlays();
-      this.callbacks.onHexHover?.(hex, undefined, tappedUnit.id, e.clientX, e.clientY);
+      this.callbacks.onUnitRightClick?.(tappedUnit);
     }
   }
 

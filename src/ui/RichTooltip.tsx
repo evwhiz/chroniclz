@@ -223,8 +223,6 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
         setHoverVisible(false);
       }}
       onPointerDown={(e) => {
-        if (e.pointerType === 'mouse') return;
-        touchStartRef.current = { x: e.clientX, y: e.clientY };
         suppressNextClickRef.current = false;
         clearLongPressTimer();
 
@@ -234,6 +232,9 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
           suppressNextClickRef.current = true;
           return;
         }
+
+        if (e.pointerType === 'mouse') return;
+        touchStartRef.current = { x: e.clientX, y: e.clientY };
 
         const sx = e.clientX;
         const sy = e.clientY;
@@ -264,7 +265,7 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
         suppressNextClickRef.current = false;
       }}
       onClickCapture={(e) => {
-        if (suppressNextClickRef.current) {
+        if (inspectMode || suppressNextClickRef.current) {
           e.preventDefault();
           e.stopPropagation();
           suppressNextClickRef.current = false;

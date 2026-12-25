@@ -644,6 +644,27 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                   );
                 })}
               </div>
+              {selectedArmySlot !== null &&
+                hero.army[selectedArmySlot] &&
+                creaturesById[hero.army[selectedArmySlot]!.creatureId] && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'rgba(13, 17, 29, 0.85)',
+                      border: '1px solid rgba(212, 175, 55, 0.35)',
+                      display: 'flex',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <CreatureTooltipBody
+                      creature={creaturesById[hero.army[selectedArmySlot]!.creatureId]}
+                      count={hero.army[selectedArmySlot]!.count}
+                      assets={assets}
+                    />
+                  </div>
+                )}
             </div>
 
             {/* War Machines Strip */}

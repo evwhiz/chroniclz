@@ -12,6 +12,7 @@ import {
   IconFlagRetreat,
   IconHandshake,
   IconHourglass,
+  IconPauseMenu,
   IconRotateCcw,
   IconScrollText,
   IconShield,
@@ -177,6 +178,9 @@ export interface CombatOverlayProps {
   selectedSpellId: SpellId | null;
   isHumanTurn: boolean;
   hoverPreview?: CombatHoverPreviewState | null;
+  inspectedUnit?: CombatUnit | null;
+  onInspectUnit?: (unit: CombatUnit | null) => void;
+  onOpenPause?: () => void;
   touchLockInfo?: { targetUnitId: string; approachCount: number; isRanged: boolean } | null;
   onCancelTouchLock?: () => void;
   combatToast?: string | null;
@@ -208,6 +212,9 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   selectedSpellId,
   isHumanTurn,
   hoverPreview,
+  inspectedUnit,
+  onInspectUnit,
+  onOpenPause,
   touchLockInfo,
   onCancelTouchLock,
   combatToast,
@@ -591,7 +598,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
       )}
 
       {/* Live Battlefield Hover Tooltip (Damage/Kills/Retaliation + Unit Stats) */}
-      {hoverPreview && combat.phase === 'active' && creaturesById[hoverPreview.unit.creatureId] && (
+      {!inspectedUnit && hoverPreview && combat.phase === 'active' && creaturesById[hoverPreview.unit.creatureId] && (
         <FloatingTooltipCard
           x={isTouchDevice ? 16 : hoverPreview.screenX}
           y={isTouchDevice ? 74 : hoverPreview.screenY}
@@ -605,6 +612,69 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             assets={assets}
           />
         </FloatingTooltipCard>
+      )}
+
+      {/* Pinned Unit Details Card (Tap own unit, initiative portrait, long-press, or ? Inspect) */}
+      {inspectedUnit && combat.phase === 'active' && creaturesById[inspectedUnit.creatureId] && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 46,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(4, 6, 12, 0.35)',
+            pointerEvents: 'auto',
+          }}
+          onClick={() => onInspectUnit?.(null)}
+        >
+          <div
+            className="hud-glass-strong"
+            role="dialog"
+            aria-label="Unit Details"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              border: '1px solid rgba(212, 175, 55, 0.62)',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.72)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              maxWidth: 'calc(100vw - 24px)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span
+                className="font-display"
+                style={{
+                  fontSize: '0.78rem',
+                  color: inspectedUnit.side === 'attacker' ? '#93c5fd' : '#fca5a5',
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {inspectedUnit.side === 'attacker' ? 'Allied / Attacker Unit' : 'Enemy / Defender Unit'}
+              </span>
+              <button
+                type="button"
+                className="hud-icon-btn"
+                aria-label="Close Unit Details"
+                onClick={() => onInspectUnit?.(null)}
+                style={{ minHeight: 28, height: 28, padding: '0 7px' }}
+              >
+                <IconCloseRune size={13} />
+              </button>
+            </div>
+            <CreatureTooltipBody
+              creature={creaturesById[inspectedUnit.creatureId]}
+              count={inspectedUnit.count}
+              liveUnit={inspectedUnit}
+              assets={assets}
+            />
+          </div>
+        </div>
       )}
 
       {/* Bottom Tactical Control Dock (Anchored cleanly in bottom frame without overlapping battlefield hexes) */}
@@ -773,6 +843,15 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 }
               >
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onInspectUnit?.(unit)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onInspectUnit?.(unit);
+                    }
+                  }}
                   style={{
                     position: 'relative',
                     padding: 3,
@@ -784,6 +863,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     boxShadow: isActive ? '0 0 14px rgba(247, 220, 132, 0.48)' : 'none',
                     flexShrink: 0,
                     opacity: unit.hasActedThisRound ? 0.55 : 1,
+                    cursor: 'pointer',
                   }}
                 >
                   <SafePortraitImg
@@ -871,18 +951,29 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               <span>Auto (Q)</span>
             </button>
           </RichTooltip>
-          <RichTooltip content="Toggle Inspect Mode — tap any unit or button to inspect">
+          <button
+            type="button"
+            className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+            aria-pressed={inspectMode}
+            aria-label="Toggle Inspect Mode"
+            title="Toggle Inspect Mode — tap any unit or button to inspect"
+            onClick={toggleInspectMode}
+            style={{ minWidth: 32, fontWeight: 800 }}
+          >
+            ?
+          </button>
+          {onOpenPause && (
             <button
               type="button"
-              className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
-              aria-pressed={inspectMode}
-              aria-label="Toggle Inspect Mode"
-              onClick={toggleInspectMode}
-              style={{ minWidth: 32, fontWeight: 800 }}
+              className="hud-icon-btn"
+              aria-label="Open Settings & Pause Menu"
+              title="Settings, Audio, Graphics Quality & Pause (Hotkey: P / Esc)"
+              onClick={onOpenPause}
+              style={{ minWidth: 32 }}
             >
-              ?
+              <IconPauseMenu size={14} />
             </button>
-          </RichTooltip>
+          )}
           <RichTooltip content="Flee the battlefield — hero survives to be re-hired at a Tavern, but remaining troops are lost.">
             <button
               type="button"

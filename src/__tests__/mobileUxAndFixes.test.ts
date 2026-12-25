@@ -10,6 +10,7 @@ import {
   getGraphicsQualityProfile,
   isValidGraphicsQuality,
 } from '../renderer/graphicsQuality';
+import { normalizePlannedPathWithOrigin } from '../renderer/AdventureCanvas';
 import type { NewGamePlayerConfig } from '../core';
 
 describe('Iteration 8 — Mobile UX & Title/Town Fixes', () => {
@@ -177,6 +178,30 @@ describe('Iteration 8 — Mobile UX & Title/Town Fixes', () => {
       expect(perf.ambientMotesScale).toBe(0);
       expect(perf.waterAnimFps).toBe(0);
       expect(perf.ambientUnitAuras).toBe(false);
+    });
+  });
+
+  describe('normalizePlannedPathWithOrigin', () => {
+    it('returns empty array when plannedPath is empty', () => {
+      expect(normalizePlannedPathWithOrigin({ x: 5, y: 5, layer: 0 }, [])).toEqual([]);
+    });
+
+    it('prepends hero origin for 1-step paths targeting adjacent monsters or dwellings', () => {
+      const origin = { x: 5, y: 5, layer: 0 as const };
+      const dest = { x: 6, y: 5, layer: 0 as const };
+      expect(normalizePlannedPathWithOrigin(origin, [dest])).toEqual([origin, dest]);
+    });
+
+    it('does not duplicate origin when plannedPath already starts at hero coord', () => {
+      const origin = { x: 5, y: 5, layer: 0 as const };
+      const dest = { x: 6, y: 5, layer: 0 as const };
+      expect(normalizePlannedPathWithOrigin(origin, [origin, dest])).toEqual([origin, dest]);
+    });
+
+    it('prepends origin when hero is on a different layer than step 0', () => {
+      const origin = { x: 5, y: 5, layer: 0 as const };
+      const dest = { x: 5, y: 5, layer: 1 as const };
+      expect(normalizePlannedPathWithOrigin(origin, [dest])).toEqual([origin, dest]);
     });
   });
 });

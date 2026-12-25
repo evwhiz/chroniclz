@@ -42,6 +42,27 @@ export const ADVENTURE_TILE_SIZE = 64;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.0;
 
+/**
+ * Ensures a planned path begins with the hero's current coordinate so 1-step
+ * moves (such as stepping onto an adjacent monster or dwelling) always render
+ * their movement/combat indicator and day calculation accurately.
+ */
+export function normalizePlannedPathWithOrigin(
+  heroCoord: MapCoord | null | undefined,
+  plannedPath: MapCoord[],
+): MapCoord[] {
+  if (plannedPath.length === 0) return [];
+  if (
+    heroCoord &&
+    (plannedPath[0].x !== heroCoord.x ||
+      plannedPath[0].y !== heroCoord.y ||
+      plannedPath[0].layer !== heroCoord.layer)
+  ) {
+    return [heroCoord, ...plannedPath];
+  }
+  return plannedPath;
+}
+
 export interface CameraViewport {
   /** Center X in tile coordinates. */
   x: number;
@@ -1685,18 +1706,21 @@ export class AdventureCanvasController {
 
   private syncPathOverlay(): void {
     this.pathLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
-    if (!this.gameState || this.plannedPath.length < 2) return;
+    if (!this.gameState || this.plannedPath.length === 0) return;
 
     const hero = this.gameState.activeHeroId
       ? this.gameState.heroes[this.gameState.activeHeroId] ?? null
       : null;
-    const { turn1EndIndex, dayBadges } = this.computePathDayBreakdown(hero, this.plannedPath);
+    const fullPath = normalizePlannedPathWithOrigin(hero?.coord ?? null, this.plannedPath);
+    if (fullPath.length < 2) return;
 
-    for (let i = 1; i < this.plannedPath.length; i++) {
-      const coord = this.plannedPath[i];
+    const { turn1EndIndex, dayBadges } = this.computePathDayBreakdown(hero, fullPath);
+
+    for (let i = 1; i < fullPath.length; i++) {
+      const coord = fullPath[i];
       if (coord.layer !== this.activeLayer) continue;
 
-      const isFinal = i === this.plannedPath.length - 1;
+      const isFinal = i === fullPath.length - 1;
       const isGreen = i <= turn1EndIndex;
       const useCombatCrest = isFinal && this.pathTriggersCombat;
       const tex = useCombatCrest
@@ -1711,18 +1735,34 @@ export class AdventureCanvasController {
                 : 'red',
           );
 
+      const cx = (coord.x + 0.5) * ADVENTURE_TILE_SIZE;
+      const cy = (coord.y + 0.52) * ADVENTURE_TILE_SIZE;
+
+      if (isFinal) {
+        const halo = new Graphics();
+        const ringColor = useCombatCrest
+          ? isGreen
+            ? 0xfef08a
+            : 0xf87171
+          : isGreen
+            ? 0x4ade80
+            : 0xf87171;
+        halo
+          .circle(cx, cy, useCombatCrest ? 24 : 20)
+          .fill({ color: 0x05070d, alpha: 0.48 })
+          .stroke({ width: 2, color: ringColor, alpha: 0.85 });
+        this.pathLayer.addChild(halo);
+      }
+
       const marker = new Sprite(tex);
       marker.anchor.set(0.5);
       marker.width = useCombatCrest ? 44 : isFinal ? 36 : 30;
       marker.height = useCombatCrest ? 44 : isFinal ? 36 : 30;
-      marker.position.set(
-        (coord.x + 0.5) * ADVENTURE_TILE_SIZE,
-        (coord.y + 0.52) * ADVENTURE_TILE_SIZE,
-      );
+      marker.position.set(cx, cy);
 
       // Rotate horseshoe in travel direction
       if (!isFinal) {
-        const prev = this.plannedPath[i - 1];
+        const prev = fullPath[i - 1];
         marker.rotation = Math.atan2(coord.y - prev.y, coord.x - prev.x);
       }
       this.pathLayer.addChild(marker);

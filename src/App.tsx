@@ -373,6 +373,7 @@ export function App(): React.ReactElement {
     approachCount: number;
     isRanged: boolean;
   } | null>(null);
+  const [inspectedCombatUnitId, setInspectedCombatUnitId] = useState<string | null>(null);
 
   const graphicsQualityRef = useRef<GraphicsQuality>(graphicsQuality);
   graphicsQualityRef.current = graphicsQuality;
@@ -1783,6 +1784,7 @@ export function App(): React.ReactElement {
   // Mount CombatCanvasController when combat starts & host mounts
   const combatId = combat?.id ?? null;
   useEffect(() => {
+    setInspectedCombatUnitId(null);
     if (!combatId || !combatHostEl || !gameRef.current?.combat) return;
     const controller = new CombatCanvasController(
       {
@@ -1790,6 +1792,10 @@ export function App(): React.ReactElement {
           combatClickHandlerRef.current(hex, attackFromHex, targetUnitId),
         onHexHover: (hex, attackFromHex, targetUnitId, screenX, screenY) =>
           combatHoverHandlerRef.current(hex, attackFromHex, targetUnitId, screenX, screenY),
+        onUnitRightClick: (unit) => {
+          setCombatHoverPreview(null);
+          setInspectedCombatUnitId(unit.id);
+        },
         onTouchLockChange: (info) => setCombatTouchLockInfo(info),
       },
       undefined,
@@ -3425,6 +3431,21 @@ export function App(): React.ReactElement {
               selectedSpellId={selectedCombatSpellId}
               isHumanTurn={isHumanCombatTurn}
               hoverPreview={combatHoverPreview}
+              inspectedUnit={
+                inspectedCombatUnitId
+                  ? displayCombat.units.find(
+                      (u) => u.id === inspectedCombatUnitId && u.count > 0,
+                    ) ?? null
+                  : null
+              }
+              onInspectUnit={(u) => {
+                if (u) setCombatHoverPreview(null);
+                setInspectedCombatUnitId(u ? u.id : null);
+              }}
+              onOpenPause={() => {
+                playSfxSafe('click');
+                setPauseOpen(true);
+              }}
               touchLockInfo={combatTouchLockInfo}
               onCancelTouchLock={() => combatControllerRef.current?.clearTouchTargetLock()}
               combatToast={combatToast}

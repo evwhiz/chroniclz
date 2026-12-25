@@ -50,6 +50,7 @@ export {
 export {
   AdventureCanvasController,
   ADVENTURE_TILE_SIZE,
+  normalizePlannedPathWithOrigin,
   type CameraViewport,
   type AdventureCanvasCallbacks,
   type AdventureUpdateOptions,

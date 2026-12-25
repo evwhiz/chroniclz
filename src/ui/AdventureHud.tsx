@@ -443,29 +443,28 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           </div>
 
           {/* Inspect (?) Mode Toggle */}
-          <RichTooltip content="Toggle Inspect Mode — tap any tile, unit, or button to inspect">
-            <button
-              type="button"
-              className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
-              aria-pressed={inspectMode}
-              aria-label="Toggle Inspect Mode"
-              onClick={toggleInspectMode}
-              style={{ minWidth: 32, fontWeight: 800 }}
-            >
-              ?
-            </button>
-          </RichTooltip>
+          <button
+            type="button"
+            className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+            aria-pressed={inspectMode}
+            aria-label="Toggle Inspect Mode"
+            title="Toggle Inspect Mode — tap any tile, unit, or button to inspect"
+            onClick={toggleInspectMode}
+            style={{ minWidth: 32, fontWeight: 800 }}
+          >
+            ?
+          </button>
 
           {/* Pause Button */}
-          <RichTooltip content="Pause Menu, Save/Load, Audio & Hotkeys (Hotkey: P / Esc)">
-            <button
-              type="button"
-              className="hud-icon-btn"
-              onClick={onOpenPause}
-            >
-              <IconPauseMenu size={14} />
-            </button>
-          </RichTooltip>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            aria-label="Open Pause Menu & Settings"
+            title="Pause Menu, Save/Load, Audio, Graphics & Hotkeys (Hotkey: P / Esc)"
+            onClick={onOpenPause}
+          >
+            <IconPauseMenu size={14} />
+          </button>
         </div>
       </header>
 
