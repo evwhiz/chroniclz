@@ -32,6 +32,11 @@ import {
 } from '../core/constants';
 import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
 import { EffectsManager, type DynamicLightSpec } from './effects';
+import {
+  getGraphicsQualityProfile,
+  loadGraphicsQuality,
+  type GraphicsQuality,
+} from './graphicsQuality';
 
 export const ADVENTURE_TILE_SIZE = 64;
 const MIN_ZOOM = 0.5;
@@ -51,6 +56,7 @@ export interface CameraViewport {
 export interface AdventureCanvasCallbacks {
   onTileClick?: (coord: MapCoord, button: 'left' | 'right') => void;
   onTileHover?: (coord: MapCoord | null, screenX: number, screenY: number) => void;
+  onTileInspect?: (coord: MapCoord, screenX: number, screenY: number) => void;
   onCameraChange?: (viewport: CameraViewport) => void;
 }
 
@@ -177,10 +183,19 @@ export class AdventureCanvasController {
   private lastPointerY = 0;
   private didDrag = false;
   private hoveredTile: MapCoord | null = null;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDistance: number | null = null;
+  private lastPinchMid: { x: number; y: number } | null = null;
+  private wasPinching = false;
+  private longPressTimer: number | null = null;
+  private longPressTriggered = false;
+  private inspectMode = false;
 
-  // Animation timers & overrides
+  // Graphics quality & animation timers
+  private graphicsQuality: GraphicsQuality;
   private animTime = 0;
   private lastWaterFrame = -1;
+  private activeWaterShimmerCount = 0;
   private dirtyViewport = true;
   private dirtyEntities = true;
   private dirtyPath = true;
@@ -190,6 +205,7 @@ export class AdventureCanvasController {
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerCancel: (e: PointerEvent) => void;
   private readonly boundPointerLeave: () => void;
   private readonly boundWheel: (e: WheelEvent) => void;
   private readonly boundContextMenu: (e: MouseEvent) => void;
@@ -198,18 +214,38 @@ export class AdventureCanvasController {
   constructor(
     callbacks: AdventureCanvasCallbacks = {},
     sprites: SpriteFactory = defaultSpriteFactory,
+    graphicsQuality: GraphicsQuality = loadGraphicsQuality(),
   ) {
     this.callbacks = callbacks;
     this.sprites = sprites;
-    this.effects = new EffectsManager(this.sprites);
+    this.graphicsQuality = graphicsQuality;
+    this.effects = new EffectsManager(this.sprites, graphicsQuality);
 
     this.boundPointerDown = this.handlePointerDown.bind(this);
     this.boundPointerMove = this.handlePointerMove.bind(this);
     this.boundPointerUp = this.handlePointerUp.bind(this);
+    this.boundPointerCancel = this.handlePointerCancel.bind(this);
     this.boundPointerLeave = this.handlePointerLeave.bind(this);
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundTicker = (ticker) => this.tick(ticker.deltaMS / 1000);
+  }
+
+  public setInspectMode(enabled: boolean): void {
+    this.inspectMode = enabled;
+    if (!enabled) {
+      this.clearLongPress();
+    }
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.effects.setGraphicsQuality(quality);
+    if (this.app && !this.destroyed) {
+      const profile = getGraphicsQualityProfile(quality);
+      this.app.renderer.resolution = Math.min(window.devicePixelRatio || 1, profile.maxDpr);
+      this.handleResize(true);
+    }
   }
 
   public async mount(container: HTMLElement): Promise<void> {
@@ -219,13 +255,14 @@ export class AdventureCanvasController {
     this.viewW = Math.max(1, container.clientWidth || 1024);
     this.viewH = Math.max(1, container.clientHeight || 720);
 
+    const profile = getGraphicsQualityProfile(this.graphicsQuality);
     const app = new Application();
     await app.init({
       width: this.viewW,
       height: this.viewH,
       background: 0x070a12,
-      antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: profile.antialias,
+      resolution: Math.min(window.devicePixelRatio || 1, profile.maxDpr),
       autoDensity: true,
     });
 
@@ -286,6 +323,7 @@ export class AdventureCanvasController {
     canvas.addEventListener('pointerdown', this.boundPointerDown);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerCancel);
     canvas.addEventListener('pointerleave', this.boundPointerLeave);
     canvas.addEventListener('pointerout', this.boundPointerLeave);
     canvas.addEventListener('wheel', this.boundWheel, { passive: false });
@@ -312,11 +350,11 @@ export class AdventureCanvasController {
     }
   }
 
-  private handleResize(): void {
+  private handleResize(force = false): void {
     if (!this.app || !this.hostEl || this.destroyed) return;
     const w = Math.max(1, this.hostEl.clientWidth);
     const h = Math.max(1, this.hostEl.clientHeight);
-    if (w === this.viewW && h === this.viewH) return;
+    if (!force && w === this.viewW && h === this.viewH) return;
     this.viewW = w;
     this.viewH = h;
     this.app.renderer.resize(w, h);
@@ -626,7 +664,41 @@ export class AdventureCanvasController {
     };
   }
 
+  private clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private getPinchMetrics(): { distance: number; midX: number; midY: number } | null {
+    if (this.activePointers.size < 2) return null;
+    const pts = Array.from(this.activePointers.values());
+    const a = pts[0];
+    const b = pts[1];
+    return {
+      distance: Math.hypot(b.x - a.x, b.y - a.y),
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+    };
+  }
+
   private handlePointerDown(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activePointers.size >= 2) {
+        this.clearLongPress();
+        this.wasPinching = true;
+        this.didDrag = true;
+        const metrics = this.getPinchMetrics();
+        if (metrics) {
+          this.lastPinchDistance = metrics.distance;
+          this.lastPinchMid = { x: metrics.midX, y: metrics.midY };
+        }
+        return;
+      }
+    }
+
     this.isPointerDown = true;
     this.pointerButton = e.button;
     this.pointerDownX = e.clientX;
@@ -634,14 +706,55 @@ export class AdventureCanvasController {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.didDrag = false;
+    this.longPressTriggered = false;
+    this.wasPinching = false;
+
+    if (e.pointerType !== 'mouse' && this.activePointers.size === 1) {
+      const startX = e.clientX;
+      const startY = e.clientY;
+      this.clearLongPress();
+      this.longPressTimer = window.setTimeout(() => {
+        this.longPressTimer = null;
+        if (!this.isPointerDown || this.didDrag || this.wasPinching) return;
+        const tile = this.screenToTile(startX, startY);
+        if (!tile) return;
+        this.longPressTriggered = true;
+        this.hoveredTile = tile;
+        this.renderHoverOutline();
+        this.callbacks.onTileInspect?.(tile, startX, startY);
+        this.callbacks.onTileHover?.(tile, startX, startY);
+      }, 350);
+    }
   }
 
   private handlePointerMove(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse' && this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activePointers.size >= 2 && this.app) {
+        const metrics = this.getPinchMetrics();
+        if (metrics) {
+          if (this.lastPinchDistance && this.lastPinchDistance > 8 && metrics.distance > 8) {
+            const rect = this.app.canvas.getBoundingClientRect();
+            const ratio = metrics.distance / this.lastPinchDistance;
+            this.setZoom(this.zoom * ratio, metrics.midX - rect.left, metrics.midY - rect.top);
+          }
+          if (this.lastPinchMid) {
+            this.panBy(-(metrics.midX - this.lastPinchMid.x), -(metrics.midY - this.lastPinchMid.y));
+          }
+          this.lastPinchDistance = metrics.distance;
+          this.lastPinchMid = { x: metrics.midX, y: metrics.midY };
+        }
+        return;
+      }
+    }
+
     if (this.isPointerDown) {
       const totalDx = e.clientX - this.pointerDownX;
       const totalDy = e.clientY - this.pointerDownY;
-      if (Math.hypot(totalDx, totalDy) > 6) {
+      const dragThreshold = e.pointerType === 'mouse' ? 6 : 10;
+      if (Math.hypot(totalDx, totalDy) > dragThreshold) {
         this.didDrag = true;
+        this.clearLongPress();
       }
       if (this.didDrag) {
         const dx = e.clientX - this.lastPointerX;
@@ -652,6 +765,9 @@ export class AdventureCanvasController {
       this.lastPointerY = e.clientY;
       return;
     }
+
+    // Ignore synthetic hover moves from touch events when not dragging
+    if (e.pointerType !== 'mouse') return;
 
     // If pointer moved over a HUD panel on top of the canvas, clear map hover immediately
     if (this.app && e.target !== this.app.canvas) {
@@ -674,17 +790,59 @@ export class AdventureCanvasController {
   }
 
   private handlePointerUp(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) {
+        this.lastPinchDistance = null;
+        this.lastPinchMid = null;
+      }
+      if (this.wasPinching) {
+        if (this.activePointers.size === 0) {
+          this.isPointerDown = false;
+          this.didDrag = false;
+          this.wasPinching = false;
+        }
+        return;
+      }
+    }
+
+    this.clearLongPress();
     if (!this.isPointerDown) return;
     const wasDrag = this.didDrag;
+    const wasLongPress = this.longPressTriggered;
     const button = this.pointerButton;
     this.isPointerDown = false;
     this.didDrag = false;
+    this.longPressTriggered = false;
 
-    if (!wasDrag && (button === 0 || button === 2)) {
+    if (wasLongPress || wasDrag) return;
+
+    if (button === 0 || button === 2) {
       const tile = this.screenToTile(e.clientX, e.clientY);
-      if (tile) {
-        this.callbacks.onTileClick?.(tile, button === 2 ? 'right' : 'left');
+      if (!tile) return;
+      if (this.inspectMode && button === 0) {
+        this.hoveredTile = tile;
+        this.renderHoverOutline();
+        this.callbacks.onTileInspect?.(tile, e.clientX, e.clientY);
+        this.callbacks.onTileHover?.(tile, e.clientX, e.clientY);
+        return;
       }
+      this.callbacks.onTileClick?.(tile, button === 2 ? 'right' : 'left');
+    }
+  }
+
+  private handlePointerCancel(e: PointerEvent): void {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.lastPinchDistance = null;
+      this.lastPinchMid = null;
+    }
+    this.clearLongPress();
+    if (this.activePointers.size === 0) {
+      this.isPointerDown = false;
+      this.didDrag = false;
+      this.wasPinching = false;
+      this.longPressTriggered = false;
     }
   }
 
@@ -733,11 +891,17 @@ export class AdventureCanvasController {
       this.viewH / 2 - this.camY * this.zoom,
     );
 
-    // Animated water shimmer frame update (every ~280ms)
-    const waterFrame = Math.floor(this.animTime * 3.5) % 6;
-    if (waterFrame !== this.lastWaterFrame) {
-      this.lastWaterFrame = waterFrame;
-      this.dirtyViewport = true;
+    // Animated water shimmer update IN PLACE (zero full-viewport tile rebuild!)
+    const waterFps = getGraphicsQualityProfile(this.graphicsQuality).waterAnimFps;
+    if (waterFps > 0 && this.activeWaterShimmerCount > 0) {
+      const waterFrame = Math.floor(this.animTime * waterFps) % 6;
+      if (waterFrame !== this.lastWaterFrame) {
+        this.lastWaterFrame = waterFrame;
+        const waterTex = this.sprites.getWaterShimmerTexture(waterFrame);
+        for (let i = 0; i < this.activeWaterShimmerCount; i++) {
+          this.waterShimmerPool[i].texture = waterTex;
+        }
+      }
     }
 
     if (this.dirtyViewport) {
@@ -1034,6 +1198,7 @@ export class AdventureCanvasController {
 
     this.hideUnused(this.terrainPool, terrainCount);
     this.hideUnused(this.waterShimmerPool, shimmerCount);
+    this.activeWaterShimmerCount = shimmerCount;
     this.hideUnused(this.blendPool, blendCount);
     this.hideUnused(this.shorePool, shoreCount);
     this.hideUnused(this.roadPool, roadCount);
@@ -1908,6 +2073,9 @@ export class AdventureCanvasController {
     if (this.destroyed) return;
     this.destroyed = true;
 
+    this.clearLongPress();
+    this.activePointers.clear();
+
     this.unsubscribeAssets?.();
     this.unsubscribeAssets = null;
 
@@ -1919,6 +2087,7 @@ export class AdventureCanvasController {
       canvas.removeEventListener('pointerdown', this.boundPointerDown);
       window.removeEventListener('pointermove', this.boundPointerMove);
       window.removeEventListener('pointerup', this.boundPointerUp);
+      window.removeEventListener('pointercancel', this.boundPointerCancel);
       canvas.removeEventListener('pointerleave', this.boundPointerLeave);
       canvas.removeEventListener('pointerout', this.boundPointerLeave);
       canvas.removeEventListener('wheel', this.boundWheel);
@@ -1931,6 +2100,7 @@ export class AdventureCanvasController {
 
     this.terrainPool.length = 0;
     this.waterShimmerPool.length = 0;
+    this.activeWaterShimmerCount = 0;
     this.blendPool.length = 0;
     this.shorePool.length = 0;
     this.roadPool.length = 0;

@@ -51,6 +51,7 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
+import { useTouchInspect } from './TouchInspectContext';
 
 // -----------------------------------------------------------------------------
 // 1. Viewport-Clamped Floating Portal Card (Used by RichTooltip & Canvas Hovers)
@@ -148,9 +149,18 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
   className,
   children,
 }) => {
-  const [visible, setVisible] = useState(false);
+  const { inspectMode, activeTooltipId, setActiveTooltipId } = useTouchInspect();
+  const instanceIdRef = useRef<string>(`tt_${Math.random().toString(36).slice(2, 10)}`);
+  const [hoverVisible, setHoverVisible] = useState(false);
   const [coords, setCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const touchVisible = activeTooltipId === instanceIdRef.current;
+  const visible = hoverVisible || touchVisible;
 
   const clearTimer = () => {
     if (timerRef.current !== null) {
@@ -159,7 +169,31 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
     }
   };
 
-  useEffect(() => () => clearTimer(), []);
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(
+    () => () => {
+      clearTimer();
+      clearLongPressTimer();
+    },
+    [],
+  );
+
+  // Dismiss open touch tooltip when tapping outside its wrapper
+  useEffect(() => {
+    if (!touchVisible) return;
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      if (wrapperRef.current && wrapperRef.current.contains(e.target as Node)) return;
+      setActiveTooltipId(null);
+    };
+    window.addEventListener('pointerdown', onOutsidePointerDown, true);
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+  }, [touchVisible, setActiveTooltipId]);
 
   if (!content || disabled) {
     return <>{children}</>;
@@ -167,23 +201,74 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
 
   return (
     <div
+      ref={wrapperRef}
       className={className}
       style={{ display: 'inline-flex', minWidth: 0, ...style }}
       onMouseEnter={(e) => {
+        if (touchVisible) return;
         setCoords({ x: e.clientX, y: e.clientY });
         clearTimer();
-        timerRef.current = window.setTimeout(() => setVisible(true), delayMs);
+        timerRef.current = window.setTimeout(() => setHoverVisible(true), delayMs);
       }}
       onMouseMove={(e) => {
+        if (touchVisible) return;
         setCoords({ x: e.clientX, y: e.clientY });
       }}
       onMouseLeave={() => {
         clearTimer();
-        setVisible(false);
+        setHoverVisible(false);
       }}
       onMouseDown={() => {
         clearTimer();
-        setVisible(false);
+        setHoverVisible(false);
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse') return;
+        touchStartRef.current = { x: e.clientX, y: e.clientY };
+        suppressNextClickRef.current = false;
+        clearLongPressTimer();
+
+        if (inspectMode) {
+          setCoords({ x: e.clientX, y: e.clientY });
+          setActiveTooltipId(instanceIdRef.current);
+          suppressNextClickRef.current = true;
+          return;
+        }
+
+        const sx = e.clientX;
+        const sy = e.clientY;
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          setCoords({ x: sx, y: sy });
+          setActiveTooltipId(instanceIdRef.current);
+          suppressNextClickRef.current = true;
+        }, 350);
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' || !touchStartRef.current) return;
+        if (
+          Math.hypot(e.clientX - touchStartRef.current.x, e.clientY - touchStartRef.current.y) > 10
+        ) {
+          clearLongPressTimer();
+          touchStartRef.current = null;
+        }
+      }}
+      onPointerUp={(e) => {
+        if (e.pointerType === 'mouse') return;
+        clearLongPressTimer();
+        touchStartRef.current = null;
+      }}
+      onPointerCancel={() => {
+        clearLongPressTimer();
+        touchStartRef.current = null;
+        suppressNextClickRef.current = false;
+      }}
+      onClickCapture={(e) => {
+        if (suppressNextClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressNextClickRef.current = false;
+        }
       }}
     >
       {children}

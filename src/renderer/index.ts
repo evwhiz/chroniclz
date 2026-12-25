@@ -65,6 +65,7 @@ export {
   hexDistance,
   resolveAttackApproach,
   computeAttackApproachHex,
+  getAllAttackApproaches,
   type TwoHexApproachOptions,
   type AttackApproachResolution,
   type SpellPreviewSpec,
@@ -83,3 +84,17 @@ export {
   attachMinimapNavigation,
   type MinimapRenderOptions,
 } from './MinimapRenderer';
+
+export {
+  detectTouchDevice,
+  getDefaultGraphicsQuality,
+  isValidGraphicsQuality,
+  loadGraphicsQuality,
+  saveGraphicsQuality,
+  getGraphicsQualityProfile,
+  GRAPHICS_QUALITY_STORAGE_KEY,
+  GRAPHICS_QUALITY_LABELS,
+  GRAPHICS_QUALITY_DESCRIPTIONS,
+  type GraphicsQuality,
+  type GraphicsQualityProfile,
+} from './graphicsQuality';

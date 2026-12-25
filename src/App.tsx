@@ -122,9 +122,12 @@ import {
   getResourceIconUrl,
   getSecondarySkillIconUrl,
   getSpellIconUrl,
+  loadGraphicsQuality,
   minimapClientToTile,
   renderMinimap,
+  saveGraphicsQuality,
   type CameraViewport,
+  type GraphicsQuality,
   type SpellPreviewSpec,
 } from './renderer';
 import { audioEngine, ALL_SFX_NAMES } from './audio';
@@ -153,12 +156,14 @@ import {
   SaveLoadModal,
   SpellbookModal,
   StartScreen,
+  TouchInspectProvider,
   TownModal,
   TownPortalModal,
   TreasureChestModal,
   VictoryDefeatModal,
   getSpellMasteryForHero,
   useHotkeys,
+  useTouchInspect,
   type AiTurnBannerStatus,
   type CombatHoverPreviewState,
   type GuardedByInfo,
@@ -358,6 +363,28 @@ export function App(): React.ReactElement {
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     audioEngine.getSettings(),
   );
+
+  // Graphics quality preset state (auto-defaults to Balanced on touch devices)
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
+    loadGraphicsQuality(),
+  );
+  const [combatTouchLockInfo, setCombatTouchLockInfo] = useState<{
+    targetUnitId: string;
+    approachCount: number;
+    isRanged: boolean;
+  } | null>(null);
+
+  const graphicsQualityRef = useRef<GraphicsQuality>(graphicsQuality);
+  graphicsQualityRef.current = graphicsQuality;
+
+  const handleUpdateGraphicsQuality = useCallback((next: GraphicsQuality) => {
+    setGraphicsQuality(next);
+    graphicsQualityRef.current = next;
+    saveGraphicsQuality(next);
+    adventureControllerRef.current?.setGraphicsQuality(next);
+    townControllerRef.current?.setGraphicsQuality(next);
+    combatControllerRef.current?.setGraphicsQuality(next);
+  }, []);
 
   // Pointer position tracking (used for right-click inspect popover placement)
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: 300, y: 200 });
@@ -1423,23 +1450,31 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (!hasGame || !adventureHostEl) return;
 
-    const controller = new AdventureCanvasController({
-      onTileClick: (coord, button) => tileClickHandlerRef.current(coord, button),
-      onTileHover: (coord, screenX, screenY) =>
-        tileHoverHandlerRef.current(coord, screenX, screenY),
-      onCameraChange: (vp) => {
-        cameraViewportRef.current = vp;
-        const st = gameRef.current;
-        if (st && minimapCanvasRef.current) {
-          const viewer = st.players[st.currentPlayerIndex] ?? st.players[0];
-          renderMinimap(minimapCanvasRef.current, st, {
-            layer: vp.layer,
-            viewerPlayerId: viewer?.id,
-            viewport: vp,
-          });
-        }
+    const controller = new AdventureCanvasController(
+      {
+        onTileClick: (coord, button) => tileClickHandlerRef.current(coord, button),
+        onTileHover: (coord, screenX, screenY) =>
+          tileHoverHandlerRef.current(coord, screenX, screenY),
+        onTileInspect: (coord, screenX, screenY) => {
+          pointerPosRef.current = { x: screenX, y: screenY };
+          tileClickHandlerRef.current(coord, 'right');
+        },
+        onCameraChange: (vp) => {
+          cameraViewportRef.current = vp;
+          const st = gameRef.current;
+          if (st && minimapCanvasRef.current) {
+            const viewer = st.players[st.currentPlayerIndex] ?? st.players[0];
+            renderMinimap(minimapCanvasRef.current, st, {
+              layer: vp.layer,
+              viewerPlayerId: viewer?.id,
+              viewport: vp,
+            });
+          }
+        },
       },
-    });
+      undefined,
+      graphicsQualityRef.current,
+    );
     adventureControllerRef.current = controller;
 
     let cancelled = false;
@@ -1490,12 +1525,16 @@ export function App(): React.ReactElement {
   // Mount TownCanvasController when TownModal is open & host mounts
   useEffect(() => {
     if (!openTownId || !townHostEl || !gameRef.current) return;
-    const controller = new TownCanvasController({
-      onBuildingClick: (buildingId) => {
-        playSfxSafe('click');
-        setTownTab(mapBuildingToTownTab(buildingId));
+    const controller = new TownCanvasController(
+      {
+        onBuildingClick: (buildingId) => {
+          playSfxSafe('click');
+          setTownTab(mapBuildingToTownTab(buildingId));
+        },
       },
-    });
+      undefined,
+      graphicsQualityRef.current,
+    );
     townControllerRef.current = controller;
 
     let cancelled = false;
@@ -1745,12 +1784,17 @@ export function App(): React.ReactElement {
   const combatId = combat?.id ?? null;
   useEffect(() => {
     if (!combatId || !combatHostEl || !gameRef.current?.combat) return;
-    const controller = new CombatCanvasController({
-      onHexClick: (hex, attackFromHex, targetUnitId) =>
-        combatClickHandlerRef.current(hex, attackFromHex, targetUnitId),
-      onHexHover: (hex, attackFromHex, targetUnitId, screenX, screenY) =>
-        combatHoverHandlerRef.current(hex, attackFromHex, targetUnitId, screenX, screenY),
-    });
+    const controller = new CombatCanvasController(
+      {
+        onHexClick: (hex, attackFromHex, targetUnitId) =>
+          combatClickHandlerRef.current(hex, attackFromHex, targetUnitId),
+        onHexHover: (hex, attackFromHex, targetUnitId, screenX, screenY) =>
+          combatHoverHandlerRef.current(hex, attackFromHex, targetUnitId, screenX, screenY),
+        onTouchLockChange: (info) => setCombatTouchLockInfo(info),
+      },
+      undefined,
+      graphicsQualityRef.current,
+    );
     combatControllerRef.current = controller;
 
     let cancelled = false;
@@ -2848,6 +2892,15 @@ export function App(): React.ReactElement {
   // ---------------------------------------------------------------------------
 
   return (
+    <TouchInspectProvider>
+    <InspectModeCanvasSync
+      adventureRef={adventureControllerRef}
+      townRef={townControllerRef}
+      combatRef={combatControllerRef}
+      adventureHostEl={adventureHostEl}
+      townHostEl={townHostEl}
+      combatHostEl={combatHostEl}
+    />
     <div
       className="homm-app-root"
       data-faction={openTown?.faction ?? viewerPlayer?.faction ?? 'castle'}
@@ -3372,6 +3425,8 @@ export function App(): React.ReactElement {
               selectedSpellId={selectedCombatSpellId}
               isHumanTurn={isHumanCombatTurn}
               hoverPreview={combatHoverPreview}
+              touchLockInfo={combatTouchLockInfo}
+              onCancelTouchLock={() => combatControllerRef.current?.clearTouchTargetLock()}
               combatToast={combatToast}
               assets={assets}
               onWait={() => {
@@ -4049,6 +4104,8 @@ export function App(): React.ReactElement {
           {pauseOpen && (
             <PauseMenuModal
               audioSettings={audioSettings}
+              graphicsQuality={graphicsQuality}
+              onUpdateGraphicsQuality={handleUpdateGraphicsQuality}
               showGrid={showAdventureGrid}
               onlineInfo={
                 isOnlineMode && onlineLobby
@@ -4189,7 +4246,40 @@ export function App(): React.ReactElement {
         />
       )}
     </div>
+    </TouchInspectProvider>
   );
 }
+
+const InspectModeCanvasSync: React.FC<{
+  adventureRef: React.MutableRefObject<AdventureCanvasController | null>;
+  townRef: React.MutableRefObject<TownCanvasController | null>;
+  combatRef: React.MutableRefObject<CombatCanvasController | null>;
+  adventureHostEl: HTMLDivElement | null;
+  townHostEl: HTMLDivElement | null;
+  combatHostEl: HTMLDivElement | null;
+}> = ({
+  adventureRef,
+  townRef,
+  combatRef,
+  adventureHostEl,
+  townHostEl,
+  combatHostEl,
+}) => {
+  const { inspectMode } = useTouchInspect();
+  useEffect(() => {
+    adventureRef.current?.setInspectMode(inspectMode);
+    townRef.current?.setInspectMode(inspectMode);
+    combatRef.current?.setInspectMode(inspectMode);
+  }, [
+    inspectMode,
+    adventureRef,
+    townRef,
+    combatRef,
+    adventureHostEl,
+    townHostEl,
+    combatHostEl,
+  ]);
+  return null;
+};
 
 export default App;

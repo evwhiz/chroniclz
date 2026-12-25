@@ -55,6 +55,7 @@ import {
   type CombatAttackPreviewData,
 } from './RichTooltip';
 import { TurnTimerPill } from './MultiplayerHud';
+import { useTouchInspect } from './TouchInspectContext';
 
 export interface CombatHoverPreviewState {
   screenX: number;
@@ -176,6 +177,8 @@ export interface CombatOverlayProps {
   selectedSpellId: SpellId | null;
   isHumanTurn: boolean;
   hoverPreview?: CombatHoverPreviewState | null;
+  touchLockInfo?: { targetUnitId: string; approachCount: number; isRanged: boolean } | null;
+  onCancelTouchLock?: () => void;
   combatToast?: string | null;
   assets?: UiAssetResolver;
   onWait: () => void;
@@ -205,6 +208,8 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   selectedSpellId,
   isHumanTurn,
   hoverPreview,
+  touchLockInfo,
+  onCancelTouchLock,
   combatToast,
   assets,
   onWait,
@@ -216,6 +221,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   onSurrender,
   onContinueAfterCombat,
 }) => {
+  const { isTouchDevice, inspectMode, toggleInspectMode, setInspectMode } = useTouchInspect();
   const [logExpanded, setLogExpanded] = useState(false);
 
   const activeUnit = combat.units.find((u) => u.id === combat.activeUnitId) ?? null;
@@ -546,9 +552,52 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         </div>
       </div>
 
+      {/* Touch Target-Lock Banner */}
+      {touchLockInfo && combat.phase === 'active' && (
+        <div className="combat-touch-lock-banner hud-glass-strong" role="status">
+          <span>
+            {touchLockInfo.isRanged
+              ? 'Target locked · Tap enemy again to fire'
+              : touchLockInfo.approachCount > 1
+                ? 'Target locked · Tap enemy again to strike, or tap a highlighted hex to choose attack angle'
+                : 'Target locked · Tap enemy again to strike'}
+          </span>
+          {onCancelTouchLock && (
+            <button
+              type="button"
+              className="hud-icon-btn"
+              style={{ height: 26, padding: '0 10px', fontSize: '0.72rem' }}
+              onClick={onCancelTouchLock}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Dismissible Inspect Mode Banner */}
+      {inspectMode && combat.phase === 'active' && (
+        <div className="inspect-mode-banner hud-glass-strong" role="status">
+          <span>Inspect Mode — tap any unit or button to inspect</span>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            style={{ height: 24, padding: '0 8px', fontSize: '0.7rem' }}
+            onClick={() => setInspectMode(false)}
+          >
+            Done
+          </button>
+        </div>
+      )}
+
       {/* Live Battlefield Hover Tooltip (Damage/Kills/Retaliation + Unit Stats) */}
       {hoverPreview && combat.phase === 'active' && creaturesById[hoverPreview.unit.creatureId] && (
-        <FloatingTooltipCard x={hoverPreview.screenX} y={hoverPreview.screenY}>
+        <FloatingTooltipCard
+          x={isTouchDevice ? 16 : hoverPreview.screenX}
+          y={isTouchDevice ? 74 : hoverPreview.screenY}
+          offsetX={isTouchDevice ? 0 : 14}
+          offsetY={isTouchDevice ? 0 : 14}
+        >
           <CombatHoverTooltipBody
             targetUnit={hoverPreview.unit}
             targetCreature={creaturesById[hoverPreview.unit.creatureId]}
@@ -820,6 +869,18 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
             >
               <IconAutoBattle size={14} />
               <span>Auto (Q)</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip content="Toggle Inspect Mode — tap any unit or button to inspect">
+            <button
+              type="button"
+              className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+              aria-pressed={inspectMode}
+              aria-label="Toggle Inspect Mode"
+              onClick={toggleInspectMode}
+              style={{ minWidth: 32, fontWeight: 800 }}
+            >
+              ?
             </button>
           </RichTooltip>
           <RichTooltip content="Flee the battlefield — hero survives to be re-hired at a Tavern, but remaining troops are lost.">

@@ -25,6 +25,11 @@ import {
   spriteFactory as defaultSpriteFactory,
 } from './spriteFactory';
 import { EffectsManager, type DynamicLightSpec } from './effects';
+import {
+  getGraphicsQualityProfile,
+  loadGraphicsQuality,
+  type GraphicsQuality,
+} from './graphicsQuality';
 
 const TOWN_W = 1280;
 const TOWN_H = 520;
@@ -1461,16 +1466,22 @@ export class TownCanvasController {
   private sceneOffsetX = 0;
   private sceneOffsetY = 0;
   private animTime = 0;
+  private graphicsQuality: GraphicsQuality;
+  private inspectMode = false;
+  private longPressTimer: number | null = null;
+  private longPressTriggered = false;
 
   private readonly boundTicker: (ticker: { deltaMS: number }) => void;
 
   constructor(
     callbacks: TownCanvasCallbacks = {},
     sprites: SpriteFactory = defaultSpriteFactory,
+    graphicsQuality: GraphicsQuality = loadGraphicsQuality(),
   ) {
     this.callbacks = callbacks;
     this.sprites = sprites;
-    this.effects = new EffectsManager(this.sprites);
+    this.graphicsQuality = graphicsQuality;
+    this.effects = new EffectsManager(this.sprites, graphicsQuality);
 
     this.tooltipText = new Text({
       text: '',
@@ -1506,6 +1517,28 @@ export class TownCanvasController {
     this.boundTicker = (ticker) => this.tick(ticker.deltaMS / 1000);
   }
 
+  private clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  public setInspectMode(enabled: boolean): void {
+    this.inspectMode = enabled;
+    if (!enabled) this.clearLongPress();
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.effects.setGraphicsQuality(quality);
+    if (this.app && !this.destroyed) {
+      const profile = getGraphicsQualityProfile(quality);
+      this.app.renderer.resolution = Math.min(window.devicePixelRatio || 1, profile.maxDpr);
+      this.handleResize();
+    }
+  }
+
   public async mount(container: HTMLElement): Promise<void> {
     if (this.destroyed || this.mounted || this.mounting) return;
     this.mounting = true;
@@ -1513,13 +1546,14 @@ export class TownCanvasController {
     const w = Math.max(1, container.clientWidth || TOWN_W);
     const h = Math.max(1, container.clientHeight || TOWN_H);
 
+    const profile = getGraphicsQualityProfile(this.graphicsQuality);
     const app = new Application();
     await app.init({
       width: w,
       height: h,
       background: 0x080a12,
-      antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: profile.antialias,
+      resolution: Math.min(window.devicePixelRatio || 1, profile.maxDpr),
       autoDensity: true,
     });
 
@@ -1792,14 +1826,19 @@ export class TownCanvasController {
 
       drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, false);
 
-      g.on('pointerover', () => {
+      let pressStartX = 0;
+      let pressStartY = 0;
+
+      g.on('pointerover', (e) => {
+        if (e.pointerType !== 'mouse') return;
         this.hoveredBuildingId = activeId;
         drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, true);
         this.showTooltip(slot.x, slot.y - slot.h / 2 - 14, label, fac);
         this.callbacks.onBuildingHover?.(activeId);
       });
 
-      g.on('pointerout', () => {
+      g.on('pointerout', (e) => {
+        if (e.pointerType !== 'mouse') return;
         if (this.hoveredBuildingId === activeId) {
           this.hoveredBuildingId = null;
           this.tooltipContainer.visible = false;
@@ -1808,7 +1847,46 @@ export class TownCanvasController {
         drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, false);
       });
 
+      g.on('pointerdown', (e) => {
+        if (e.pointerType === 'mouse') return;
+        pressStartX = e.global.x;
+        pressStartY = e.global.y;
+        this.longPressTriggered = false;
+        this.clearLongPress();
+        this.longPressTimer = window.setTimeout(() => {
+          this.longPressTimer = null;
+          this.longPressTriggered = true;
+          this.hoveredBuildingId = activeId;
+          drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, true);
+          this.showTooltip(slot.x, slot.y - slot.h / 2 - 14, label, fac);
+          this.callbacks.onBuildingHover?.(activeId);
+        }, 350);
+      });
+
+      g.on('pointermove', (e) => {
+        if (e.pointerType === 'mouse' || this.longPressTimer === null) return;
+        if (Math.hypot(e.global.x - pressStartX, e.global.y - pressStartY) > 10) {
+          this.clearLongPress();
+        }
+      });
+
+      g.on('pointerupoutside', () => {
+        this.clearLongPress();
+      });
+
       g.on('pointertap', () => {
+        this.clearLongPress();
+        if (this.longPressTriggered) {
+          this.longPressTriggered = false;
+          return;
+        }
+        if (this.inspectMode) {
+          this.hoveredBuildingId = activeId;
+          drawBuiltHotspotGraphic(g, activeId, fac, slot.w, slot.h, true);
+          this.showTooltip(slot.x, slot.y - slot.h / 2 - 14, label, fac);
+          this.callbacks.onBuildingHover?.(activeId);
+          return;
+        }
         this.callbacks.onBuildingClick?.(activeId);
       });
 
@@ -1910,6 +1988,7 @@ export class TownCanvasController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearLongPress();
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

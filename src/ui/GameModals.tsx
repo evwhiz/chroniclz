@@ -66,6 +66,11 @@ import {
   type GuardedByInfo,
   type ObjectVisitStatusInfo,
 } from './RichTooltip';
+import {
+  GRAPHICS_QUALITY_DESCRIPTIONS,
+  GRAPHICS_QUALITY_LABELS,
+  type GraphicsQuality,
+} from '../renderer/graphicsQuality';
 
 // -----------------------------------------------------------------------------
 // 1. Pause Menu Modal
@@ -73,6 +78,8 @@ import {
 
 export interface PauseMenuModalProps {
   audioSettings: AudioSettings;
+  graphicsQuality?: GraphicsQuality;
+  onUpdateGraphicsQuality?: (quality: GraphicsQuality) => void;
   showGrid?: boolean;
   onToggleGrid?: () => void;
   onlineInfo?: { role: 'host' | 'guest'; roomCode: string } | null;
@@ -100,12 +107,14 @@ const HOTKEY_REFERENCE: Array<[string, string]> = [
   ['Q', 'Toggle Auto-Combat'],
   ['Space', 'Revisit Tile / Confirm'],
   ['Arrows / WASD', 'Pan Adventure Map'],
-  ['Right-Click', 'Inspect Tile / Hero / Monster / Town'],
+  ['Right-Click / Hold', 'Inspect Tile / Hero / Monster / Town'],
   ['P / Esc', 'Pause Menu / Close Window'],
 ];
 
 export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
   audioSettings,
+  graphicsQuality = 'high',
+  onUpdateGraphicsQuality,
   showGrid = false,
   onToggleGrid,
   onlineInfo,
@@ -288,6 +297,53 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
                   </label>
                 ))}
               </div>
+
+              {onUpdateGraphicsQuality && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid rgba(212, 175, 55, 0.2)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <span className="font-display" style={{ fontSize: '0.8rem', color: 'var(--gold-bright)' }}>
+                    Graphics &amp; Performance
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Graphics Quality"
+                    style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}
+                  >
+                    {(['high', 'balanced', 'performance'] as const).map((preset) => {
+                      const active = graphicsQuality === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={`hud-icon-btn ${active ? 'active' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => onUpdateGraphicsQuality(preset)}
+                          style={{
+                            justifyContent: 'center',
+                            minHeight: 34,
+                            fontSize: '0.73rem',
+                            fontWeight: active ? 700 : 500,
+                          }}
+                        >
+                          {GRAPHICS_QUALITY_LABELS[preset]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                    {GRAPHICS_QUALITY_DESCRIPTIONS[graphicsQuality]}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"

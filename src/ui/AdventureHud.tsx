@@ -55,6 +55,7 @@ import {
   RichTooltip,
 } from './RichTooltip';
 import { TurnTimerPill } from './MultiplayerHud';
+import { useTouchInspect } from './TouchInspectContext';
 
 export interface AiTurnBannerStatus {
   playerName: string;
@@ -154,6 +155,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   turnTimerSeconds = null,
   onlineTopSlot,
 }) => {
+  const { inspectMode, toggleInspectMode, setInspectMode } = useTouchInspect();
   const [railOpen, setRailOpen] = useState(true);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const [minimapDragging, setMinimapDragging] = useState(false);
@@ -440,6 +442,20 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             )}
           </div>
 
+          {/* Inspect (?) Mode Toggle */}
+          <RichTooltip content="Toggle Inspect Mode — tap any tile, unit, or button to inspect">
+            <button
+              type="button"
+              className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+              aria-pressed={inspectMode}
+              aria-label="Toggle Inspect Mode"
+              onClick={toggleInspectMode}
+              style={{ minWidth: 32, fontWeight: 800 }}
+            >
+              ?
+            </button>
+          </RichTooltip>
+
           {/* Pause Button */}
           <RichTooltip content="Pause Menu, Save/Load, Audio & Hotkeys (Hotkey: P / Esc)">
             <button
@@ -452,6 +468,21 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
           </RichTooltip>
         </div>
       </header>
+
+      {/* Dismissible Inspect Mode Banner */}
+      {inspectMode && (
+        <div className="inspect-mode-banner hud-glass-strong" role="status">
+          <span>Inspect Mode — tap any tile, unit, or button to inspect</span>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            style={{ height: 24, padding: '0 8px', fontSize: '0.7rem' }}
+            onClick={() => setInspectMode(false)}
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       {/* AI Turn Playback Banner with Fast-Forward / Skip */}
       {(isAiTurn || aiTurnStatus) &&
