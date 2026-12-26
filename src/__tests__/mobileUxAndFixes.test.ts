@@ -11,6 +11,7 @@ import {
   isValidGraphicsQuality,
 } from '../renderer/graphicsQuality';
 import { normalizePlannedPathWithOrigin } from '../renderer/AdventureCanvas';
+import { computeTouchTooltipAnchor } from '../ui/CombatOverlay';
 import type { NewGamePlayerConfig } from '../core';
 
 describe('Iteration 8 — Mobile UX & Title/Town Fixes', () => {
@@ -202,6 +203,20 @@ describe('Iteration 8 — Mobile UX & Title/Town Fixes', () => {
       const origin = { x: 5, y: 5, layer: 0 as const };
       const dest = { x: 5, y: 5, layer: 1 as const };
       expect(normalizePlannedPathWithOrigin(origin, [dest])).toEqual([origin, dest]);
+    });
+  });
+
+  describe('computeTouchTooltipAnchor', () => {
+    it('docks tooltip to the right edge when target is on the left half', () => {
+      expect(computeTouchTooltipAnchor(200, 960)).toEqual({ x: 948, side: 'right' });
+    });
+
+    it('docks tooltip to the left edge when target is on the right half', () => {
+      expect(computeTouchTooltipAnchor(700, 960)).toEqual({ x: 12, side: 'left' });
+    });
+
+    it('clamps cleanly for narrow viewports', () => {
+      expect(computeTouchTooltipAnchor(5, 24)).toEqual({ x: 12, side: 'right' });
     });
   });
 });

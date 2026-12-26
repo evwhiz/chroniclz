@@ -1451,31 +1451,66 @@
 .inspect-mode-banner,
 .combat-touch-lock-banner {
   position: fixed;
-  top: calc(58px + env(safe-area-inset-top, 0px));
+  top: calc(76px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 8px;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 12px;
   font-size: 0.74rem;
   font-weight: 600;
   color: #fef08a;
   border: 1px solid rgba(250, 204, 21, 0.58);
-  background: rgba(15, 19, 32, 0.92);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+  background: rgba(15, 19, 32, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
   z-index: 44;
   pointer-events: auto;
-  max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  max-width: min(520px, calc(100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+}
+
+.combat-touch-lock-banner {
+  flex-direction: column;
+  gap: 3px;
+  text-align: center;
+}
+
+.combat-touch-lock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.74rem;
+}
+
+.combat-touch-lock-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fecaca;
+}
+
+.combat-touch-lock-stat {
+  color: var(--text-secondary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.combat-touch-lock-hint {
+  font-size: 0.67rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.2;
 }
 
 .inspect-mode-banner {
   color: #e0f2fe;
   border-color: rgba(56, 189, 248, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Landscape-first phone optimization (e.g. Pixel 11 Pro ~915x412) */
@@ -1597,6 +1632,16 @@
     display: none;
   }
   .combat-live-ticker {
+    width: clamp(148px, 24vw, 215px);
+    padding: 3px 6px;
+    gap: 1px;
+  }
+  .combat-ticker-row {
+    height: 14px;
+    line-height: 14px;
+    font-size: 0.63rem;
+  }
+  .combat-ticker-row:nth-child(3) {
     display: none;
   }
   .combat-bottom-dock .hud-icon-btn {
@@ -1606,15 +1651,41 @@
     font-size: 0.72rem;
     flex-shrink: 0;
   }
+  .combat-bottom-dock .combat-log-toggle-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+    font-size: 0.58rem;
+  }
 
   .inspect-mode-banner,
   .combat-touch-lock-banner {
-    top: calc(48px + env(safe-area-inset-top, 0px));
+    top: calc(76px + env(safe-area-inset-top, 0px));
     font-size: 0.68rem;
-    padding: 4px 10px;
-    gap: 8px;
+    padding: 5px 10px;
+    gap: 4px;
     white-space: normal;
     text-align: center;
+  }
+}
+
+@media (max-height: 520px) {
+  .inspect-mode-banner,
+  .combat-touch-lock-banner {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    padding: 4px 10px;
+  }
+}
+
+@media (max-width: 680px) {
+  .combat-ticker-lines {
+    display: none !important;
+  }
+  .combat-live-ticker {
+    width: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
   }
 }
 

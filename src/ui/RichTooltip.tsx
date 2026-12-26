@@ -910,19 +910,20 @@ export const CombatHoverTooltipBody: React.FC<{
   targetCreature: CreatureDefinition;
   attackPreview?: CombatAttackPreviewData | null;
   assets?: UiAssetResolver;
-}> = ({ targetUnit, targetCreature, attackPreview, assets }) => {
+  compact?: boolean;
+}> = ({ targetUnit, targetCreature, attackPreview, assets, compact = false }) => {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 286 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 5 : 8, width: compact ? 224 : 286 }}>
       {attackPreview && (
         <div
           style={{
-            padding: '8px 10px',
+            padding: compact ? '6px 8px' : '8px 10px',
             borderRadius: 8,
             background: 'linear-gradient(135deg, rgba(239,68,68,0.18), rgba(212,175,55,0.12))',
             border: '1px solid rgba(248, 113, 113, 0.5)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 4,
+            gap: compact ? 2 : 4,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
