@@ -326,6 +326,8 @@ describe('Exhaustive Secondary Skills, Specialties, 5-Faction Abilities & Hero X
     hA.spellbook = ['haste', 'lightning_bolt', 'fireball', 'chain_lightning', 'implosion'];
     hB.spellbook = [];
     hA.secondarySkills = [{ skillId: 'scholar', level: 'advanced' }]; // up to L3!
+    hB.garrisonedTownId = null;
+    if (town0.garrisonHeroId === hB.id) town0.garrisonHeroId = null;
     hB.coord = { x: hA.coord.x + 1, y: hA.coord.y, layer: hA.coord.layer };
     const meetRes = stepHero(s2, hB.id, hA.coord);
     expect(meetRes.prompt?.kind).toBe('hero_trade');
