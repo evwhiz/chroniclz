@@ -12,6 +12,7 @@ import {
   IconFlagRetreat,
   IconHandshake,
   IconHourglass,
+  IconPauseMenu,
   IconRotateCcw,
   IconScrollText,
   IconShield,
@@ -55,12 +56,28 @@ import {
   type CombatAttackPreviewData,
 } from './RichTooltip';
 import { TurnTimerPill } from './MultiplayerHud';
+import { useTouchInspect } from './TouchInspectContext';
 
 export interface CombatHoverPreviewState {
   screenX: number;
   screenY: number;
   unit: CombatUnit;
   attackPreview?: CombatAttackPreviewData | null;
+}
+
+/**
+ * Docks a touch preview tooltip on the opposite horizontal side of the
+ * tapped/hovered unit so it never covers the unit or adjacent approach hexes.
+ */
+export function computeTouchTooltipAnchor(
+  targetScreenX: number,
+  viewportWidth: number,
+): { x: number; side: 'left' | 'right' } {
+  const vw = Math.max(24, viewportWidth);
+  if (targetScreenX < vw / 2) {
+    return { x: Math.max(12, vw - 12), side: 'right' };
+  }
+  return { x: 12, side: 'left' };
 }
 
 function getCombatTickerVisual(entry: CombatLogEntry): {
@@ -176,6 +193,11 @@ export interface CombatOverlayProps {
   selectedSpellId: SpellId | null;
   isHumanTurn: boolean;
   hoverPreview?: CombatHoverPreviewState | null;
+  inspectedUnit?: CombatUnit | null;
+  onInspectUnit?: (unit: CombatUnit | null) => void;
+  onOpenPause?: () => void;
+  touchLockInfo?: { targetUnitId: string; approachCount: number; isRanged: boolean } | null;
+  onCancelTouchLock?: () => void;
   combatToast?: string | null;
   assets?: UiAssetResolver;
   onWait: () => void;
@@ -205,6 +227,11 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   selectedSpellId,
   isHumanTurn,
   hoverPreview,
+  inspectedUnit,
+  onInspectUnit,
+  onOpenPause,
+  touchLockInfo,
+  onCancelTouchLock,
   combatToast,
   assets,
   onWait,
@@ -216,6 +243,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
   onSurrender,
   onContinueAfterCombat,
 }) => {
+  const { isTouchDevice, inspectMode, toggleInspectMode, setInspectMode } = useTouchInspect();
   const [logExpanded, setLogExpanded] = useState(false);
 
   const activeUnit = combat.units.find((u) => u.id === combat.activeUnitId) ?? null;
@@ -546,97 +574,308 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
         </div>
       </div>
 
-      {/* Live Battlefield Hover Tooltip (Damage/Kills/Retaliation + Unit Stats) */}
-      {hoverPreview && combat.phase === 'active' && creaturesById[hoverPreview.unit.creatureId] && (
-        <FloatingTooltipCard x={hoverPreview.screenX} y={hoverPreview.screenY}>
-          <CombatHoverTooltipBody
-            targetUnit={hoverPreview.unit}
-            targetCreature={creaturesById[hoverPreview.unit.creatureId]}
-            attackPreview={hoverPreview.attackPreview}
-            assets={assets}
-          />
-        </FloatingTooltipCard>
+      {/* Touch Target-Lock Banner (Compact Top-Sky HUD with live strike preview — zero battlefield obstruction!) */}
+      {touchLockInfo && combat.phase === 'active' && (() => {
+        const lockedUnit =
+          (hoverPreview && hoverPreview.unit.id === touchLockInfo.targetUnitId
+            ? hoverPreview.unit
+            : combat.units.find((u) => u.id === touchLockInfo.targetUnitId)) ?? null;
+        const lockedCreature = lockedUnit ? creaturesById[lockedUnit.creatureId] : null;
+        const ap =
+          hoverPreview && hoverPreview.unit.id === touchLockInfo.targetUnitId
+            ? hoverPreview.attackPreview
+            : null;
+        return (
+          <div className="combat-touch-lock-banner hud-glass-strong" role="status">
+            <div className="combat-touch-lock-row">
+              <span className="combat-touch-lock-target">
+                <IconCrossedSwords size={12} />
+                <strong>{lockedCreature?.name ?? 'Target'}</strong>
+                {lockedUnit && (
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                    ×{lockedUnit.count}
+                  </span>
+                )}
+              </span>
+              {ap && (
+                <>
+                  <span className="combat-touch-lock-stat">
+                    Dmg{' '}
+                    <strong style={{ color: '#fef08a' }}>
+                      {formatNumber(ap.minDamage)}–{formatNumber(ap.maxDamage)}
+                    </strong>
+                  </span>
+                  <span className="combat-touch-lock-stat">
+                    Kills{' '}
+                    <strong style={{ color: '#fca5a5' }}>
+                      {ap.minKills === ap.maxKills
+                        ? ap.minKills
+                        : `${ap.minKills}–${ap.maxKills}`}
+                    </strong>
+                  </span>
+                  <span
+                    className="pill-badge"
+                    style={{
+                      fontSize: '0.62rem',
+                      padding: '1px 6px',
+                      background: ap.targetWillRetaliate
+                        ? 'rgba(245, 158, 11, 0.22)'
+                        : 'rgba(34, 197, 94, 0.22)',
+                      color: ap.targetWillRetaliate ? '#fde68a' : '#86efac',
+                    }}
+                  >
+                    <IconShield size={9} />
+                    {ap.targetWillRetaliate ? 'Will Retaliate' : 'No Retaliation'}
+                  </span>
+                  {ap.rangedPenalty && (
+                    <span
+                      className="pill-badge"
+                      style={{
+                        fontSize: '0.62rem',
+                        padding: '1px 6px',
+                        background: 'rgba(251, 146, 60, 0.2)',
+                        color: '#fdba74',
+                      }}
+                    >
+                      ½ Ranged
+                    </span>
+                  )}
+                  {ap.joustBonusPct > 0 && (
+                    <span
+                      className="pill-badge"
+                      style={{
+                        fontSize: '0.62rem',
+                        padding: '1px 6px',
+                        background: 'rgba(34, 197, 94, 0.2)',
+                        color: '#86efac',
+                      }}
+                    >
+                      +{ap.joustBonusPct}% Joust
+                    </span>
+                  )}
+                </>
+              )}
+              {onCancelTouchLock && (
+                <button
+                  type="button"
+                  className="hud-icon-btn"
+                  style={{ height: 24, minHeight: 24, padding: '0 8px', fontSize: '0.68rem' }}
+                  onClick={onCancelTouchLock}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            <div className="combat-touch-lock-hint">
+              {touchLockInfo.isRanged
+                ? 'Tap enemy again to fire'
+                : touchLockInfo.approachCount > 1
+                  ? 'Tap highlighted hex to choose angle · Tap enemy again to strike'
+                  : 'Tap enemy again to strike'}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Dismissible Inspect Mode Banner */}
+      {inspectMode && combat.phase === 'active' && (
+        <div className="inspect-mode-banner hud-glass-strong" role="status">
+          <span>Inspect Mode — tap any unit or button to inspect</span>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            style={{ height: 24, padding: '0 8px', fontSize: '0.7rem' }}
+            onClick={() => setInspectMode(false)}
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {/* Live Battlefield Hover Tooltip (suppressed during touch target-lock so battle grid stays clear) */}
+      {!inspectedUnit &&
+        !touchLockInfo &&
+        hoverPreview &&
+        combat.phase === 'active' &&
+        creaturesById[hoverPreview.unit.creatureId] && (() => {
+          const anchor = isTouchDevice
+            ? computeTouchTooltipAnchor(
+                hoverPreview.screenX,
+                typeof window !== 'undefined' ? window.innerWidth : 960,
+              )
+            : null;
+          return (
+            <FloatingTooltipCard
+              x={anchor ? anchor.x : hoverPreview.screenX}
+              y={anchor ? 78 : hoverPreview.screenY}
+              offsetX={anchor ? 0 : 14}
+              offsetY={anchor ? 0 : 14}
+            >
+              <CombatHoverTooltipBody
+                targetUnit={hoverPreview.unit}
+                targetCreature={creaturesById[hoverPreview.unit.creatureId]}
+                attackPreview={hoverPreview.attackPreview}
+                assets={assets}
+                compact={isTouchDevice}
+              />
+            </FloatingTooltipCard>
+          );
+        })()}
+
+      {/* Pinned Unit Details Card (Tap own unit, initiative portrait, long-press, or ? Inspect) */}
+      {inspectedUnit && combat.phase === 'active' && creaturesById[inspectedUnit.creatureId] && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 46,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'rgba(4, 6, 12, 0.35)',
+            pointerEvents: 'auto',
+          }}
+          onClick={() => onInspectUnit?.(null)}
+        >
+          <div
+            className="hud-glass-strong"
+            role="dialog"
+            aria-label="Unit Details"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              border: '1px solid rgba(212, 175, 55, 0.62)',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.72)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              maxWidth: 'calc(100vw - 24px)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span
+                className="font-display"
+                style={{
+                  fontSize: '0.78rem',
+                  color: inspectedUnit.side === 'attacker' ? '#93c5fd' : '#fca5a5',
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {inspectedUnit.side === 'attacker' ? 'Allied / Attacker Unit' : 'Enemy / Defender Unit'}
+              </span>
+              <button
+                type="button"
+                className="hud-icon-btn"
+                aria-label="Close Unit Details"
+                onClick={() => onInspectUnit?.(null)}
+                style={{ minHeight: 28, height: 28, padding: '0 7px' }}
+              >
+                <IconCloseRune size={13} />
+              </button>
+            </div>
+            <CreatureTooltipBody
+              creature={creaturesById[inspectedUnit.creatureId]}
+              count={inspectedUnit.count}
+              liveUnit={inspectedUnit}
+              assets={assets}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Expanded Full Battle Log Drawer (rendered outside .combat-bottom-dock so overflow-x never clips it) */}
+      {logExpanded && (
+        <div
+          className="hud-glass-strong combat-log-drawer"
+          style={{
+            position: 'fixed',
+            left: 'max(10px, env(safe-area-inset-left, 0px))',
+            bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+            width: 'min(390px, calc(100vw - 20px))',
+            maxHeight: 'min(240px, 46dvh)',
+            overflowY: 'auto',
+            padding: '8px 10px',
+            borderRadius: 9,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            fontSize: '0.72rem',
+            zIndex: 42,
+            pointerEvents: 'auto',
+            boxShadow: '0 12px 30px rgba(0,0,0,0.82)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottom: '1px solid rgba(212, 175, 55, 0.24)',
+              paddingBottom: 4,
+              marginBottom: 2,
+            }}
+          >
+            <strong className="font-display" style={{ fontSize: '0.76rem', color: 'var(--gold-bright)' }}>
+              Full Battle Log ({combat.log.length})
+            </strong>
+            <button
+              type="button"
+              className="hud-icon-btn"
+              style={{ height: 22, minHeight: 22, padding: '0 6px', fontSize: '0.64rem' }}
+              onClick={() => setLogExpanded(false)}
+              aria-label="Close Combat Log"
+            >
+              <IconCloseRune size={11} />
+            </button>
+          </div>
+          {combat.log.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.71rem' }}>
+              Battle joined — awaiting opening move.
+            </div>
+          ) : (
+            combat.log
+              .slice(-30)
+              .reverse()
+              .map((entry) => {
+                const vis = getCombatTickerVisual(entry);
+                return (
+                  <div
+                    key={entry.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 6,
+                      color: vis.color,
+                    }}
+                  >
+                    <span style={{ marginTop: 2 }}>{vis.icon}</span>
+                    <span>
+                      <span style={{ color: 'var(--text-muted)', marginRight: 5 }}>
+                        R{entry.round}
+                      </span>
+                      {entry.text}
+                    </span>
+                  </div>
+                );
+              })
+          )}
+        </div>
       )}
 
       {/* Bottom Tactical Control Dock (Anchored cleanly in bottom frame without overlapping battlefield hexes) */}
       <div className="combat-bottom-dock hud-glass">
         {/* Compact 3-Move Live Combat Ticker + Click-to-Expand Full Log */}
         <div className="combat-live-ticker">
-          {logExpanded && (
-            <div
-              className="hud-glass-strong"
-              style={{
-                position: 'absolute',
-                left: 0,
-                bottom: 'calc(100% + 8px)',
-                width: 'min(390px, 84vw)',
-                maxHeight: 205,
-                overflowY: 'auto',
-                padding: '8px 10px',
-                borderRadius: 9,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-                fontSize: '0.72rem',
-                zIndex: 25,
-                boxShadow: '0 12px 30px rgba(0,0,0,0.8)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  borderBottom: '1px solid rgba(212, 175, 55, 0.24)',
-                  paddingBottom: 4,
-                  marginBottom: 2,
-                }}
-              >
-                <strong className="font-display" style={{ fontSize: '0.76rem', color: 'var(--gold-bright)' }}>
-                  Full Battle Log ({combat.log.length})
-                </strong>
-                <button
-                  type="button"
-                  className="hud-icon-btn"
-                  style={{ height: 20, padding: '0 6px', fontSize: '0.64rem' }}
-                  onClick={() => setLogExpanded(false)}
-                >
-                  <IconCloseRune size={11} />
-                </button>
-              </div>
-              {combat.log
-                .slice(-30)
-                .reverse()
-                .map((entry) => {
-                  const vis = getCombatTickerVisual(entry);
-                  return (
-                    <div
-                      key={entry.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 6,
-                        color: vis.color,
-                      }}
-                    >
-                      <span style={{ marginTop: 2 }}>{vis.icon}</span>
-                      <span>
-                        <span style={{ color: 'var(--text-muted)', marginRight: 5 }}>
-                          R{entry.round}
-                        </span>
-                        {entry.text}
-                      </span>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-
           {(() => {
             const recentThree = combat.log.slice(-3).reverse();
             return (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <div
+                  className="combat-ticker-lines"
+                  style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}
+                >
                   {recentThree.length === 0 ? (
                     <div className="combat-ticker-row" style={{ color: 'var(--text-muted)' }}>
                       <IconScrollText size={11} style={{ flexShrink: 0 }} />
@@ -668,26 +907,26 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   )}
                 </div>
 
-                <RichTooltip content={logExpanded ? 'Collapse full combat log' : 'Expand full combat log'}>
-                  <button
-                    type="button"
-                    className={`hud-icon-btn ${logExpanded ? 'active' : ''}`}
-                    style={{
-                      height: 44,
-                      padding: '0 6px',
-                      flexDirection: 'column',
-                      gap: 1,
-                      fontSize: '0.6rem',
-                      flexShrink: 0,
-                    }}
-                    onClick={() => setLogExpanded((v) => !v)}
-                    aria-label="Toggle Combat Log"
-                  >
-                    <IconScrollText size={12} />
-                    <span>{combat.log.length}</span>
-                    {logExpanded ? <IconChevronDown size={10} /> : <IconChevronUp size={10} />}
-                  </button>
-                </RichTooltip>
+                <button
+                  type="button"
+                  className={`hud-icon-btn combat-log-toggle-btn ${logExpanded ? 'active' : ''}`}
+                  style={{
+                    height: 38,
+                    padding: '0 6px',
+                    flexDirection: 'column',
+                    gap: 1,
+                    fontSize: '0.6rem',
+                    flexShrink: 0,
+                  }}
+                  onClick={() => setLogExpanded((v) => !v)}
+                  aria-label="Toggle Combat Log"
+                  aria-expanded={logExpanded}
+                  title={logExpanded ? 'Collapse full combat log' : 'Expand full combat log'}
+                >
+                  <IconScrollText size={12} />
+                  <span>{combat.log.length}</span>
+                  {logExpanded ? <IconChevronDown size={10} /> : <IconChevronUp size={10} />}
+                </button>
               </div>
             );
           })()}
@@ -724,6 +963,15 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                 }
               >
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onInspectUnit?.(unit)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onInspectUnit?.(unit);
+                    }
+                  }}
                   style={{
                     position: 'relative',
                     padding: 3,
@@ -735,6 +983,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                     boxShadow: isActive ? '0 0 14px rgba(247, 220, 132, 0.48)' : 'none',
                     flexShrink: 0,
                     opacity: unit.hasActedThisRound ? 0.55 : 1,
+                    cursor: 'pointer',
                   }}
                 >
                   <SafePortraitImg
@@ -822,6 +1071,29 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
               <span>Auto (Q)</span>
             </button>
           </RichTooltip>
+          <button
+            type="button"
+            className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+            aria-pressed={inspectMode}
+            aria-label="Toggle Inspect Mode"
+            title="Toggle Inspect Mode — tap any unit or button to inspect"
+            onClick={toggleInspectMode}
+            style={{ minWidth: 32, fontWeight: 800 }}
+          >
+            ?
+          </button>
+          {onOpenPause && (
+            <button
+              type="button"
+              className="hud-icon-btn"
+              aria-label="Open Settings & Pause Menu"
+              title="Settings, Audio, Graphics Quality & Pause (Hotkey: P / Esc)"
+              onClick={onOpenPause}
+              style={{ minWidth: 32 }}
+            >
+              <IconPauseMenu size={14} />
+            </button>
+          )}
           <RichTooltip content="Flee the battlefield — hero survives to be re-hired at a Tavern, but remaining troops are lost.">
             <button
               type="button"

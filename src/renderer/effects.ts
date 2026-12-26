@@ -21,6 +21,10 @@ import {
   TextStyle,
 } from 'pixi.js';
 import type { SpriteFactory } from './spriteFactory';
+import {
+  getGraphicsQualityProfile,
+  type GraphicsQuality,
+} from './graphicsQuality';
 
 export type AmbientLightingMode =
   | 'surface'
@@ -160,15 +164,16 @@ export class EffectsManager {
   private ambientMode: AmbientLightingMode = 'surface';
   private boundsW = 1280;
   private boundsH = 720;
+  private quality: GraphicsQuality = 'high';
+  private bloomFilter: BlurFilter | null = null;
 
-  constructor(sprites: SpriteFactory) {
+  constructor(sprites: SpriteFactory, quality: GraphicsQuality = 'high') {
     this.sprites = sprites;
+    this.quality = quality;
 
-    // Subtle GPU Bloom filter on the bloom layer
-    const blur = new BlurFilter({ strength: 9, quality: 3 });
-    this.bloomLayer.filters = [blur];
     this.bloomLayer.eventMode = 'none';
     this.bloomLayer.addChild(this.bloomLightContainer);
+    this.applyBloomQuality();
 
     this.lightingLayer.eventMode = 'none';
     this.lightingLayer.addChild(this.ambientWash);
@@ -178,6 +183,56 @@ export class EffectsManager {
     this.particleLayer.eventMode = 'none';
     this.particleLayer.addChild(this.ambientMotesContainer);
     this.popupLayer.eventMode = 'none';
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    if (this.quality === quality) return;
+    this.quality = quality;
+    this.applyBloomQuality();
+    this.rebuildAmbientMotes();
+  }
+
+  public getGraphicsQuality(): GraphicsQuality {
+    return this.quality;
+  }
+
+  private applyBloomQuality(): void {
+    const profile = getGraphicsQualityProfile(this.quality);
+    if (profile.bloomBlur) {
+      this.bloomLayer.visible = true;
+      this.bloomLayer.alpha = 1;
+      this.syncBloomFilterState();
+    } else if (profile.bloomAdditiveGlow) {
+      this.bloomLayer.filters = [];
+      this.bloomLayer.visible = true;
+      this.bloomLayer.alpha = 0.55;
+    } else {
+      this.bloomLayer.filters = [];
+      this.bloomLayer.visible = false;
+    }
+  }
+
+  private syncBloomFilterState(): void {
+    const profile = getGraphicsQualityProfile(this.quality);
+    if (!profile.bloomBlur) {
+      if (this.bloomLayer.filters && this.bloomLayer.filters.length > 0) {
+        this.bloomLayer.filters = [];
+      }
+      return;
+    }
+    const hasBloomContent =
+      this.bloomLightContainer.children.length > 0 ||
+      this.particles.some((p) => p.inBloom);
+    if (hasBloomContent) {
+      if (!this.bloomFilter) {
+        this.bloomFilter = new BlurFilter({ strength: 6, quality: 2 });
+      }
+      if (!this.bloomLayer.filters || this.bloomLayer.filters.length === 0) {
+        this.bloomLayer.filters = [this.bloomFilter];
+      }
+    } else if (this.bloomLayer.filters && this.bloomLayer.filters.length > 0) {
+      this.bloomLayer.filters = [];
+    }
   }
 
   /**
@@ -238,13 +293,17 @@ export class EffectsManager {
     }
     this.ambientMotes.length = 0;
 
+    const profile = getGraphicsQualityProfile(this.quality);
+    if (profile.ambientMotesScale <= 0) return;
+
     const glowTex = this.sprites.getSoftGlowTexture('#ffffff');
     const isNecro = this.ambientMode.includes('necropolis');
     const isInferno = this.ambientMode.includes('inferno');
     const isTower = this.ambientMode.includes('tower');
     const isRampart = this.ambientMode.includes('rampart');
     const isUnder = this.ambientMode === 'underground';
-    const count = isUnder || isInferno ? 36 : isNecro ? 38 : isTower ? 34 : 30;
+    const baseCount = isUnder || isInferno ? 36 : isNecro ? 38 : isTower ? 34 : 30;
+    const count = Math.max(0, Math.round(baseCount * profile.ambientMotesScale));
 
     for (let i = 0; i < count; i++) {
       const sprite = new Sprite(glowTex);
@@ -339,6 +398,7 @@ export class EffectsManager {
         entry.bloomSprite.alpha = spec.intensity * 0.85;
       }
     }
+    this.syncBloomFilterState();
   }
 
   // ---------------------------------------------------------------------------
@@ -360,6 +420,9 @@ export class EffectsManager {
     inBloom?: boolean;
     rotationSpeed?: number;
   }): void {
+    const profile = getGraphicsQualityProfile(this.quality);
+    if (this.particles.length >= profile.maxParticles) return;
+
     const glowTex = this.sprites.getSoftGlowTexture('#ffffff');
     const sprite = new Sprite(glowTex);
     sprite.anchor.set(0.5);
@@ -386,6 +449,10 @@ export class EffectsManager {
       rotationSpeed: opts.rotationSpeed ?? 0,
       inBloom: Boolean(opts.inBloom),
     });
+
+    if (opts.inBloom) {
+      this.syncBloomFilterState();
+    }
   }
 
   public spawnFireball(x: number, y: number, radius = 64): void {
@@ -863,10 +930,12 @@ export class EffectsManager {
     }
 
     // Update particles
+    let removedInBloom = false;
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
+        if (p.inBloom) removedInBloom = true;
         p.sprite.destroy();
         this.particles.splice(i, 1);
         continue;
@@ -881,6 +950,9 @@ export class EffectsManager {
       const scale = p.startScale + (p.endScale - p.startScale) * t;
       p.sprite.scale.set(scale);
       p.sprite.alpha = p.startAlpha * (1 - t);
+    }
+    if (removedInBloom) {
+      this.syncBloomFilterState();
     }
 
     // Update jagged lightning bolts

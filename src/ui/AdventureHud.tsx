@@ -55,6 +55,7 @@ import {
   RichTooltip,
 } from './RichTooltip';
 import { TurnTimerPill } from './MultiplayerHud';
+import { useTouchInspect } from './TouchInspectContext';
 
 export interface AiTurnBannerStatus {
   playerName: string;
@@ -154,6 +155,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   turnTimerSeconds = null,
   onlineTopSlot,
 }) => {
+  const { inspectMode, toggleInspectMode, setInspectMode } = useTouchInspect();
   const [railOpen, setRailOpen] = useState(true);
   const [audioPopoverOpen, setAudioPopoverOpen] = useState(false);
   const [minimapDragging, setMinimapDragging] = useState(false);
@@ -440,18 +442,46 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
             )}
           </div>
 
+          {/* Inspect (?) Mode Toggle */}
+          <button
+            type="button"
+            className={`hud-icon-btn hud-inspect-btn ${inspectMode ? 'active' : ''}`}
+            aria-pressed={inspectMode}
+            aria-label="Toggle Inspect Mode"
+            title="Toggle Inspect Mode — tap any tile, unit, or button to inspect"
+            onClick={toggleInspectMode}
+            style={{ minWidth: 32, fontWeight: 800 }}
+          >
+            ?
+          </button>
+
           {/* Pause Button */}
-          <RichTooltip content="Pause Menu, Save/Load, Audio & Hotkeys (Hotkey: P / Esc)">
-            <button
-              type="button"
-              className="hud-icon-btn"
-              onClick={onOpenPause}
-            >
-              <IconPauseMenu size={14} />
-            </button>
-          </RichTooltip>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            aria-label="Open Pause Menu & Settings"
+            title="Pause Menu, Save/Load, Audio, Graphics & Hotkeys (Hotkey: P / Esc)"
+            onClick={onOpenPause}
+          >
+            <IconPauseMenu size={14} />
+          </button>
         </div>
       </header>
+
+      {/* Dismissible Inspect Mode Banner */}
+      {inspectMode && (
+        <div className="inspect-mode-banner hud-glass-strong" role="status">
+          <span>Inspect Mode — tap any tile, unit, or button to inspect</span>
+          <button
+            type="button"
+            className="hud-icon-btn"
+            style={{ height: 24, padding: '0 8px', fontSize: '0.7rem' }}
+            onClick={() => setInspectMode(false)}
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       {/* AI Turn Playback Banner with Fast-Forward / Skip */}
       {(isAiTurn || aiTurnStatus) &&

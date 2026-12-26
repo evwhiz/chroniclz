@@ -36,6 +36,11 @@ import {
   spriteFactory as defaultSpriteFactory,
 } from './spriteFactory';
 import { EffectsManager, type BadgeBurstKind, type ProjectileStyle } from './effects';
+import {
+  getGraphicsQualityProfile,
+  loadGraphicsQuality,
+  type GraphicsQuality,
+} from './graphicsQuality';
 
 // Logical canvas dimensions (clean 16:9-ish tactical staging)
 const SCENE_W = 1280;
@@ -238,6 +243,65 @@ export function computeAttackApproachHex(
     twoHex,
   );
   return res ? res.headHex : null;
+}
+
+/**
+ * Returns every valid unique melee approach placement around `targetHex`
+ * (deduplicated by contactHex) so touch devices can display clickable
+ * attack-angle hexes around a locked enemy target.
+ */
+export function getAllAttackApproaches(
+  targetHex: HexCoord,
+  validHeadSet: Set<string>,
+  twoHex?: TwoHexApproachOptions,
+): AttackApproachResolution[] {
+  const dir = twoHex ? (twoHex.facing === 'right' ? 1 : -1) : 0;
+  const seenContact = new Set<string>();
+  const results: AttackApproachResolution[] = [];
+
+  const pushUnique = (contact: HexCoord, head: HexCoord, tail?: HexCoord) => {
+    const k = hexKey(contact);
+    if (seenContact.has(k)) return;
+    seenContact.add(k);
+    results.push({ headHex: head, tailHex: tail, contactHex: contact });
+  };
+
+  for (const neighbor of getHexNeighbors(targetHex)) {
+    if (!twoHex) {
+      if (validHeadSet.has(hexKey(neighbor))) {
+        pushUnique(neighbor, neighbor);
+      }
+      continue;
+    }
+
+    // 1. Already adjacent stay-in-place (via current head or current tail)
+    if (
+      (neighbor.col === twoHex.currentHead.col && neighbor.row === twoHex.currentHead.row) ||
+      (twoHex.currentTail &&
+        neighbor.col === twoHex.currentTail.col &&
+        neighbor.row === twoHex.currentTail.row)
+    ) {
+      pushUnique(neighbor, twoHex.currentHead, twoHex.currentTail);
+      continue;
+    }
+
+    // 2. Land with HEAD on neighbor (tail behind at neighbor.col - dir)
+    if (validHeadSet.has(hexKey(neighbor))) {
+      const tail = { col: neighbor.col - dir, row: neighbor.row };
+      if (isValidHex(tail)) {
+        pushUnique(neighbor, neighbor, tail);
+        continue;
+      }
+    }
+
+    // 3. Land with TAIL on neighbor (head shifted forward at neighbor.col + dir)
+    const shiftedHead = { col: neighbor.col + dir, row: neighbor.row };
+    if (isValidHex(shiftedHead) && validHeadSet.has(hexKey(shiftedHead))) {
+      pushUnique(neighbor, shiftedHead, neighbor);
+    }
+  }
+
+  return results;
 }
 
 // -----------------------------------------------------------------------------
@@ -494,6 +558,9 @@ export interface CombatCanvasCallbacks {
     screenY?: number,
   ) => void;
   onUnitRightClick?: (unit: CombatUnit) => void;
+  onTouchLockChange?: (
+    info: { targetUnitId: string; approachCount: number; isRanged: boolean } | null,
+  ) => void;
 }
 
 export interface CombatUpdateOptions {
@@ -521,6 +588,7 @@ interface RenderedUnit {
   baseY: number;
   baseScale: number;
   isIllustrated: boolean;
+  isFlyer: boolean;
   unit: CombatUnit;
 }
 
@@ -544,6 +612,7 @@ export class CombatCanvasController {
   private mounting = false;
   private viewW = SCENE_W;
   private viewH = SCENE_H;
+  private graphicsQuality: GraphicsQuality;
 
   // Root responsive stage container (scaled to fit SCENE_W x SCENE_H)
   private readonly sceneRoot = new Container();
@@ -574,6 +643,18 @@ export class CombatCanvasController {
   private hoveredLandingHexes: HexCoord[] = [];
   private hoveredTargetUnitId: string | undefined = undefined;
 
+  // Touch target-lock & long-press inspect state
+  private lockedTargetUnitId: string | null = null;
+  private lockedTargetHex: HexCoord | null = null;
+  private lockedApproaches: AttackApproachResolution[] = [];
+  private lockedSelectedApproach: AttackApproachResolution | null = null;
+  private lockedSpellHex: HexCoord | null = null;
+  private inspectMode = false;
+  private longPressTimer: number | null = null;
+  private longPressTriggered = false;
+  private touchDownPos: { x: number; y: number } | null = null;
+  private touchMoved = false;
+
   private sceneScale = 1;
   private sceneOffsetX = 0;
   private sceneOffsetY = 0;
@@ -586,6 +667,8 @@ export class CombatCanvasController {
   // Bound DOM listeners
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerDown: (e: PointerEvent) => void;
+  private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerCancel: (e: PointerEvent) => void;
   private readonly boundPointerLeave: () => void;
   private readonly boundContextMenu: (e: MouseEvent) => void;
   private readonly boundTicker: (ticker: { deltaMS: number }) => void;
@@ -593,16 +676,61 @@ export class CombatCanvasController {
   constructor(
     callbacks: CombatCanvasCallbacks = {},
     sprites: SpriteFactory = defaultSpriteFactory,
+    graphicsQuality: GraphicsQuality = loadGraphicsQuality(),
   ) {
     this.callbacks = callbacks;
     this.sprites = sprites;
-    this.effects = new EffectsManager(this.sprites);
+    this.graphicsQuality = graphicsQuality;
+    this.effects = new EffectsManager(this.sprites, graphicsQuality);
 
     this.boundPointerMove = this.handlePointerMove.bind(this);
     this.boundPointerDown = this.handlePointerDown.bind(this);
+    this.boundPointerUp = this.handlePointerUp.bind(this);
+    this.boundPointerCancel = this.handlePointerCancel.bind(this);
     this.boundPointerLeave = this.handlePointerLeave.bind(this);
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
     this.boundTicker = (ticker) => this.tick(ticker.deltaMS / 1000);
+  }
+
+  private clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  public setInspectMode(enabled: boolean): void {
+    this.inspectMode = enabled;
+    if (enabled) {
+      this.clearTouchTargetLock();
+    } else {
+      this.clearLongPress();
+    }
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.effects.setGraphicsQuality(quality);
+    if (this.app && !this.destroyed) {
+      const profile = getGraphicsQualityProfile(quality);
+      this.app.renderer.resolution = Math.min(window.devicePixelRatio || 1, profile.maxDpr);
+      this.handleResize();
+    }
+  }
+
+  public clearTouchTargetLock(): void {
+    const hadLock = Boolean(this.lockedTargetUnitId || this.lockedSpellHex);
+    this.lockedTargetUnitId = null;
+    this.lockedTargetHex = null;
+    this.lockedApproaches = [];
+    this.lockedSelectedApproach = null;
+    this.lockedSpellHex = null;
+    if (hadLock) {
+      this.callbacks.onTouchLockChange?.(null);
+      this.callbacks.onHexHover?.(null, undefined, undefined, 0, 0);
+      this.redrawTacticalOverlays();
+      this.redrawCursor();
+    }
   }
 
   public async mount(container: HTMLElement): Promise<void> {
@@ -612,13 +740,14 @@ export class CombatCanvasController {
     const w = Math.max(1, container.clientWidth || SCENE_W);
     const h = Math.max(1, container.clientHeight || SCENE_H);
 
+    const profile = getGraphicsQualityProfile(this.graphicsQuality);
     const app = new Application();
     await app.init({
       width: w,
       height: h,
       background: 0x070910,
-      antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: profile.antialias,
+      resolution: Math.min(window.devicePixelRatio || 1, profile.maxDpr),
       autoDensity: true,
     });
 
@@ -637,6 +766,7 @@ export class CombatCanvasController {
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
+    canvas.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(canvas);
 
@@ -667,6 +797,8 @@ export class CombatCanvasController {
 
     canvas.addEventListener('pointermove', this.boundPointerMove);
     canvas.addEventListener('pointerdown', this.boundPointerDown);
+    canvas.addEventListener('pointerup', this.boundPointerUp);
+    canvas.addEventListener('pointercancel', this.boundPointerCancel);
     canvas.addEventListener('pointerleave', this.boundPointerLeave);
     canvas.addEventListener('contextmenu', this.boundContextMenu);
 
@@ -715,6 +847,11 @@ export class CombatCanvasController {
   // ---------------------------------------------------------------------------
 
   public updateState(combat: CombatState, options: CombatUpdateOptions = {}): void {
+    const prevActiveUnitId = this.combat?.activeUnitId;
+    const prevPhase = this.combat?.phase;
+    const prevSpellId = this.spellPreview?.spellId ?? null;
+    const nextSpellId = options.spellPreview?.spellId ?? null;
+
     this.combat = combat;
     this.reachableSet = new Set((options.reachableHexes ?? []).map(hexKey));
     this.spellPreview = options.spellPreview ?? null;
@@ -722,6 +859,15 @@ export class CombatCanvasController {
     this.validSpellUnitIdSet = new Set(options.validSpellUnitIds ?? []);
     this.activeUnitCanShootOverride = options.activeUnitCanShoot;
     this.rangedPenaltyFn = options.rangedPenaltyAtHex;
+
+    if (
+      prevActiveUnitId !== combat.activeUnitId ||
+      prevPhase !== combat.phase ||
+      combat.phase !== 'active' ||
+      prevSpellId !== nextSpellId
+    ) {
+      this.clearTouchTargetLock();
+    }
 
     if (this.mounted) {
       this.syncScene();
@@ -1428,6 +1574,16 @@ export class CombatCanvasController {
         container.addChild(pillText);
         this.unitLayer.addChild(container);
 
+        const cid = unit.creatureId;
+        const isFlyer =
+          Boolean(CREATURES[cid]?.abilities.includes('flying')) ||
+          cid.includes('angel') ||
+          cid.includes('griffin') ||
+          cid.includes('dragon') ||
+          cid.includes('wight') ||
+          cid.includes('wraith') ||
+          cid === 'vampire_lord';
+
         view = {
           container,
           shadow,
@@ -1440,16 +1596,26 @@ export class CombatCanvasController {
           baseY: cy,
           baseScale,
           isIllustrated: resolved.isIllustrated,
+          isFlyer,
           unit,
         };
         this.unitViews.set(unit.id, view);
       } else {
+        const cid = unit.creatureId;
         view.unit = unit;
         if (view.sprite.texture !== tex) view.sprite.texture = tex;
         view.baseX = cx;
         view.baseY = cy;
         view.baseScale = baseScale;
         view.isIllustrated = resolved.isIllustrated;
+        view.isFlyer =
+          Boolean(CREATURES[cid]?.abilities.includes('flying')) ||
+          cid.includes('angel') ||
+          cid.includes('griffin') ||
+          cid.includes('dragon') ||
+          cid.includes('wight') ||
+          cid.includes('wraith') ||
+          cid === 'vampire_lord';
       }
 
       const signX = view.isIllustrated && unit.facing === 'left' ? -1 : 1;
@@ -1628,6 +1794,57 @@ export class CombatCanvasController {
       this.overlayGraphic
         .fill({ color: 0xfacc15, alpha: 0.28 })
         .stroke({ width: 2.2, color: 0xfef08a, alpha: 0.95 });
+    }
+
+    // 4. Touch target-lock ring & clickable melee attack-angle chevrons
+    if (this.lockedTargetHex) {
+      const tp = hexToPixel(this.lockedTargetHex);
+      this.drawHexPolygon(this.overlayGraphic, tp.x, tp.y, HEX_RADIUS - 1);
+      this.overlayGraphic
+        .fill({ color: 0xef4444, alpha: 0.2 })
+        .stroke({ width: 3.2, color: 0xfca5a5, alpha: 0.96 });
+
+      for (const ap of this.lockedApproaches) {
+        const isSelected =
+          this.lockedSelectedApproach &&
+          ap.contactHex.col === this.lockedSelectedApproach.contactHex.col &&
+          ap.contactHex.row === this.lockedSelectedApproach.contactHex.row;
+        const cp = hexToPixel(ap.contactHex);
+        this.drawHexPolygon(this.overlayGraphic, cp.x, cp.y, HEX_RADIUS - 2.5);
+        this.overlayGraphic
+          .fill({ color: isSelected ? 0xf59e0b : 0xfacc15, alpha: isSelected ? 0.38 : 0.22 })
+          .stroke({
+            width: isSelected ? 2.8 : 2,
+            color: isSelected ? 0xfef08a : 0xfde68a,
+            alpha: isSelected ? 0.98 : 0.85,
+          });
+
+        // Directional chevron pointing from approach hex toward locked target hex
+        const angle = Math.atan2(tp.y - cp.y, tp.x - cp.x);
+        const cx = cp.x + Math.cos(angle) * 6;
+        const cy = cp.y + Math.sin(angle) * 6;
+        const tipX = cx + Math.cos(angle) * 10;
+        const tipY = cy + Math.sin(angle) * 10;
+        const wingL = {
+          x: cx + Math.cos(angle + Math.PI * 0.72) * 8,
+          y: cy + Math.sin(angle + Math.PI * 0.72) * 8,
+        };
+        const wingR = {
+          x: cx + Math.cos(angle - Math.PI * 0.72) * 8,
+          y: cy + Math.sin(angle - Math.PI * 0.72) * 8,
+        };
+        this.overlayGraphic
+          .poly([tipX, tipY, wingL.x, wingL.y, wingR.x, wingR.y])
+          .fill({ color: isSelected ? 0xfef9c3 : 0xfde047, alpha: 0.96 })
+          .stroke({ width: 1.2, color: 0x451a03, alpha: 0.85 });
+      }
+    }
+
+    // 5. Touch-locked spell target highlight
+    if (this.spellPreview && this.lockedSpellHex) {
+      const sp = hexToPixel(this.lockedSpellHex);
+      this.drawHexPolygon(this.overlayGraphic, sp.x, sp.y, HEX_RADIUS - 1);
+      this.overlayGraphic.stroke({ width: 3, color: 0xe9d5ff, alpha: 0.95 });
     }
   }
 
@@ -1819,32 +2036,248 @@ export class CombatCanvasController {
     );
   }
 
+  private lockTargetForTouch(
+    target: CombatUnit,
+    hex: HexCoord,
+    sceneX: number,
+    sceneY: number,
+    clientX: number,
+    clientY: number,
+  ): void {
+    const active = this.combat?.units.find((u) => u.id === this.combat?.activeUnitId);
+    if (!active) return;
+    const isRanged = this.canActiveUnitShoot();
+    let approaches: AttackApproachResolution[] = [];
+    let selected: AttackApproachResolution | null = null;
+
+    if (!isRanged) {
+      const validHeads = new Set(this.reachableSet);
+      validHeads.add(hexKey(active.hex));
+      const twoHex = active.tailHex
+        ? {
+            facing: active.facing,
+            currentHead: active.hex,
+            currentTail: active.tailHex,
+          }
+        : undefined;
+      approaches = getAllAttackApproaches(hex, validHeads, twoHex);
+      if (approaches.length === 0) {
+        // Enemy is unreachable in melee; just show its inspection preview
+        this.hoveredHex = hex;
+        this.hoveredTargetUnitId = target.id;
+        this.redrawTacticalOverlays();
+        this.callbacks.onHexHover?.(hex, undefined, target.id, clientX, clientY);
+        return;
+      }
+      selected =
+        resolveAttackApproach(hex, sceneX, sceneY, validHeads, twoHex) ?? approaches[0];
+    }
+
+    this.lockedTargetUnitId = target.id;
+    this.lockedTargetHex = hex;
+    this.lockedApproaches = approaches;
+    this.lockedSelectedApproach = selected;
+    this.hoveredHex = hex;
+    this.hoveredTargetUnitId = target.id;
+    this.hoveredApproachHex = selected?.headHex;
+    this.hoveredContactHex = selected?.contactHex;
+    this.hoveredLandingHexes = selected
+      ? selected.tailHex
+        ? [selected.headHex, selected.tailHex]
+        : [selected.headHex]
+      : [];
+
+    this.redrawTacticalOverlays();
+    this.redrawCursor();
+    this.callbacks.onTouchLockChange?.({
+      targetUnitId: target.id,
+      approachCount: approaches.length,
+      isRanged,
+    });
+    this.callbacks.onHexHover?.(hex, selected?.headHex, target.id, clientX, clientY);
+  }
+
   private handlePointerMove(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      if (this.touchDownPos && Math.hypot(e.clientX - this.touchDownPos.x, e.clientY - this.touchDownPos.y) > 10) {
+        this.touchMoved = true;
+        this.clearLongPress();
+      }
+      return;
+    }
     const pt = this.clientToScene(e.clientX, e.clientY);
     this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
   }
 
   private handlePointerDown(e: PointerEvent): void {
-    const pt = this.clientToScene(e.clientX, e.clientY);
-    this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
-    if (!this.hoveredHex) return;
+    if (e.pointerType === 'mouse') {
+      const pt = this.clientToScene(e.clientX, e.clientY);
+      this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
+      if (!this.hoveredHex) return;
 
-    if (e.button === 2) {
-      const unit = this.findUnitAtHex(this.hoveredHex);
-      if (unit) this.callbacks.onUnitRightClick?.(unit);
+      if (e.button === 2) {
+        const unit = this.findUnitAtHex(this.hoveredHex);
+        if (unit) this.callbacks.onUnitRightClick?.(unit);
+        return;
+      }
+
+      if (e.button === 0) {
+        if (this.inspectMode) {
+          const unit = this.findUnitAtHex(this.hoveredHex);
+          if (unit) this.callbacks.onUnitRightClick?.(unit);
+          return;
+        }
+        this.callbacks.onHexClick?.(
+          this.hoveredHex,
+          this.hoveredApproachHex,
+          this.hoveredTargetUnitId,
+        );
+      }
       return;
     }
 
-    if (e.button === 0) {
-      this.callbacks.onHexClick?.(
-        this.hoveredHex,
-        this.hoveredApproachHex,
-        this.hoveredTargetUnitId,
+    // Touch / Pen path: long-press 350ms to inspect unit, tap handled on pointerup
+    this.touchDownPos = { x: e.clientX, y: e.clientY };
+    this.touchMoved = false;
+    this.longPressTriggered = false;
+    this.clearLongPress();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    this.longPressTimer = window.setTimeout(() => {
+      this.longPressTimer = null;
+      if (this.touchMoved || !this.touchDownPos) return;
+      const pt = this.clientToScene(startX, startY);
+      const hex = pixelToHex(pt.x, pt.y);
+      if (!hex) return;
+      const unit = this.findUnitAtHex(hex);
+      if (unit) {
+        this.longPressTriggered = true;
+        this.callbacks.onUnitRightClick?.(unit);
+      }
+    }, 350);
+  }
+
+  private handlePointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    this.clearLongPress();
+    const wasMoved = this.touchMoved;
+    const wasLongPress = this.longPressTriggered;
+    this.touchDownPos = null;
+    this.touchMoved = false;
+    this.longPressTriggered = false;
+
+    if (wasMoved || wasLongPress || !this.combat || this.combat.phase !== 'active') return;
+
+    const pt = this.clientToScene(e.clientX, e.clientY);
+    const hex = pixelToHex(pt.x, pt.y);
+    if (!hex) {
+      this.clearTouchTargetLock();
+      return;
+    }
+
+    const tappedUnit = this.findUnitAtHex(hex);
+    const active = this.combat.units.find((u) => u.id === this.combat?.activeUnitId);
+
+    // Inspect (?) mode: single tap inspects unit card cleanly
+    if (this.inspectMode) {
+      if (tappedUnit) {
+        this.callbacks.onUnitRightClick?.(tappedUnit);
+      } else {
+        this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    // Spell casting on touch: first tap previews AoE, second tap on same hex casts
+    if (this.spellPreview) {
+      const isValid = this.validSpellHexes.some((h) => h.col === hex.col && h.row === hex.row);
+      if (!isValid) {
+        this.lockedSpellHex = null;
+        this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
+        return;
+      }
+      if (
+        this.lockedSpellHex &&
+        this.lockedSpellHex.col === hex.col &&
+        this.lockedSpellHex.row === hex.row
+      ) {
+        const targetUnitId = tappedUnit?.id;
+        this.lockedSpellHex = null;
+        this.callbacks.onHexClick?.(hex, undefined, targetUnitId);
+        return;
+      }
+      this.lockedSpellHex = hex;
+      this.updateHoverAt(pt.x, pt.y, e.clientX, e.clientY);
+      return;
+    }
+
+    // Active touch target lock: tap approach hex to strike from that angle, or tap enemy again for default angle
+    if (this.lockedTargetUnitId && this.lockedTargetHex) {
+      const matchedApproach = this.lockedApproaches.find(
+        (ap) =>
+          (ap.contactHex.col === hex.col && ap.contactHex.row === hex.row) ||
+          (ap.headHex.col === hex.col && ap.headHex.row === hex.row),
       );
+      if (matchedApproach) {
+        const targetHex = this.lockedTargetHex;
+        const targetUnitId = this.lockedTargetUnitId;
+        this.clearTouchTargetLock();
+        this.callbacks.onHexClick?.(targetHex, matchedApproach.headHex, targetUnitId);
+        return;
+      }
+
+      if (tappedUnit && tappedUnit.id === this.lockedTargetUnitId) {
+        const targetHex = this.lockedTargetHex;
+        const targetUnitId = this.lockedTargetUnitId;
+        const defaultApproach = this.lockedSelectedApproach?.headHex;
+        this.clearTouchTargetLock();
+        this.callbacks.onHexClick?.(targetHex, defaultApproach, targetUnitId);
+        return;
+      }
+
+      if (tappedUnit && active && tappedUnit.side !== active.side) {
+        this.lockTargetForTouch(tappedUnit, hex, pt.x, pt.y, e.clientX, e.clientY);
+        return;
+      }
+
+      this.clearTouchTargetLock();
+      if (!tappedUnit && this.reachableSet.has(hexKey(hex))) {
+        this.callbacks.onHexClick?.(hex, undefined, undefined);
+      } else if (tappedUnit) {
+        this.callbacks.onUnitRightClick?.(tappedUnit);
+      }
+      return;
+    }
+
+    // No active lock
+    if (tappedUnit && active && tappedUnit.side !== active.side) {
+      this.lockTargetForTouch(tappedUnit, hex, pt.x, pt.y, e.clientX, e.clientY);
+      return;
+    }
+
+    if (!tappedUnit && this.reachableSet.has(hexKey(hex))) {
+      this.callbacks.onHexClick?.(hex, undefined, undefined);
+      return;
+    }
+
+    if (tappedUnit) {
+      this.hoveredHex = hex;
+      this.hoveredTargetUnitId = tappedUnit.id;
+      this.redrawTacticalOverlays();
+      this.callbacks.onUnitRightClick?.(tappedUnit);
     }
   }
 
+  private handlePointerCancel(): void {
+    this.clearLongPress();
+    this.touchDownPos = null;
+    this.touchMoved = false;
+    this.longPressTriggered = false;
+  }
+
   private handlePointerLeave(): void {
+    if (this.lockedTargetUnitId) return;
     this.hoveredHex = null;
     this.hoveredApproachHex = undefined;
     this.hoveredContactHex = undefined;
@@ -1872,8 +2305,9 @@ export class CombatCanvasController {
     if (this.destroyed) return;
     this.animTime += dt;
     this.ambientAuraTimer += dt;
-    const emitAmbientAura = this.ambientAuraTimer >= 0.28;
-    if (emitAmbientAura) this.ambientAuraTimer = 0;
+    const profile = getGraphicsQualityProfile(this.graphicsQuality);
+    const emitAmbientAura = profile.ambientUnitAuras && this.ambientAuraTimer >= 0.28;
+    if (this.ambientAuraTimer >= 0.28) this.ambientAuraTimer = 0;
 
     if (this.spellPreview && this.validSpellHexes.length > 0) {
       this.spellTargetGraphic.alpha = 0.65 + 0.35 * Math.sin(this.animTime * 4.8);
@@ -1896,13 +2330,14 @@ export class CombatCanvasController {
         fx.timer -= dt;
         if (fx.timer <= 0) {
           this.unitHitFx.delete(id);
-          view.sprite.tint = 0xffffff;
+          if (view.sprite.tint !== 0xffffff) view.sprite.tint = 0xffffff;
         } else {
           const ratio = fx.timer / fx.duration;
           shakeX = Math.sin(this.animTime * 68) * fx.shakeAmp * ratio;
-          view.sprite.tint = ratio > 0.35 ? fx.tint : 0xffffff;
+          const nextTint = ratio > 0.35 ? fx.tint : 0xffffff;
+          if (view.sprite.tint !== nextTint) view.sprite.tint = nextTint;
         }
-      } else {
+      } else if (view.sprite.tint !== 0xffffff) {
         view.sprite.tint = 0xffffff;
       }
 
@@ -1910,16 +2345,7 @@ export class CombatCanvasController {
       if (override) {
         view.container.position.set(override.x + shakeX, override.y);
       } else {
-        const cid = view.unit.creatureId;
-        const isFlyer =
-          Boolean(CREATURES[cid]?.abilities.includes('flying')) ||
-          cid.includes('angel') ||
-          cid.includes('griffin') ||
-          cid.includes('dragon') ||
-          cid.includes('wight') ||
-          cid.includes('wraith') ||
-          cid === 'vampire_lord';
-        const hover = isFlyer ? Math.sin(this.animTime * 3.1 + idx) * 5.5 : 0;
+        const hover = view.isFlyer ? Math.sin(this.animTime * 3.1 + idx) * 5.5 : 0;
         view.sprite.y = hover;
         // Shadow gently narrows as a flyer rises
         const shadowScale = 1 - Math.max(0, -hover) * 0.025;
@@ -1928,7 +2354,7 @@ export class CombatCanvasController {
         view.container.position.set(view.baseX + shakeX, view.baseY);
 
         if (emitAmbientAura && Math.random() < 0.45) {
-          const auraCol = this.getUnitAmbientAuraColor(cid);
+          const auraCol = this.getUnitAmbientAuraColor(view.unit.creatureId);
           if (auraCol !== null) {
             this.effects.spawnMotionTrail(
               view.baseX + (Math.random() - 0.5) * 32,
@@ -1948,6 +2374,7 @@ export class CombatCanvasController {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearLongPress();
 
     this.unsubscribeAssets?.();
     this.unsubscribeAssets = null;
@@ -1959,6 +2386,8 @@ export class CombatCanvasController {
       const canvas = this.app.canvas;
       canvas.removeEventListener('pointermove', this.boundPointerMove);
       canvas.removeEventListener('pointerdown', this.boundPointerDown);
+      canvas.removeEventListener('pointerup', this.boundPointerUp);
+      canvas.removeEventListener('pointercancel', this.boundPointerCancel);
       canvas.removeEventListener('pointerleave', this.boundPointerLeave);
       canvas.removeEventListener('contextmenu', this.boundContextMenu);
       this.app.ticker.remove(this.boundTicker);

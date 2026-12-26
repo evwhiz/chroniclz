@@ -92,6 +92,11 @@ export {
 } from './GameModals';
 export { useHotkeys, type HotkeyHandlers } from './useHotkeys';
 export {
+  TouchInspectProvider,
+  useTouchInspect,
+  type TouchInspectContextValue,
+} from './TouchInspectContext';
+export {
   CREATURE_ABILITY_INFO,
   getRequiredWisdomForTier,
   formatWisdomRequirementLabel,

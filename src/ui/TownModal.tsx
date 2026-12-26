@@ -69,6 +69,7 @@ import {
   RichTooltip,
   SpellTooltipBody,
 } from './RichTooltip';
+import { useTouchInspect } from './TouchInspectContext';
 
 export type TownTabId =
   | 'build'
@@ -213,6 +214,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   const [selectedTavernTplId, setSelectedTavernTplId] = useState<string | null>(
     town.tavernHeroTemplateIds[0] ?? null,
   );
+  const { isTouchDevice, inspectMode, toggleInspectMode } = useTouchInspect();
   const [townSwitcherOpen, setTownSwitcherOpen] = useState(false);
 
   const factionMeta = FACTION_META[town.faction];
@@ -545,6 +547,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                 )}
               </div>
               <div
+                className="town-header-subtitle"
                 style={{
                   fontSize: '0.68rem',
                   color: 'var(--text-secondary)',
@@ -558,12 +561,15 @@ export const TownModal: React.FC<TownModalProps> = ({
                 ) : (
                   <span style={{ color: '#4ade80' }}>Ready to build (0/1)</span>
                 )}{' '}
-                · Hover structures below to preview blueprints
+                ·{' '}
+                {isTouchDevice
+                  ? 'Long-press or tap ? Inspect to preview blueprints'
+                  : 'Hover structures below to preview blueprints'}
               </div>
             </div>
           </div>
 
-          {/* Single-Row Calendar + Resource Strip + Leave Town */}
+          {/* Single-Row Calendar + Scrollable Resource Strip + Inspect + Leave Town */}
           <div className="town-header-right">
             {date && (
               <RichTooltip
@@ -585,7 +591,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                   </div>
                 }
               >
-                <div className="hud-calendar-pill town-header-calendar">
+                <div className="hud-calendar-pill town-header-calendar" data-testid="town-calendar-pill">
                   <IconCalendarSun size={13} />
                   <span>
                     M{date.month} · W{date.week} · Day {date.day}
@@ -610,7 +616,18 @@ export const TownModal: React.FC<TownModalProps> = ({
             </div>
             <button
               type="button"
-              className="homm-btn"
+              className={`hud-icon-btn town-inspect-btn ${inspectMode ? 'active' : ''}`}
+              aria-pressed={inspectMode}
+              aria-label="Toggle Inspect Mode"
+              title={inspectMode ? 'Inspect Mode ON (tap to exit)' : 'Inspect Mode (tap any structure or button to inspect)'}
+              onClick={toggleInspectMode}
+              style={{ flexShrink: 0, minWidth: 32, padding: '5px 8px', fontWeight: 800 }}
+            >
+              ?
+            </button>
+            <button
+              type="button"
+              className="homm-btn town-leave-btn"
               style={{
                 padding: '5px 11px',
                 fontSize: '0.74rem',
@@ -620,7 +637,7 @@ export const TownModal: React.FC<TownModalProps> = ({
               onClick={onClose}
             >
               <IconCloseRune size={13} />
-              Leave Town
+              <span className="town-leave-label">Leave Town</span>
             </button>
           </div>
         </div>
