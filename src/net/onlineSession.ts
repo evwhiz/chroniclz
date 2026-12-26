@@ -24,6 +24,7 @@ import {
   type OnlinePeerServerConfig,
   type RemoteCombatSummary,
   type ResourceScarcityId,
+  type RmgArchetypeSelection,
   type SerializedGameState,
   type SpellId,
 } from '../core';
@@ -163,6 +164,8 @@ export interface CreateRoomOptions {
   serverConfig?: Partial<OnlinePeerServerConfig>;
   rehostSave?: SerializedGameState;
   mapTemplate?: MapTemplateId;
+  scenarioId?: string;
+  rmgArchetype?: RmgArchetypeSelection;
   mapSize?: MapSizeId;
   hasUnderground?: boolean;
   difficulty?: DifficultyId;
@@ -307,6 +310,8 @@ export class OnlineSessionController {
         roomCode: code,
         mode: 'new_game',
         mapTemplate: options.mapTemplate ?? 'starter_balanced',
+        scenarioId: options.scenarioId,
+        rmgArchetype: options.rmgArchetype,
         mapSize: options.mapSize ?? 'medium',
         hasUnderground: options.hasUnderground ?? true,
         seed: options.seed ?? Math.floor(100000 + Math.random() * 899999),
@@ -601,6 +606,8 @@ export class OnlineSessionController {
     } else {
       const config: NewGameConfig = {
         mapTemplate: this.lobby.mapTemplate,
+        scenarioId: this.lobby.scenarioId,
+        rmgArchetype: this.lobby.rmgArchetype,
         mapSize: this.lobby.mapSize,
         hasUnderground: this.lobby.hasUnderground,
         seed: this.lobby.seed,

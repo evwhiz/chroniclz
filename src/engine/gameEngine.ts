@@ -29,6 +29,7 @@ import { CREATURES } from '../data';
 import {
   applyCoverOfDarkness,
   createEmptyVisibility,
+  createScenarioMap,
   createStarterMap,
   generateRandomMap,
   updateFogOfWar,
@@ -87,9 +88,11 @@ const AI_PERSONAS: readonly AiPersona[] = ['warrior', 'builder', 'explorer'] as 
 
 export function createNewGame(config: NewGameConfig): GameState {
   const map =
-    config.mapTemplate === 'starter_balanced'
-      ? createStarterMap(config)
-      : generateRandomMap(config);
+    config.mapTemplate === 'preset_scenario' && config.scenarioId
+      ? createScenarioMap(config)
+      : config.mapTemplate === 'starter_balanced'
+        ? createStarterMap(config)
+        : generateRandomMap(config);
 
   const scarcityCfg =
     RESOURCE_SCARCITY_CONFIGS[config.resourceScarcity] ??

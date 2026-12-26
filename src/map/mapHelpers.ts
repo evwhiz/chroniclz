@@ -983,6 +983,22 @@ export interface MapFairnessReport {
   guardVarianceRatio: number;
   grailValid: boolean;
   obeliskCount: number;
+  /** IDs of non-consumed adventure objects unreachable from Player 0's town. */
+  unreachableObjectIds: string[];
+}
+
+const WATER_OBJECT_TYPES = new Set<MapObjectType>([
+  'boat',
+  'flotsam',
+  'sea_chest',
+  'buoy',
+  'whirlpool',
+]);
+
+export interface EnsureReachableResult {
+  repaired: number;
+  relocated: number;
+  removed: number;
 }
 
 function estimateObjectResourceValue(obj: AdventureObject): number {
@@ -1199,6 +1215,7 @@ export function verifyMapFairness(
 
   const centerKey = keyOf(Math.floor(width / 2), Math.floor(height / 2), 0);
   const grailKey = keyOf(gCoord.x, gCoord.y, gCoord.layer);
+  const unreachableObjectIds: string[] = [];
 
   for (let pIdx = 0; pIdx < startingTowns.length; pIdx++) {
     const town = startingTowns[pIdx];
@@ -1306,6 +1323,19 @@ export function verifyMapFairness(
       }
     }
 
+    if (pIdx === 0) {
+      for (const obj of allObjects) {
+        if (obj.consumed) continue;
+        const oLayer = obj.coord.layer;
+        if (!hasUnderground && oLayer === 1) continue;
+        const oKey = keyOf(obj.coord.x, obj.coord.y, oLayer);
+        const oTile = map.layers[oLayer]?.[obj.coord.y]?.[obj.coord.x];
+        if (!oTile || !visited[oKey]) {
+          unreachableObjectIds.push(obj.id);
+        }
+      }
+    }
+
     // Evaluate reachable landmarks for this player.
     let reachableOwnSawmill = false;
     let reachableOwnOrePit = false;
@@ -1376,6 +1406,12 @@ export function verifyMapFairness(
     });
   }
 
+  if (unreachableObjectIds.length > 0) {
+    issues.push(
+      `Found ${unreachableObjectIds.length} unreachable adventure object(s) (first: ${unreachableObjectIds.slice(0, 5).join(', ')}).`,
+    );
+  }
+
   // Evaluate symmetry variance across players.
   const resVals = playerMetrics.map((m) => m.zoneResourceValue);
   const grdVals = playerMetrics.map((m) => m.zoneGuardValue);
@@ -1407,5 +1443,454 @@ export function verifyMapFairness(
     guardVarianceRatio,
     grailValid,
     obeliskCount,
+    unreachableObjectIds,
   };
+}
+
+/**
+ * Guarantees every non-consumed adventure object and the buried Grail are
+ * reachable from the starting towns via land, portals, and naval access
+ * (shipyards / boats / whirlpools). Should run AFTER `polishMapBiomeAndRoads`.
+ */
+export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableResult {
+  const { width, height, hasUnderground } = map;
+  const layerSize = width * height;
+  const totalTiles = (hasUnderground ? 2 : 1) * layerSize;
+  const keyOf = (x: number, y: number, layer: MapLayer) =>
+    layer * layerSize + y * width + x;
+
+  const dirs8: readonly [number, number][] = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
+
+  const computeReachable = (): Uint8Array => {
+    const visited = new Uint8Array(totalTiles);
+    const queue = new Int32Array(totalTiles);
+    let head = 0;
+    let tail = 0;
+
+    const portalLinks = new Map<number, number[]>();
+    const link = (from: number, to: number) => {
+      let arr = portalLinks.get(from);
+      if (!arr) {
+        arr = [];
+        portalLinks.set(from, arr);
+      }
+      arr.push(to);
+    };
+
+    const twoWayGroups = new Map<number, AdventureObject[]>();
+    const oneWayIn = new Map<number, AdventureObject[]>();
+    const oneWayOut = new Map<number, AdventureObject[]>();
+    const whirlpools: AdventureObject[] = [];
+
+    for (const obj of Object.values(map.objects)) {
+      if (obj.consumed) continue;
+      if (!hasUnderground && obj.coord.layer === 1) continue;
+      const k = keyOf(obj.coord.x, obj.coord.y, obj.coord.layer);
+      if (obj.type === 'subterranean_gate' && obj.data.targetCoord) {
+        const tc = obj.data.targetCoord;
+        if (hasUnderground || tc.layer === 0) link(k, keyOf(tc.x, tc.y, tc.layer));
+      } else if (obj.type === 'monolith_two_way') {
+        if (obj.data.targetCoord) {
+          const tc = obj.data.targetCoord;
+          if (hasUnderground || tc.layer === 0) link(k, keyOf(tc.x, tc.y, tc.layer));
+        }
+        if (obj.data.portalChannel !== undefined) {
+          const arr = twoWayGroups.get(obj.data.portalChannel) ?? [];
+          arr.push(obj);
+          twoWayGroups.set(obj.data.portalChannel, arr);
+        }
+      } else if (obj.type === 'monolith_one_way_in') {
+        if (obj.data.targetCoord) {
+          const tc = obj.data.targetCoord;
+          if (hasUnderground || tc.layer === 0) link(k, keyOf(tc.x, tc.y, tc.layer));
+        }
+        if (obj.data.portalChannel !== undefined) {
+          const arr = oneWayIn.get(obj.data.portalChannel) ?? [];
+          arr.push(obj);
+          oneWayIn.set(obj.data.portalChannel, arr);
+        }
+      } else if (obj.type === 'monolith_one_way_out' && obj.data.portalChannel !== undefined) {
+        const arr = oneWayOut.get(obj.data.portalChannel) ?? [];
+        arr.push(obj);
+        oneWayOut.set(obj.data.portalChannel, arr);
+      } else if (obj.type === 'whirlpool') {
+        whirlpools.push(obj);
+      }
+    }
+
+    for (const g of twoWayGroups.values()) {
+      for (let i = 0; i < g.length; i++) {
+        for (let j = 0; j < g.length; j++) {
+          if (i !== j) {
+            link(
+              keyOf(g[i].coord.x, g[i].coord.y, g[i].coord.layer),
+              keyOf(g[j].coord.x, g[j].coord.y, g[j].coord.layer),
+            );
+          }
+        }
+      }
+    }
+    for (const [ch, ins] of oneWayIn.entries()) {
+      const outs = oneWayOut.get(ch);
+      if (!outs) continue;
+      for (const inp of ins) {
+        for (const out of outs) {
+          link(
+            keyOf(inp.coord.x, inp.coord.y, inp.coord.layer),
+            keyOf(out.coord.x, out.coord.y, out.coord.layer),
+          );
+        }
+      }
+    }
+    for (let i = 0; i < whirlpools.length; i++) {
+      for (let j = 0; j < whirlpools.length; j++) {
+        if (i !== j) {
+          link(
+            keyOf(whirlpools[i].coord.x, whirlpools[i].coord.y, whirlpools[i].coord.layer),
+            keyOf(whirlpools[j].coord.x, whirlpools[j].coord.y, whirlpools[j].coord.layer),
+          );
+        }
+      }
+    }
+
+    const foundKeys = new Set<BorderGuardColor>();
+    const waitingGuards = new Map<BorderGuardColor, number[]>();
+    const enqueue = (k: number) => {
+      if (k < 0 || k >= totalTiles || visited[k]) return;
+      visited[k] = 1;
+      queue[tail++] = k;
+    };
+
+    const startingTowns = Object.values(map.objects).filter(
+      (o) => !o.consumed && o.type === 'town' && o.ownerId !== null,
+    );
+    for (const town of startingTowns) {
+      enqueue(keyOf(town.coord.x, town.coord.y, town.coord.layer));
+    }
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const layer = (cur >= layerSize ? 1 : 0) as MapLayer;
+      const rem = cur - layer * layerSize;
+      const cy = Math.floor(rem / width);
+      const cx = rem - cy * width;
+      const tile = map.layers[layer][cy][cx];
+
+      const obj = tile.objectId ? map.objects[tile.objectId] : undefined;
+      if (obj) {
+        if (obj.type === 'shipyard' || obj.type === 'boat') {
+          for (const [dx, dy] of dirs8) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (!inBounds(width, height, nx, ny)) continue;
+            const nt = map.layers[layer][ny][nx];
+            if (nt.passable && nt.terrain === 'water') {
+              enqueue(keyOf(nx, ny, layer));
+            }
+          }
+        }
+        if (obj.type === 'keymaster_tent' && obj.data.keyColor) {
+          foundKeys.add(obj.data.keyColor);
+          const deferred = waitingGuards.get(obj.data.keyColor);
+          if (deferred) {
+            for (const dk of deferred) enqueue(dk);
+            waitingGuards.delete(obj.data.keyColor);
+          }
+        }
+      }
+
+      const pList = portalLinks.get(cur);
+      if (pList) {
+        for (let i = 0; i < pList.length; i++) enqueue(pList[i]);
+      }
+
+      const onWater = tile.terrain === 'water';
+      for (let d = 0; d < 8; d++) {
+        const nx = cx + dirs8[d][0];
+        const ny = cy + dirs8[d][1];
+        if (!inBounds(width, height, nx, ny)) continue;
+        const nt = map.layers[layer][ny][nx];
+        if (!nt.passable || nt.terrain === 'rock') continue;
+
+        const nObj = nt.objectId ? map.objects[nt.objectId] : undefined;
+        if (!onWater && nt.terrain === 'water') {
+          if (!(nObj && nObj.type === 'boat')) continue;
+        }
+
+        const nKey = keyOf(nx, ny, layer);
+        if (visited[nKey]) continue;
+        if (nObj && nObj.type === 'border_guard' && nObj.data.keyColor) {
+          if (!foundKeys.has(nObj.data.keyColor)) {
+            const list = waitingGuards.get(nObj.data.keyColor) ?? [];
+            list.push(nKey);
+            waitingGuards.set(nObj.data.keyColor, list);
+            continue;
+          }
+        }
+        enqueue(nKey);
+      }
+    }
+
+    return visited;
+  };
+
+  const inferLandTerrain = (layer: MapLayer, x: number, y: number): TerrainType => {
+    for (const [dx, dy] of dirs8) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inBounds(width, height, nx, ny)) continue;
+      const nt = map.layers[layer][ny][nx];
+      if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock') {
+        return nt.terrain;
+      }
+    }
+    return layer === 1 ? 'subterranean' : 'grass';
+  };
+
+  const findNearestReachableLand = (
+    visited: Uint8Array,
+    layer: MapLayer,
+    tx: number,
+    ty: number,
+    requireEmpty: boolean,
+  ): MapCoord | null => {
+    let best: MapCoord | null = null;
+    let bestD2 = Number.POSITIVE_INFINITY;
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        if (!visited[keyOf(x, y, layer)]) continue;
+        const t = map.layers[layer][y][x];
+        if (!t.passable || t.terrain === 'water' || t.terrain === 'rock') continue;
+        if (requireEmpty && t.objectId) continue;
+        if (
+          requireEmpty &&
+          map.grail.coord.layer === layer &&
+          map.grail.coord.x === x &&
+          map.grail.coord.y === y
+        ) {
+          continue;
+        }
+        const d2 = distSq(x, y, tx, ty);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { x, y, layer };
+        }
+      }
+    }
+    return best;
+  };
+
+  const findNearestReachableWater = (
+    visited: Uint8Array,
+    layer: MapLayer,
+    tx: number,
+    ty: number,
+  ): MapCoord | null => {
+    let best: MapCoord | null = null;
+    let bestD2 = Number.POSITIVE_INFINITY;
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        if (!visited[keyOf(x, y, layer)]) continue;
+        const t = map.layers[layer][y][x];
+        if (!t.passable || t.terrain !== 'water' || t.objectId) continue;
+        const d2 = distSq(x, y, tx, ty);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { x, y, layer };
+        }
+      }
+    }
+    return best;
+  };
+
+  const canCarveLandCorridor = (
+    from: MapCoord,
+    to: MapCoord,
+  ): boolean => {
+    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1) * 2;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const px = Math.round(from.x + (to.x - from.x) * f);
+      const py = Math.round(from.y + (to.y - from.y) * f);
+      if (px <= 0 || py <= 0 || px >= width - 1 || py >= height - 1) return false;
+      const t = map.layers[from.layer][py][px];
+      if (t.terrain === 'water') return false;
+    }
+    return true;
+  };
+
+  const carveLandCorridor = (
+    visited: Uint8Array,
+    from: MapCoord,
+    to: MapCoord,
+    fallbackTerrain: TerrainType,
+  ): void => {
+    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1) * 2;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const px = Math.round(from.x + (to.x - from.x) * f);
+      const py = Math.round(from.y + (to.y - from.y) * f);
+      if (px <= 0 || py <= 0 || px >= width - 1 || py >= height - 1) continue;
+      const t = map.layers[from.layer][py][px];
+      if (!t.passable || t.terrain === 'rock') {
+        t.terrain = fallbackTerrain;
+        t.passable = true;
+        t.obstacleKind = undefined;
+      }
+      visited[keyOf(px, py, from.layer)] = 1;
+    }
+  };
+
+  const removeObjectCleanly = (obj: AdventureObject): void => {
+    const t = map.layers[obj.coord.layer]?.[obj.coord.y]?.[obj.coord.x];
+    if (t && t.objectId === obj.id) {
+      t.objectId = undefined;
+    }
+    delete map.objects[obj.id];
+  };
+
+  let repaired = 0;
+  let relocated = 0;
+  let removed = 0;
+  let visited = computeReachable();
+
+  // Pass 1: Repair or relocate unreachable land objects (portals/shipyards/keymasters first)
+  const objectsList = Object.values(map.objects);
+  const priorityOrder = (o: AdventureObject): number => {
+    if (
+      o.type === 'subterranean_gate' ||
+      o.type === 'shipyard' ||
+      o.type === 'keymaster_tent' ||
+      o.type === 'monolith_two_way' ||
+      o.type === 'monolith_one_way_in' ||
+      o.type === 'monolith_one_way_out'
+    ) {
+      return 0;
+    }
+    return 1;
+  };
+  objectsList.sort((a, b) => priorityOrder(a) - priorityOrder(b));
+
+  for (const obj of objectsList) {
+    if (!map.objects[obj.id] || obj.consumed) continue;
+    const layer = obj.coord.layer;
+    if (!hasUnderground && layer === 1) continue;
+    if (WATER_OBJECT_TYPES.has(obj.type)) continue;
+
+    const tile = map.layers[layer]?.[obj.coord.y]?.[obj.coord.x];
+    if (!tile) {
+      removeObjectCleanly(obj);
+      removed++;
+      continue;
+    }
+
+    const oKey = keyOf(obj.coord.x, obj.coord.y, layer);
+    const tileUnwalkable = !tile.passable || tile.terrain === 'rock';
+    if (visited[oKey] && !tileUnwalkable) continue;
+
+    // 1. Ensure object's own tile is passable land
+    const terrain = inferLandTerrain(layer, obj.coord.x, obj.coord.y);
+    if (tileUnwalkable || tile.terrain === 'water') {
+      if (obj.type !== 'shipyard') {
+        tile.terrain = terrain;
+        tile.passable = true;
+        tile.obstacleKind = undefined;
+      } else {
+        tile.passable = true;
+        tile.obstacleKind = undefined;
+      }
+    }
+
+    // 2. Find nearest reachable land tile on same layer and try carving non-water corridor
+    const targetLand = findNearestReachableLand(visited, layer, obj.coord.x, obj.coord.y, false);
+    if (targetLand && canCarveLandCorridor(obj.coord, targetLand)) {
+      carveLandCorridor(visited, obj.coord, targetLand, terrain);
+      repaired++;
+      if (priorityOrder(obj) === 0) {
+        // Re-run BFS immediately so gates/shipyards/keymasters unlock their connected zones
+        visited = computeReachable();
+      }
+      continue;
+    }
+
+    // 3. Relocate to nearest free reachable land tile on same layer (or layer 0 fallback)
+    const freeSpot =
+      findNearestReachableLand(visited, layer, obj.coord.x, obj.coord.y, true) ??
+      (layer === 1 ? findNearestReachableLand(visited, 0, obj.coord.x, obj.coord.y, true) : null);
+
+    if (freeSpot && obj.type !== 'town') {
+      if (tile.objectId === obj.id) tile.objectId = undefined;
+      obj.coord = { ...freeSpot };
+      const destTile = map.layers[freeSpot.layer][freeSpot.y][freeSpot.x];
+      destTile.objectId = obj.id;
+      visited[keyOf(freeSpot.x, freeSpot.y, freeSpot.layer)] = 1;
+      relocated++;
+    } else if (obj.type !== 'town') {
+      removeObjectCleanly(obj);
+      removed++;
+    }
+  }
+
+  // Re-sync reachability after land repairs (shipyards/portals may have opened water & islands)
+  visited = computeReachable();
+
+  // Pass 2: Handle any unreachable water objects
+  for (const obj of Object.values(map.objects)) {
+    if (obj.consumed || !WATER_OBJECT_TYPES.has(obj.type)) continue;
+    const layer = obj.coord.layer;
+    if (!hasUnderground && layer === 1) continue;
+    const oKey = keyOf(obj.coord.x, obj.coord.y, layer);
+    if (visited[oKey]) continue;
+
+    const freeWater = findNearestReachableWater(visited, layer, obj.coord.x, obj.coord.y);
+    if (freeWater) {
+      const oldTile = map.layers[layer]?.[obj.coord.y]?.[obj.coord.x];
+      if (oldTile && oldTile.objectId === obj.id) oldTile.objectId = undefined;
+      obj.coord = { ...freeWater };
+      const destTile = map.layers[freeWater.layer][freeWater.y][freeWater.x];
+      destTile.objectId = obj.id;
+      visited[keyOf(freeWater.x, freeWater.y, freeWater.layer)] = 1;
+      relocated++;
+    } else {
+      removeObjectCleanly(obj);
+      removed++;
+    }
+  }
+
+  // Pass 3: Verify buried Grail sits on a reachable, open, non-water land tile
+  const gc = map.grail.coord;
+  const gTile = map.layers[gc.layer]?.[gc.y]?.[gc.x];
+  const gOk = Boolean(
+    gTile &&
+      visited[keyOf(gc.x, gc.y, gc.layer)] &&
+      gTile.passable &&
+      gTile.terrain !== 'water' &&
+      gTile.terrain !== 'rock' &&
+      !gTile.objectId,
+  );
+  if (!gOk) {
+    const fallback =
+      findNearestReachableLand(visited, gc.layer, gc.x, gc.y, true) ??
+      findNearestReachableLand(visited, 0, Math.floor(width / 2), Math.floor(height / 2), true);
+    if (fallback) {
+      map.grail.coord = fallback;
+      repaired++;
+    }
+  }
+
+  // Keep totalObelisks synced in case any obelisk had to be removed
+  map.totalObelisks = Object.values(map.objects).filter(
+    (o) => !o.consumed && o.type === 'obelisk',
+  ).length;
+
+  return { repaired, relocated, removed };
 }

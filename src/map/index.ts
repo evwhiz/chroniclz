@@ -7,9 +7,21 @@ export type { WeightedOption } from './rng';
 
 export { createStarterMap, STARTER_MAP_NAME, STARTER_MAP_SIZE } from './starterMap';
 export { generateRandomMap } from './rmg';
+export type { RmgGenerateOptions } from './rmg';
+export {
+  PRESET_SCENARIOS,
+  getScenariosForSize,
+  getScenarioById,
+  createScenarioMap,
+} from './scenarios';
+export type { PresetScenarioMeta } from './scenarios';
 
-export { verifyMapFairness } from './mapHelpers';
-export type { MapFairnessReport, PlayerZoneMetrics } from './mapHelpers';
+export { verifyMapFairness, ensureAllObjectsReachable } from './mapHelpers';
+export type {
+  MapFairnessReport,
+  PlayerZoneMetrics,
+  EnsureReachableResult,
+} from './mapHelpers';
 
 export {
   findPath,

@@ -117,9 +117,25 @@ const MENU_SECTION_B: readonly ComposedBar[] = [
   bar(45, [52, 57, 61, 64, 69], [[0, 69, 6, 0.92, true]], [[4, 76, 2, 0.62], [6, 73, 2, 0.6]]),
 ];
 
-const MENU_SECTION_C: readonly ComposedBar[] = MENU_SECTION_A.map((b, idx) =>
-  idx % 4 === 0 ? { ...b, glissando: true } : b
-);
+const MENU_SECTION_C: readonly ComposedBar[] = [
+  // Intricate reprise: soaring horn/flute with flowing eighth-note turns & harp/cello counterpoint
+  bar(38, [50, 57, 62, 65, 69], [[0, 62, 1, 0.92], [1, 65, 1, 0.85, true], [2, 69, 2, 0.96, true], [4, 74, 2, 1.0, true], [6, 72, 1, 0.86, true], [7, 74, 1, 0.9, true]], [[0, 50, 4, 0.65], [4, 57, 2, 0.68], [6, 60, 2, 0.7]], { glissando: true }),
+  bar(43, [50, 55, 59, 62, 69], [[0, 76, 2, 0.98, true], [2, 74, 1, 0.9, true], [3, 72, 1, 0.86, true], [4, 71, 2, 0.92, true], [6, 67, 1, 0.84, true], [7, 69, 1, 0.88, true]], [[0, 55, 4, 0.66], [4, 59, 4, 0.68]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 72, 2, 0.95], [2, 69, 1, 0.86, true], [3, 72, 1, 0.88, true], [4, 76, 2, 1.0, true], [6, 77, 1, 0.92, true], [7, 76, 1, 0.9, true]], [[0, 53, 2, 0.68], [2, 57, 2, 0.7], [4, 60, 4, 0.72]]),
+  bar(45, [52, 57, 61, 64, 69], [[0, 74, 1, 0.94, true], [1, 73, 1, 0.88, true], [2, 74, 2, 0.92, true], [4, 76, 4, 0.96, true]], [[0, 57, 4, 0.68], [4, 61, 2, 0.66], [6, 64, 2, 0.68]]),
+  bar(46, [53, 58, 62, 65, 69], [[0, 77, 3, 1.02], [3, 76, 1, 0.9, true], [4, 74, 1, 0.92, true], [5, 72, 1, 0.86, true], [6, 70, 2, 0.88, true]], [[0, 58, 4, 0.68], [4, 62, 4, 0.7]], { glissando: true }),
+  bar(48, [52, 55, 60, 64, 67], [[0, 72, 2, 0.94], [2, 74, 1, 0.86, true], [3, 76, 1, 0.9, true], [4, 79, 2, 1.0, true], [6, 76, 2, 0.9, true]], [[0, 60, 4, 0.68], [4, 55, 4, 0.65]]),
+  bar(43, [50, 55, 59, 62, 67], [[0, 74, 1, 0.92], [1, 72, 1, 0.86, true], [2, 71, 2, 0.9, true], [4, 69, 2, 0.88, true], [6, 67, 2, 0.85, true]], [[0, 59, 2, 0.66], [2, 62, 2, 0.68], [4, 64, 4, 0.7]]),
+  bar(45, [52, 57, 61, 64, 69], [[0, 69, 3, 0.92], [3, 73, 1, 0.88, true], [4, 76, 2, 0.96, true], [6, 73, 2, 0.88, true]], [[4, 81, 2, 0.58], [6, 76, 2, 0.56]]),
+  bar(38, [50, 57, 62, 65, 69], [[0, 74, 2, 0.98], [2, 76, 1, 0.92, true], [3, 77, 1, 0.96, true], [4, 79, 2, 1.02, true], [6, 77, 2, 0.96, true]], [[0, 62, 4, 0.7], [4, 65, 4, 0.72]], { glissando: true }),
+  bar(43, [50, 55, 59, 62, 71], [[0, 76, 3, 0.98, true], [3, 74, 1, 0.88, true], [4, 72, 2, 0.92, true], [6, 71, 1, 0.86, true], [7, 69, 1, 0.84, true]], [[0, 59, 4, 0.68], [4, 55, 4, 0.66]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 72, 1, 0.92], [1, 74, 1, 0.88, true], [2, 76, 2, 0.98, true], [4, 81, 2, 1.04, true], [6, 79, 2, 0.96, true]], [[0, 57, 4, 0.7], [4, 60, 4, 0.72]]),
+  bar(48, [52, 55, 60, 62, 67], [[0, 77, 2, 0.96, true], [2, 76, 1, 0.9, true], [3, 74, 1, 0.86, true], [4, 72, 2, 0.92, true], [6, 67, 2, 0.86, true]], [[0, 60, 4, 0.68], [4, 64, 4, 0.68]]),
+  bar(46, [53, 58, 62, 65, 69], [[0, 74, 2, 0.96], [2, 70, 1, 0.88, true], [3, 72, 1, 0.9, true], [4, 74, 2, 0.95, true], [6, 69, 2, 0.88, true]], [[0, 58, 4, 0.68], [4, 62, 4, 0.7]], { glissando: true }),
+  bar(43, [50, 55, 59, 62, 67], [[0, 67, 2, 0.9], [2, 69, 1, 0.86, true], [3, 71, 1, 0.9, true], [4, 74, 2, 0.94, true], [6, 71, 2, 0.88, true]], [[0, 55, 4, 0.66], [4, 59, 4, 0.68]]),
+  bar(45, [52, 57, 61, 64, 69], [[0, 69, 2, 0.9], [2, 67, 1, 0.84, true], [3, 65, 1, 0.84, true], [4, 64, 2, 0.86, true], [6, 69, 2, 0.9, true]], [[0, 57, 4, 0.68], [4, 61, 4, 0.66]]),
+  bar(38, [50, 57, 62, 66, 69], [[0, 66, 2, 0.92, true], [2, 69, 2, 0.96, true], [4, 74, 4, 1.0, true]], [[0, 50, 4, 0.66], [4, 74, 2, 0.62], [6, 81, 2, 0.6]], { glissando: true }),
+];
 
 const MENU_SECTION_D: readonly ComposedBar[] = [
   // Quiet misty breathing interlude (sparse harp + soft strings + distant celesta)
@@ -178,9 +194,25 @@ const ADV_CASTLE_B: readonly ComposedBar[] = [
   bar(50, [54, 57, 62, 66, 69], [[0, 69, 4, 0.88], [4, 74, 4, 0.92, true]], undefined, { glissando: true }),
 ];
 
-const ADV_CASTLE_C: readonly ComposedBar[] = ADV_CASTLE_A.map((b, idx) =>
-  idx % 4 === 0 ? { ...b, glissando: true } : b
-);
+const ADV_CASTLE_C: readonly ComposedBar[] = [
+  // Elaborated soaring reprise: lively eighth-note turns, bright Dorian lifts & noble answer line
+  bar(43, [55, 59, 62, 66, 69], [[0, 74, 2, 0.96], [2, 71, 1, 0.86, true], [3, 74, 1, 0.9, true], [4, 79, 2, 1.02, true], [6, 78, 1, 0.9, true], [7, 76, 1, 0.88, true]], [[0, 59, 4, 0.66], [4, 62, 4, 0.68]], { bassAlt: 50, glissando: true }),
+  bar(40, [52, 55, 59, 62, 66], [[0, 74, 1, 0.94, true], [1, 72, 1, 0.86, true], [2, 71, 2, 0.9, true], [4, 69, 2, 0.88, true], [6, 71, 2, 0.86, true]], [[0, 55, 4, 0.64], [4, 59, 4, 0.66]], { bassAlt: 47 }),
+  bar(48, [55, 60, 64, 67, 71], [[0, 72, 2, 0.94], [2, 74, 1, 0.88, true], [3, 76, 1, 0.92, true], [4, 79, 3, 1.0, true], [7, 76, 1, 0.86, true]], [[0, 60, 4, 0.66], [4, 64, 4, 0.68]], { bassAlt: 43 }),
+  bar(50, [54, 57, 62, 64, 69], [[0, 78, 2, 0.98, true], [2, 76, 2, 0.9, true], [4, 74, 4, 0.96, true]], [[0, 62, 4, 0.66], [4, 66, 2, 0.64], [6, 69, 2, 0.66]], { bassAlt: 45 }),
+  bar(43, [55, 59, 62, 67, 71], [[0, 79, 2, 1.02], [2, 78, 1, 0.9, true], [3, 76, 1, 0.88, true], [4, 74, 2, 0.94, true], [6, 71, 2, 0.88, true]], [[0, 59, 4, 0.66], [4, 67, 4, 0.68]], { bassAlt: 50, glissando: true }),
+  bar(47, [54, 59, 62, 66, 69], [[0, 74, 1, 0.94], [1, 76, 1, 0.9, true], [2, 78, 2, 0.98, true], [4, 74, 2, 0.92, true], [6, 71, 2, 0.86, true]], [[0, 59, 4, 0.64], [4, 62, 4, 0.66]], { bassAlt: 42 }),
+  bar(45, [52, 57, 60, 64, 67], [[0, 72, 2, 0.92], [2, 74, 1, 0.86, true], [3, 76, 1, 0.9, true], [4, 74, 2, 0.92, true], [6, 72, 2, 0.88, true]], [[0, 57, 4, 0.64], [4, 60, 4, 0.66]], { bassAlt: 48 }),
+  bar(50, [55, 57, 62, 66, 69], [[0, 71, 2, 0.9], [2, 69, 2, 0.86, true], [4, 66, 2, 0.84, true], [6, 69, 2, 0.88, true]], undefined, { bassAlt: 45 }),
+  bar(43, [55, 59, 62, 66, 69], [[0, 71, 1, 0.92], [1, 74, 1, 0.9, true], [2, 76, 2, 0.96, true], [4, 79, 2, 1.02, true], [6, 81, 2, 1.04, true]], [[0, 62, 4, 0.68], [4, 67, 4, 0.7]], { bassAlt: 50, glissando: true }),
+  bar(42, [54, 57, 62, 66, 69], [[0, 78, 2, 1.0, true], [2, 79, 1, 0.92, true], [3, 78, 1, 0.9, true], [4, 74, 2, 0.94, true], [6, 69, 2, 0.86, true]], [[0, 62, 4, 0.66], [4, 66, 4, 0.68]], { bassAlt: 50 }),
+  bar(40, [52, 55, 59, 62, 67], [[0, 76, 2, 0.96], [2, 72, 1, 0.86, true], [3, 74, 1, 0.88, true], [4, 76, 2, 0.94, true], [6, 71, 2, 0.86, true]], [[0, 59, 4, 0.64], [4, 64, 4, 0.66]], { bassAlt: 47 }),
+  bar(47, [54, 59, 62, 66, 71], [[0, 74, 2, 0.92], [2, 71, 2, 0.88, true], [4, 69, 2, 0.86, true], [6, 74, 2, 0.92, true]], [[0, 62, 4, 0.64], [4, 66, 4, 0.66]], { bassAlt: 42 }),
+  bar(48, [55, 60, 64, 67, 69], [[0, 76, 2, 0.98], [2, 79, 2, 1.02, true], [4, 76, 2, 0.94, true], [6, 72, 2, 0.88, true]], [[0, 60, 4, 0.66], [4, 64, 4, 0.68]], { bassAlt: 43, glissando: true }),
+  bar(45, [52, 57, 60, 64, 69], [[0, 74, 1, 0.92], [1, 72, 1, 0.86, true], [2, 69, 2, 0.9, true], [4, 72, 2, 0.94, true], [6, 69, 2, 0.86, true]], undefined, { bassAlt: 48 }),
+  bar(50, [54, 57, 60, 64, 69], [[0, 71, 2, 0.92], [2, 74, 1, 0.88, true], [3, 72, 1, 0.86, true], [4, 69, 2, 0.86, true], [6, 66, 2, 0.84, true]], undefined, { bassAlt: 45 }),
+  bar(43, [55, 59, 62, 66, 69], [[0, 67, 6, 0.96, true]], [[4, 74, 2, 0.64], [6, 79, 2, 0.62]], { bassAlt: 50, glissando: true }),
+];
 
 const ADV_CASTLE_D: readonly ComposedBar[] = [
   // Quiet sunlit meadow breathing interlude (12 bars, no percussion)
@@ -242,9 +274,18 @@ const TOWN_CASTLE_B: readonly ComposedBar[] = [
   bar(48, [55, 60, 64, 67, 71], [[0, 72, 5, 0.94, true]], undefined, { glissando: true }),
 ];
 
-const TOWN_CASTLE_C: readonly ComposedBar[] = TOWN_CASTLE_A.map((b, idx) =>
-  idx % 4 === 0 ? { ...b, glissando: true } : b
-);
+const TOWN_CASTLE_C: readonly ComposedBar[] = [
+  // Ornate courtly waltz reprise with nimble eighth-note flourishes & warm answer voices
+  bar(48, [55, 60, 64, 67, 71], [[0, 76, 1, 0.96], [1, 79, 1, 0.92, true], [2, 81, 2, 1.0, true], [4, 79, 1, 0.92, true], [5, 76, 1, 0.88, true]], [[0, 60, 3, 0.66], [3, 64, 3, 0.68]], { glissando: true }),
+  bar(43, [55, 59, 62, 67, 69], [[0, 79, 2, 0.98, true], [2, 77, 1, 0.9, true], [3, 74, 1, 0.86, true], [4, 76, 2, 0.92, true]], [[0, 59, 3, 0.64], [3, 62, 3, 0.66]]),
+  bar(45, [52, 57, 60, 64, 67], [[0, 72, 1, 0.92], [1, 76, 1, 0.9, true], [2, 79, 2, 0.96, true], [4, 76, 2, 0.9, true]], [[0, 57, 3, 0.64], [3, 60, 3, 0.66]]),
+  bar(40, [52, 55, 59, 62, 67], [[0, 74, 2, 0.92, true], [2, 71, 2, 0.88, true], [4, 74, 2, 0.9, true]], [[0, 59, 3, 0.62], [3, 64, 3, 0.64]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 77, 2, 0.96], [2, 76, 1, 0.9, true], [3, 74, 1, 0.88, true], [4, 72, 2, 0.9, true]], [[0, 60, 3, 0.66], [3, 65, 3, 0.68]], { glissando: true }),
+  bar(48, [52, 55, 60, 64, 67], [[0, 76, 2, 0.96], [2, 74, 1, 0.88, true], [3, 72, 1, 0.86, true], [4, 74, 2, 0.9, true]], [[0, 64, 3, 0.64], [3, 60, 3, 0.62]]),
+  bar(38, [50, 57, 60, 65, 69], [[0, 74, 1, 0.92], [1, 76, 1, 0.9, true], [2, 77, 2, 0.96, true], [4, 74, 2, 0.9, true]], [[0, 62, 3, 0.64], [3, 65, 3, 0.66]]),
+  bar(43, [50, 55, 59, 62, 67], [[0, 79, 2, 0.98], [2, 74, 2, 0.92, true], [4, 71, 2, 0.88, true]], [[0, 62, 3, 0.64], [3, 59, 3, 0.62]]),
+  bar(48, [55, 60, 64, 67, 71], [[0, 72, 5, 0.96, true]], [[3, 79, 3, 0.62]], { glissando: true }),
+];
 
 const TOWN_CASTLE_D: readonly ComposedBar[] = [
   // Quiet twilight courtyard interlude (12 bars 3/4)
@@ -307,7 +348,17 @@ const ADV_NECRO_B: readonly ComposedBar[] = [
   bar(45, [52, 57, 61, 64, 69], [[0, 61, 5, 0.88, true]], [[4, 76, 2, 0.56], [6, 73, 2, 0.54]]),
 ];
 
-const ADV_NECRO_C: readonly ComposedBar[] = ADV_NECRO_A;
+const ADV_NECRO_C: readonly ComposedBar[] = [
+  // Haunting harmonic minor variation with weeping cello turns & crystalline celesta echoes
+  bar(38, [50, 53, 57, 62, 65], [[0, 62, 2, 0.96], [2, 61, 1, 0.88, true], [3, 62, 1, 0.9, true], [4, 65, 2, 1.0, true], [6, 64, 2, 0.92, true]], [[4, 74, 2, 0.54], [6, 77, 2, 0.52]]),
+  bar(46, [50, 53, 58, 62, 69], [[0, 65, 1, 0.98, true], [1, 64, 1, 0.9, true], [2, 62, 2, 0.94, true], [4, 58, 2, 0.9, true], [6, 62, 2, 0.92, true]], [[4, 70, 4, 0.52]]),
+  bar(43, [50, 55, 58, 62, 65], [[0, 62, 2, 0.96], [2, 58, 1, 0.88, true], [3, 57, 1, 0.86, true], [4, 55, 2, 0.9, true], [6, 58, 2, 0.92, true]], [[4, 79, 2, 0.52], [6, 74, 2, 0.5]]),
+  bar(45, [52, 55, 61, 64, 67], [[0, 57, 2, 0.94], [2, 61, 1, 0.9, true], [3, 64, 1, 0.94, true], [4, 61, 4, 0.96, true]], [[4, 76, 2, 0.56], [6, 73, 2, 0.52]]),
+  bar(38, [50, 53, 57, 62, 65], [[0, 65, 2, 1.0], [2, 64, 1, 0.92, true], [3, 62, 1, 0.9, true], [4, 61, 2, 0.94, true], [6, 62, 2, 0.96, true]], [[4, 81, 4, 0.5]]),
+  bar(43, [50, 55, 58, 62, 69], [[0, 67, 2, 0.98], [2, 65, 1, 0.92, true], [3, 64, 1, 0.9, true], [4, 62, 2, 0.94, true], [6, 58, 2, 0.9, true]], [[4, 74, 4, 0.5]]),
+  bar(40, [52, 55, 58, 62, 65], [[0, 58, 1, 0.92], [1, 57, 1, 0.88, true], [2, 55, 2, 0.9, true], [4, 53, 2, 0.88, true], [6, 52, 2, 0.86, true]], [[4, 70, 4, 0.48]]),
+  bar(45, [52, 57, 61, 64, 69], [[0, 52, 2, 0.9], [2, 55, 2, 0.92, true], [4, 57, 4, 0.96, true]], [[4, 73, 2, 0.52], [6, 76, 2, 0.5]]),
+];
 
 const ADV_NECRO_D: readonly ComposedBar[] = [
   // Misty gothic breathing interlude (10 bars: cathedral drone + echoing celesta drops)
@@ -367,7 +418,17 @@ const TOWN_NECRO_B: readonly ComposedBar[] = [
   bar(36, [48, 51, 55, 60, 63], [[0, 72, 5, 0.92]]),
 ];
 
-const TOWN_NECRO_C: readonly ComposedBar[] = TOWN_NECRO_A;
+const TOWN_NECRO_C: readonly ComposedBar[] = [
+  // Whimsical gothic music-box variation with chromatic pickups & weaving cello answers
+  bar(36, [48, 51, 55, 60, 63], [[0, 79, 1, 0.94], [1, 80, 1, 0.9], [2, 79, 1, 0.88], [3, 75, 1, 0.86], [4, 72, 2, 0.9]], [[0, 55, 3, 0.72], [3, 60, 3, 0.74]]),
+  bar(44, [48, 51, 56, 60, 67], [[0, 75, 2, 0.92], [2, 80, 1, 0.9], [3, 79, 1, 0.88], [4, 75, 2, 0.88]], [[0, 56, 3, 0.72], [3, 60, 3, 0.74]]),
+  bar(41, [48, 53, 56, 60, 63], [[0, 77, 1, 0.94], [1, 79, 1, 0.92], [2, 80, 2, 0.96], [4, 75, 2, 0.9]], [[0, 53, 3, 0.74], [3, 56, 3, 0.74]]),
+  bar(43, [50, 53, 59, 62, 65], [[0, 74, 2, 0.92], [2, 71, 1, 0.88], [3, 74, 1, 0.9], [4, 79, 2, 0.96]], [[0, 55, 3, 0.72], [3, 59, 3, 0.74]]),
+  bar(36, [48, 51, 55, 59, 63], [[0, 83, 2, 0.98], [2, 84, 1, 1.0], [3, 83, 1, 0.94], [4, 79, 2, 0.94]], [[0, 60, 3, 0.74], [3, 55, 3, 0.7]]),
+  bar(41, [48, 53, 56, 60, 67], [[0, 80, 2, 0.96], [2, 77, 1, 0.9], [3, 75, 1, 0.88], [4, 74, 2, 0.88]], [[0, 56, 3, 0.72], [3, 53, 3, 0.7]]),
+  bar(38, [50, 53, 56, 60, 63], [[0, 75, 1, 0.92], [1, 74, 1, 0.9], [2, 72, 2, 0.9], [4, 74, 2, 0.9]], [[0, 56, 3, 0.72], [3, 59, 3, 0.72]]),
+  bar(43, [50, 56, 59, 62, 65], [[0, 71, 4, 0.92], [4, 74, 2, 0.9]], [[0, 55, 6, 0.72]]),
+];
 
 const TOWN_NECRO_D: readonly ComposedBar[] = [
   // Quiet aurora shimmer breathing interlude (12 bars 3/4)
@@ -429,7 +490,17 @@ const COMBAT_CASTLE_B: readonly ComposedBar[] = [
   bar(45, [52, 57, 61, 64], [[0, 69, 6, 0.96, true]]),
 ];
 
-const COMBAT_CASTLE_C: readonly ComposedBar[] = COMBAT_CASTLE_A;
+const COMBAT_CASTLE_C: readonly ComposedBar[] = [
+  // Urgent heroic cavalry charge: syncopated brass calls & driving eighth-note flute counterlines
+  bar(38, [50, 57, 62, 65], [[0, 69, 1, 0.98], [1, 70, 1, 0.92, true], [2, 74, 2, 1.04, true], [4, 72, 1, 0.96, true], [5, 70, 1, 0.92, true], [6, 69, 2, 0.96, true]]),
+  bar(48, [55, 60, 64, 67], [[0, 72, 1, 0.98], [1, 74, 1, 0.94, true], [2, 76, 2, 1.02, true], [4, 74, 2, 0.96, true], [6, 72, 2, 0.92, true]]),
+  bar(43, [50, 55, 59, 67], [[0, 74, 2, 1.0], [2, 76, 1, 0.94, true], [3, 74, 1, 0.92, true], [4, 71, 2, 0.96, true], [6, 67, 2, 0.9, true]]),
+  bar(45, [52, 57, 61, 64], [[0, 69, 1, 0.96], [1, 73, 1, 0.94, true], [2, 76, 2, 1.02, true], [4, 73, 2, 0.96, true], [6, 69, 2, 0.92, true]]),
+  bar(46, [53, 58, 62, 65], [[0, 74, 2, 1.02], [2, 77, 2, 1.04, true], [4, 76, 1, 0.96, true], [5, 74, 1, 0.94, true], [6, 70, 2, 0.92, true]]),
+  bar(41, [53, 57, 60, 65], [[0, 72, 2, 0.98], [2, 74, 1, 0.94, true], [3, 76, 1, 0.96, true], [4, 77, 2, 1.02, true], [6, 72, 2, 0.94, true]]),
+  bar(43, [50, 55, 59, 67], [[0, 76, 2, 1.0], [2, 74, 1, 0.94, true], [3, 71, 1, 0.92, true], [4, 69, 2, 0.92, true], [6, 74, 2, 0.96, true]]),
+  bar(38, [50, 57, 62, 65], [[0, 74, 4, 1.02, true], [4, 69, 4, 0.96, true]]),
+];
 
 const COMBAT_CASTLE_D: readonly ComposedBar[] = [
   // Brief tactical lull (8 bars: tense low heartbeat + lone distant horn)
@@ -487,7 +558,17 @@ const COMBAT_NECRO_B: readonly ComposedBar[] = [
   bar(47, [51, 57, 59, 63], [[0, 63, 6, 0.98, true]]),
 ];
 
-const COMBAT_NECRO_C: readonly ComposedBar[] = COMBAT_NECRO_A;
+const COMBAT_NECRO_C: readonly ComposedBar[] = [
+  // Relentless gothic climax: jagged tritone/minor-6th horn leaps & swirling celesta counter-patterns
+  bar(40, [52, 55, 59, 64], [[0, 64, 1, 1.0], [1, 63, 1, 0.94, true], [2, 60, 2, 0.98, true], [4, 59, 2, 0.96, true], [6, 52, 2, 0.94, true]], [[4, 76, 2, 0.56], [6, 79, 2, 0.54]]),
+  bar(41, [53, 57, 60, 65], [[0, 60, 1, 0.98], [1, 64, 1, 0.96, true], [2, 65, 2, 1.02, true], [4, 64, 2, 0.96, true], [6, 60, 2, 0.94, true]], [[4, 77, 2, 0.56], [6, 72, 2, 0.52]]),
+  bar(47, [51, 57, 59, 63], [[0, 63, 2, 1.0], [2, 66, 1, 0.96, true], [3, 63, 1, 0.94, true], [4, 59, 2, 0.94, true], [6, 63, 2, 0.96, true]], [[4, 75, 4, 0.54]]),
+  bar(40, [52, 56, 59, 64], [[0, 64, 2, 1.02], [2, 68, 2, 1.04, true], [4, 64, 4, 0.98, true]], [[4, 80, 2, 0.52], [6, 76, 2, 0.52]]),
+  bar(48, [55, 60, 64, 67], [[0, 67, 1, 1.0], [1, 64, 1, 0.94, true], [2, 60, 2, 0.96, true], [4, 63, 2, 0.98, true], [6, 64, 2, 1.0, true]], [[4, 79, 2, 0.54], [6, 76, 2, 0.52]]),
+  bar(38, [50, 53, 57, 62], [[0, 62, 2, 0.98], [2, 58, 1, 0.92, true], [3, 57, 1, 0.9, true], [4, 53, 2, 0.9, true], [6, 57, 2, 0.94, true]]),
+  bar(47, [51, 57, 59, 63], [[0, 59, 1, 0.96], [1, 63, 1, 0.96, true], [2, 66, 2, 1.02, true], [4, 63, 2, 0.96, true], [6, 59, 2, 0.92, true]]),
+  bar(40, [52, 55, 59, 64], [[0, 64, 4, 1.02, true], [4, 52, 4, 0.98, true]]),
+];
 
 const COMBAT_NECRO_D: readonly ComposedBar[] = [
   // Eerie ghostly calm before surge (8 bars)
@@ -614,7 +695,17 @@ const TOWN_RAMPART_B: readonly ComposedBar[] = [
   bar(43, [55, 59, 62, 66, 71], [[0, 74, 5, 0.95, true]], undefined, { glissando: true }),
 ];
 
-const TOWN_RAMPART_C: readonly ComposedBar[] = TOWN_RAMPART_A;
+const TOWN_RAMPART_C: readonly ComposedBar[] = [
+  // Celtic emerald jig-waltz variation with lilting eighth-note ornaments & soaring flute runs
+  bar(43, [55, 59, 62, 66, 71], [[0, 74, 1, 0.92], [1, 76, 1, 0.88, true], [2, 79, 2, 0.98, true], [4, 78, 1, 0.9, true], [5, 76, 1, 0.86, true]], [[0, 62, 3, 0.64], [3, 67, 3, 0.66]], { glissando: true }),
+  bar(40, [52, 55, 59, 62, 67], [[0, 74, 2, 0.92, true], [2, 71, 1, 0.86, true], [3, 74, 1, 0.88, true], [4, 76, 2, 0.94, true]], [[0, 59, 3, 0.62], [3, 64, 3, 0.64]]),
+  bar(36, [48, 55, 59, 64, 67], [[0, 79, 2, 0.96], [2, 76, 1, 0.88, true], [3, 74, 1, 0.86, true], [4, 72, 2, 0.88, true]], [[0, 60, 3, 0.64], [3, 64, 3, 0.66]]),
+  bar(38, [50, 57, 60, 66, 69], [[0, 74, 2, 0.92], [2, 78, 2, 0.96, true], [4, 74, 2, 0.9, true]], [[0, 62, 3, 0.64], [3, 66, 3, 0.66]]),
+  bar(43, [55, 59, 62, 66, 71], [[0, 79, 1, 0.96], [1, 81, 1, 0.94, true], [2, 83, 2, 1.0, true], [4, 79, 2, 0.94, true]], [[0, 67, 3, 0.66], [3, 62, 3, 0.64]], { glissando: true }),
+  bar(42, [54, 57, 62, 66, 69], [[0, 81, 2, 0.98, true], [2, 78, 1, 0.9, true], [3, 76, 1, 0.88, true], [4, 74, 2, 0.9, true]], [[0, 66, 3, 0.64], [3, 62, 3, 0.62]]),
+  bar(40, [52, 55, 59, 64, 67], [[0, 76, 1, 0.92], [1, 74, 1, 0.88, true], [2, 71, 2, 0.9, true], [4, 76, 2, 0.94, true]], [[0, 64, 3, 0.64], [3, 59, 3, 0.62]]),
+  bar(38, [50, 57, 60, 64, 69], [[0, 74, 3, 0.94, true], [3, 72, 1, 0.86, true], [4, 71, 2, 0.88, true]], [[0, 62, 3, 0.64], [3, 66, 3, 0.62]]),
+];
 
 const TOWN_RAMPART_D: readonly ComposedBar[] = [
   bar(43, [55, 59, 62, 66, 71], undefined, [[0, 79, 4, 0.5]]),
@@ -649,7 +740,17 @@ const TOWN_TOWER_B: readonly ComposedBar[] = [
   bar(40, [52, 56, 59, 64, 67], [[0, 76, 6, 0.94, true]], undefined, { glissando: true }),
 ];
 
-const TOWN_TOWER_C: readonly ComposedBar[] = TOWN_TOWER_A;
+const TOWN_TOWER_C: readonly ComposedBar[] = [
+  // Shimmering Lydian variation: crystalline ascending intervals & Baroque counter-voices
+  bar(45, [57, 60, 64, 69, 71], [[0, 81, 2, 0.96], [2, 79, 1, 0.88, true], [3, 81, 1, 0.9, true], [4, 84, 2, 1.0, true], [6, 83, 2, 0.94, true]], [[0, 64, 4, 0.56], [4, 69, 4, 0.58]], { glissando: true }),
+  bar(41, [53, 57, 60, 64, 69], [[0, 81, 1, 0.94, true], [1, 79, 1, 0.88, true], [2, 76, 2, 0.9, true], [4, 79, 2, 0.94, true], [6, 74, 2, 0.88, true]], [[0, 60, 4, 0.54], [4, 64, 4, 0.56]]),
+  bar(43, [55, 59, 62, 67, 71], [[0, 79, 2, 0.94], [2, 76, 1, 0.86, true], [3, 74, 1, 0.84, true], [4, 78, 2, 0.94, true], [6, 79, 2, 0.96, true]], [[0, 62, 4, 0.54], [4, 67, 4, 0.56]]),
+  bar(40, [52, 56, 59, 64, 67], [[0, 76, 2, 0.92], [2, 74, 1, 0.86, true], [3, 71, 1, 0.84, true], [4, 76, 4, 0.94, true]], [[0, 64, 4, 0.56], [4, 68, 4, 0.56]]),
+  bar(45, [57, 60, 64, 69, 71], [[0, 84, 2, 1.0], [2, 83, 1, 0.92, true], [3, 81, 1, 0.9, true], [4, 79, 2, 0.94, true], [6, 81, 2, 0.96, true]], [[0, 69, 4, 0.58], [4, 72, 4, 0.6]], { glissando: true }),
+  bar(42, [54, 57, 60, 66, 69], [[0, 81, 2, 0.96], [2, 78, 2, 0.9, true], [4, 76, 2, 0.9, true], [6, 74, 2, 0.88, true]], [[0, 66, 4, 0.56], [4, 69, 4, 0.56]]),
+  bar(41, [53, 57, 60, 64, 69], [[0, 76, 1, 0.92], [1, 79, 1, 0.9, true], [2, 81, 2, 0.96, true], [4, 76, 4, 0.92, true]], [[0, 64, 4, 0.54], [4, 69, 4, 0.56]]),
+  bar(40, [52, 55, 59, 64, 67], [[0, 74, 2, 0.9], [2, 71, 2, 0.88, true], [4, 76, 4, 0.94, true]], [[4, 83, 4, 0.52]], { glissando: true }),
+];
 
 const TOWN_TOWER_D: readonly ComposedBar[] = [
   bar(45, [57, 60, 64, 69], undefined, [[2, 84, 4, 0.46], [6, 81, 2, 0.44]]),
@@ -682,7 +783,17 @@ const TOWN_INFERNO_B: readonly ComposedBar[] = [
   bar(40, [52, 56, 59, 64, 68], [[0, 64, 6, 0.94, true]]),
 ];
 
-const TOWN_INFERNO_C: readonly ComposedBar[] = TOWN_INFERNO_A;
+const TOWN_INFERNO_C: readonly ComposedBar[] = [
+  // Syncopated Phrygian Dominant inferno dance with fierce brass & chromatic descents
+  bar(40, [52, 56, 59, 64, 65], [[0, 64, 1, 0.96], [1, 68, 1, 0.92, true], [2, 71, 2, 1.0, true], [4, 69, 1, 0.94, true], [5, 68, 1, 0.92, true], [6, 65, 2, 0.9, true]], [[0, 52, 3, 0.76], [3, 56, 1, 0.72], [4, 59, 4, 0.78]]),
+  bar(41, [53, 57, 60, 65, 68], [[0, 68, 1, 0.96], [1, 69, 1, 0.94, true], [2, 72, 2, 1.02, true], [4, 71, 2, 0.96, true], [6, 68, 2, 0.92, true]], [[0, 53, 4, 0.74], [4, 57, 4, 0.74]]),
+  bar(38, [50, 53, 57, 62, 65], [[0, 69, 2, 0.96], [2, 67, 1, 0.9, true], [3, 65, 1, 0.88, true], [4, 64, 2, 0.92, true], [6, 62, 2, 0.88, true]], [[0, 50, 4, 0.72], [4, 53, 4, 0.72]]),
+  bar(40, [52, 56, 59, 64, 68], [[0, 64, 2, 0.96], [2, 68, 1, 0.92, true], [3, 69, 1, 0.94, true], [4, 71, 4, 1.0, true]], [[4, 56, 4, 0.76]]),
+  bar(40, [52, 56, 59, 64, 65], [[0, 72, 2, 1.02], [2, 71, 1, 0.94, true], [3, 68, 1, 0.92, true], [4, 69, 2, 0.96, true], [6, 74, 2, 1.02, true]], [[0, 56, 4, 0.76], [4, 59, 4, 0.78]]),
+  bar(45, [57, 60, 64, 69, 72], [[0, 76, 2, 1.04], [2, 74, 1, 0.96, true], [3, 72, 1, 0.94, true], [4, 71, 2, 0.96, true], [6, 68, 2, 0.94, true]], [[0, 57, 4, 0.76], [4, 60, 4, 0.74]]),
+  bar(43, [55, 58, 62, 67, 70], [[0, 69, 2, 0.96], [2, 68, 1, 0.92, true], [3, 65, 1, 0.9, true], [4, 64, 2, 0.92, true], [6, 65, 2, 0.9, true]], [[0, 55, 4, 0.74], [4, 58, 4, 0.72]]),
+  bar(40, [52, 56, 59, 64, 68], [[0, 64, 4, 0.98, true], [4, 68, 4, 0.96, true]], [[0, 52, 8, 0.74]]),
+];
 
 const TOWN_INFERNO_D: readonly ComposedBar[] = [
   bar(40, [52, 56, 59, 64], undefined, [[2, 76, 4, 0.48], [6, 72, 2, 0.44]]),
@@ -708,7 +819,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 4600,
     wobbleRateHz: 0.34,
     wobbleDepthSec: 0.001,
-    vinylGain: 0.02,
+    vinylGain: 0,
     fadeInSec: 1.8,
     sections: {
       A: {
@@ -770,7 +881,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 4800,
     wobbleRateHz: 0.38,
     wobbleDepthSec: 0.0009,
-    vinylGain: 0.022,
+    vinylGain: 0,
     fadeInSec: 1.6,
     sections: {
       A: {
@@ -832,7 +943,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 4900,
     wobbleRateHz: 0.32,
     wobbleDepthSec: 0.0008,
-    vinylGain: 0.02,
+    vinylGain: 0,
     fadeInSec: 1.5,
     sections: {
       A: {
@@ -894,7 +1005,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 3900,
     wobbleRateHz: 0.46,
     wobbleDepthSec: 0.0014,
-    vinylGain: 0.026,
+    vinylGain: 0,
     fadeInSec: 1.7,
     sections: {
       A: {
@@ -956,7 +1067,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 5200,
     wobbleRateHz: 0.36,
     wobbleDepthSec: 0.0011,
-    vinylGain: 0.018,
+    vinylGain: 0,
     fadeInSec: 1.5,
     sections: {
       A: {
@@ -1018,7 +1129,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 5000,
     wobbleRateHz: 0.34,
     wobbleDepthSec: 0.001,
-    vinylGain: 0.016,
+    vinylGain: 0,
     fadeInSec: 1.6,
     sections: {
       A: {
@@ -1080,7 +1191,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 4200,
     wobbleRateHz: 0.44,
     wobbleDepthSec: 0.0013,
-    vinylGain: 0.024,
+    vinylGain: 0,
     fadeInSec: 1.5,
     sections: {
       A: {
@@ -1142,7 +1253,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 3800,
     wobbleRateHz: 0.5,
     wobbleDepthSec: 0.0015,
-    vinylGain: 0.028,
+    vinylGain: 0,
     fadeInSec: 1.7,
     sections: {
       A: {
@@ -1204,7 +1315,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 5100,
     wobbleRateHz: 0.3,
     wobbleDepthSec: 0.0006,
-    vinylGain: 0.012,
+    vinylGain: 0,
     fadeInSec: 1.25,
     sections: {
       A: {
@@ -1266,7 +1377,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 4400,
     wobbleRateHz: 0.42,
     wobbleDepthSec: 0.001,
-    vinylGain: 0.016,
+    vinylGain: 0,
     fadeInSec: 1.25,
     sections: {
       A: {
@@ -1328,7 +1439,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 5000,
     wobbleRateHz: 0.28,
     wobbleDepthSec: 0.0007,
-    vinylGain: 0.016,
+    vinylGain: 0,
     fadeInSec: 0.45,
     sections: {
       A: {
@@ -1390,7 +1501,7 @@ export const MOOD_SCORES: Record<MusicMood, MoodScore> = {
     silkCutoffHz: 3500,
     wobbleRateHz: 0.36,
     wobbleDepthSec: 0.0012,
-    vinylGain: 0.026,
+    vinylGain: 0,
     fadeInSec: 0.55,
     sections: {
       A: {

@@ -25,6 +25,7 @@ import {
   type SaveSlotMeta,
 } from '../core';
 import { CREATURES, HERO_LIST, SECONDARY_SKILLS, SPELLS } from '../data';
+import { getScenarioById, getScenariosForSize } from '../map';
 import {
   DEFAULT_PEER_SERVER,
   buildInviteUrl,
@@ -615,7 +616,12 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                           type="button"
                           className={`hud-icon-btn ${lobby.mapTemplate === 'starter_balanced' ? 'active' : ''}`}
                           style={{ height: 26, fontSize: '0.71rem' }}
-                          onClick={() => onUpdateHostSettings({ mapTemplate: 'starter_balanced' })}
+                          onClick={() =>
+                            onUpdateHostSettings({
+                              mapTemplate: 'starter_balanced',
+                              scenarioId: undefined,
+                            })
+                          }
                         >
                           Shattered Crown (2P)
                         </button>
@@ -623,19 +629,46 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                           type="button"
                           className={`hud-icon-btn ${lobby.mapTemplate === 'random_generated' ? 'active' : ''}`}
                           style={{ height: 26, fontSize: '0.71rem' }}
-                          onClick={() => onUpdateHostSettings({ mapTemplate: 'random_generated' })}
+                          onClick={() =>
+                            onUpdateHostSettings({
+                              mapTemplate: 'random_generated',
+                              scenarioId: undefined,
+                            })
+                          }
                         >
                           Random Map (2–8P)
                         </button>
-                        {lobby.mapTemplate === 'random_generated' && (
+                        <button
+                          type="button"
+                          className={`hud-icon-btn ${lobby.mapTemplate === 'preset_scenario' ? 'active' : ''}`}
+                          style={{ height: 26, fontSize: '0.71rem' }}
+                          onClick={() => {
+                            const first = getScenariosForSize(lobby.mapSize)[0];
+                            onUpdateHostSettings({
+                              mapTemplate: 'preset_scenario',
+                              scenarioId: first?.id,
+                            });
+                          }}
+                        >
+                          Curated Map
+                        </button>
+                        {lobby.mapTemplate !== 'starter_balanced' && (
                           <>
                             <select
                               className="homm-select"
                               style={{ padding: '3px 5px', fontSize: '0.72rem' }}
                               value={lobby.mapSize}
-                              onChange={(e) =>
-                                onUpdateHostSettings({ mapSize: e.target.value as MapSizeId })
-                              }
+                              onChange={(e) => {
+                                const nextSize = e.target.value as MapSizeId;
+                                const nextFirst = getScenariosForSize(nextSize)[0];
+                                onUpdateHostSettings({
+                                  mapSize: nextSize,
+                                  scenarioId:
+                                    lobby.mapTemplate === 'preset_scenario'
+                                      ? nextFirst?.id
+                                      : undefined,
+                                });
+                              }}
                             >
                               {MAP_SIZE_ORDER.map((id) => (
                                 <option key={id} value={id}>
@@ -643,6 +676,25 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                                 </option>
                               ))}
                             </select>
+                            {lobby.mapTemplate === 'preset_scenario' && (
+                              <select
+                                className="homm-select"
+                                style={{ padding: '3px 5px', fontSize: '0.72rem' }}
+                                value={lobby.scenarioId ?? getScenariosForSize(lobby.mapSize)[0]?.id ?? ''}
+                                onChange={(e) =>
+                                  onUpdateHostSettings({
+                                    mapTemplate: 'preset_scenario',
+                                    scenarioId: e.target.value,
+                                  })
+                                }
+                              >
+                                {getScenariosForSize(lobby.mapSize).map((sc) => (
+                                  <option key={sc.id} value={sc.id}>
+                                    {sc.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <select
                               className="homm-select"
                               style={{ padding: '3px 5px', fontSize: '0.72rem' }}
@@ -736,7 +788,9 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                           Map: <strong style={{ color: 'var(--text-parchment)' }}>
                             {lobby.mapTemplate === 'starter_balanced'
                               ? 'Shattered Crown'
-                              : `RMG ${MAP_SIZE_CONFIGS[lobby.mapSize].shortLabel}`}
+                              : lobby.mapTemplate === 'preset_scenario'
+                                ? (getScenarioById(lobby.scenarioId)?.name ?? `Scenario ${MAP_SIZE_CONFIGS[lobby.mapSize].shortLabel}`)
+                                : `RMG ${MAP_SIZE_CONFIGS[lobby.mapSize].shortLabel}`}
                           </strong>
                         </span>
                         <span>AI: <strong>{DIFFICULTY_CONFIGS[lobby.difficulty].label}</strong></span>

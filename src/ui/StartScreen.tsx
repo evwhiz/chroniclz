@@ -28,6 +28,8 @@ import {
   PLAYER_COLOR_HEX,
   RESOURCE_SCARCITY_CONFIGS,
   RESOURCE_SCARCITY_ORDER,
+  RMG_ARCHETYPE_META,
+  RMG_ARCHETYPE_ORDER,
   type AudioSettings,
   type CreatureDefinition,
   type CreatureId,
@@ -35,10 +37,12 @@ import {
   type FactionId,
   type HeroTemplate,
   type MapSizeId,
+  type MapTemplateId,
   type NewGameConfig,
   type NewGamePlayerConfig,
   type PlayerColor,
   type ResourceScarcityId,
+  type RmgArchetypeSelection,
   type SecondarySkillDefinition,
   type SecondarySkillId,
   type SpellDefinition,
@@ -51,6 +55,7 @@ import {
   SPELLS,
   getFactionHeroes,
 } from '../data';
+import { getScenarioById, getScenariosForSize } from '../map';
 import {
   FactionCrestSvg,
   ResourceSvgIcon,
@@ -586,10 +591,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [starterGalleryOpen, setStarterGalleryOpen] = useState(false);
 
   // Quick-start & RMG / Hotseat shared settings
-  const [rmgMapTemplate, setRmgMapTemplate] = useState<'starter_balanced' | 'random_generated'>(
-    'random_generated',
-  );
+  const [rmgMapTemplate, setRmgMapTemplate] = useState<MapTemplateId>('random_generated');
   const [mapSize, setMapSize] = useState<MapSizeId>('medium');
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
+  const [rmgArchetype, setRmgArchetype] = useState<RmgArchetypeSelection>('random');
   const [hasUnderground, setHasUnderground] = useState(true);
   const [difficulty, setDifficulty] = useState<DifficultyId>('intermediate');
   const [resourceScarcity, setResourceScarcity] = useState<ResourceScarcityId>('ample');
@@ -600,6 +605,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [players, setPlayers] = useState<NewGamePlayerConfig[]>(() => makeInitialPlayers(2));
   const [editingHeroPlayerIdx, setEditingHeroPlayerIdx] = useState<number | null>(null);
   const [hoveredDifficulty, setHoveredDifficulty] = useState<DifficultyId | null>(null);
+
+  const scenariosForSize = useMemo(() => getScenariosForSize(mapSize), [mapSize]);
+  const activeScenario = useMemo(
+    () => (rmgMapTemplate === 'preset_scenario' ? getScenarioById(selectedScenarioId ?? undefined) : undefined),
+    [rmgMapTemplate, selectedScenarioId],
+  );
 
   const activeDifficultyInfo = DIFFICULTY_CONFIGS[hoveredDifficulty ?? difficulty];
   const activeScarcityInfo = RESOURCE_SCARCITY_CONFIGS[resourceScarcity];
@@ -770,14 +781,30 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     }
     onStartGame({
       mapTemplate: rmgMapTemplate,
-      mapSize: rmgMapTemplate === 'starter_balanced' ? 'small' : mapSize,
-      hasUnderground: rmgMapTemplate === 'starter_balanced' ? true : hasUnderground,
+      scenarioId:
+        rmgMapTemplate === 'preset_scenario'
+          ? (activeScenario?.id ?? scenariosForSize[0]?.id)
+          : undefined,
+      rmgArchetype:
+        rmgMapTemplate === 'random_generated'
+          ? rmgArchetype
+          : activeScenario?.archetype,
+      mapSize:
+        rmgMapTemplate === 'starter_balanced'
+          ? 'small'
+          : (activeScenario?.mapSize ?? mapSize),
+      hasUnderground:
+        rmgMapTemplate === 'starter_balanced'
+          ? true
+          : hasUnderground,
       seed:
         rmgMapTemplate === 'starter_balanced'
           ? 19990303
-          : Number.isFinite(seed)
-            ? Math.abs(Math.floor(seed))
-            : randomSeed(),
+          : rmgMapTemplate === 'preset_scenario'
+            ? (activeScenario?.fixedSeed ?? seed)
+            : Number.isFinite(seed)
+              ? Math.abs(Math.floor(seed))
+              : randomSeed(),
       difficulty,
       resourceScarcity,
       grailVictoryEnabled: rmgMapTemplate === 'starter_balanced' ? true : grailVictoryEnabled,
@@ -1354,43 +1381,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               >
                 {/* Left Column: World, Difficulty, Scarcity, Timer */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-                  {/* Map Template Toggle (Shattered Crown 2P vs Random Map 2-8P) */}
-                  <div>
-                    <div className="hud-section-header">
-                      <span>Map Mode</span>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                      <button
-                        type="button"
-                        className={`hud-icon-btn ${rmgMapTemplate === 'starter_balanced' ? 'active' : ''}`}
-                        style={{ height: 34, fontSize: '0.78rem' }}
-                        onClick={() => {
-                          onPlayClick?.();
-                          setRmgMapTemplate('starter_balanced');
-                          setPlayerCount(2);
-                          setPlayers((prev) => prev.slice(0, 2));
-                        }}
-                      >
-                        <IconCrown size={14} />
-                        Shattered Crown (2P)
-                      </button>
-                      <button
-                        type="button"
-                        className={`hud-icon-btn ${rmgMapTemplate === 'random_generated' ? 'active' : ''}`}
-                        style={{ height: 34, fontSize: '0.78rem' }}
-                        onClick={() => {
-                          onPlayClick?.();
-                          setRmgMapTemplate('random_generated');
-                        }}
-                      >
-                        <IconCompassRose size={14} />
-                        Random Map (2–8P)
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Map Size */}
-                  {rmgMapTemplate === 'random_generated' && (
+                  {/* Map Size (always visible first to filter the 3 curated scenarios per size) */}
                   <div>
                     <div className="hud-section-header">
                       <span>Map Size</span>
@@ -1407,7 +1398,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     >
                       {MAP_SIZE_ORDER.map((id) => {
                         const cfg = MAP_SIZE_CONFIGS[id];
-                        const active = mapSize === id;
+                        const active = rmgMapTemplate !== 'starter_balanced' && mapSize === id;
                         return (
                           <button
                             key={id}
@@ -1415,6 +1406,20 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             onClick={() => {
                               onPlayClick?.();
                               setMapSize(id);
+                              if (rmgMapTemplate === 'preset_scenario') {
+                                const nextScenarios = getScenariosForSize(id);
+                                const nextFirst = nextScenarios[0];
+                                if (nextFirst) {
+                                  setSelectedScenarioId(nextFirst.id);
+                                  setHasUnderground(nextFirst.hasUnderground);
+                                  if (playerCount > nextFirst.maxPlayers) {
+                                    handlePlayerCountChange(nextFirst.maxPlayers);
+                                  }
+                                }
+                              } else if (rmgMapTemplate === 'starter_balanced') {
+                                setRmgMapTemplate('random_generated');
+                                setSelectedScenarioId(null);
+                              }
                             }}
                             className={`hud-icon-btn ${active ? 'active' : ''}`}
                             style={{
@@ -1438,7 +1443,213 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       })}
                     </div>
                   </div>
+
+                  {/* Map Selection: Random Map + 3 Curated Scenarios for the Selected Size */}
+                  <div>
+                    <div className="hud-section-header">
+                      <span>Select Realm</span>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {MAP_SIZE_CONFIGS[mapSize].label}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`hud-icon-btn ${rmgMapTemplate === 'random_generated' ? 'active' : ''}`}
+                        style={{
+                          height: 'auto',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          padding: '8px 10px',
+                          textAlign: 'left',
+                          gap: 8,
+                        }}
+                        onClick={() => {
+                          onPlayClick?.();
+                          setRmgMapTemplate('random_generated');
+                          setSelectedScenarioId(null);
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                          <IconCompassRose size={14} />
+                          <div>
+                            <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                              Random Map (2–8P)
+                            </div>
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                              Fresh castle orientations & biome layout every seed
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: '0.64rem',
+                            padding: '2px 6px',
+                            borderRadius: 99,
+                            background: 'rgba(212,175,55,0.16)',
+                            border: '1px solid rgba(212,175,55,0.38)',
+                            color: '#f7dc84',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {rmgArchetype === 'random'
+                            ? 'Any Style'
+                            : RMG_ARCHETYPE_META[rmgArchetype].shortLabel}
+                        </span>
+                      </button>
+
+                      {scenariosForSize.map((sc) => {
+                        const isSelected =
+                          rmgMapTemplate === 'preset_scenario' && selectedScenarioId === sc.id;
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            className={`hud-icon-btn ${isSelected ? 'active' : ''}`}
+                            style={{
+                              height: 'auto',
+                              flexDirection: 'column',
+                              alignItems: 'stretch',
+                              padding: '7px 10px',
+                              textAlign: 'left',
+                              gap: 2,
+                            }}
+                            onClick={() => {
+                              onPlayClick?.();
+                              setRmgMapTemplate('preset_scenario');
+                              setSelectedScenarioId(sc.id);
+                              setHasUnderground(sc.hasUnderground);
+                              setSeed(sc.fixedSeed);
+                              if (playerCount > sc.maxPlayers) {
+                                handlePlayerCountChange(sc.maxPlayers);
+                              } else if (playerCount < sc.minPlayers) {
+                                handlePlayerCountChange(sc.minPlayers);
+                              }
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  fontSize: '0.79rem',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                <IconCrown size={13} />
+                                {sc.name}
+                              </span>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  fontSize: '0.63rem',
+                                  color: 'var(--text-secondary)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    padding: '1px 5px',
+                                    borderRadius: 99,
+                                    background: 'rgba(148,163,184,0.14)',
+                                    border: '1px solid rgba(148,163,184,0.28)',
+                                    color: '#e2e8f0',
+                                  }}
+                                >
+                                  {RMG_ARCHETYPE_META[sc.archetype].shortLabel}
+                                </span>
+                                {sc.minPlayers}–{sc.maxPlayers}P
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                              {sc.tagline}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* RMG Archetype Selector (shown when Random Map is active) */}
+                  {rmgMapTemplate === 'random_generated' && (
+                    <div>
+                      <div className="hud-section-header">
+                        <span>World Style</span>
+                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.68rem' }}>
+                          {rmgArchetype === 'random'
+                            ? 'Randomly selects one of 5 archetypes per seed'
+                            : RMG_ARCHETYPE_META[rmgArchetype].description}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                          gap: 5,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`hud-icon-btn ${rmgArchetype === 'random' ? 'active' : ''}`}
+                          style={{ height: 28, fontSize: '0.72rem' }}
+                          onClick={() => {
+                            onPlayClick?.();
+                            setRmgArchetype('random');
+                          }}
+                        >
+                          Random
+                        </button>
+                        {RMG_ARCHETYPE_ORDER.map((archId) => (
+                          <button
+                            key={archId}
+                            type="button"
+                            className={`hud-icon-btn ${rmgArchetype === archId ? 'active' : ''}`}
+                            style={{ height: 28, fontSize: '0.72rem' }}
+                            onClick={() => {
+                              onPlayClick?.();
+                              setRmgArchetype(archId);
+                            }}
+                          >
+                            {RMG_ARCHETYPE_META[archId].shortLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
+
+                  {/* Legacy Shattered Crown 2P quick toggle */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`hud-icon-btn ${rmgMapTemplate === 'starter_balanced' ? 'active' : ''}`}
+                      style={{ height: 26, fontSize: '0.7rem', padding: '0 9px' }}
+                      onClick={() => {
+                        onPlayClick?.();
+                        setRmgMapTemplate('starter_balanced');
+                        setSelectedScenarioId(null);
+                        setPlayerCount(2);
+                        setPlayers((prev) => prev.slice(0, 2));
+                      }}
+                    >
+                      <IconCrown size={12} />
+                      Classic: Shattered Crown (2P)
+                    </button>
+                    {activeScenario && (
+                      <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                        Rec. {activeScenario.recommendedPlayers}P
+                      </span>
+                    )}
+                  </div>
 
                   {/* Optional Per-Turn Timer */}
                   <div>
@@ -1738,7 +1949,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      {(rmgMapTemplate === 'starter_balanced' ? [2] : [2, 3, 4, 6, 8]).map((cnt) => (
+                      {(rmgMapTemplate === 'starter_balanced'
+                        ? [2]
+                        : [2, 3, 4, 6, 8].filter((cnt) =>
+                            activeScenario
+                              ? cnt >= activeScenario.minPlayers && cnt <= activeScenario.maxPlayers
+                              : true,
+                          )
+                      ).map((cnt) => (
                         <button
                           key={cnt}
                           type="button"

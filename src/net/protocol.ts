@@ -20,6 +20,7 @@ import type {
   PlayerColor,
   RemoteCombatSummary,
   ResourceScarcityId,
+  RmgArchetypeSelection,
   SpellId,
 } from '../core';
 import type { AdventurePrompt } from '../engine/adventureActions';
@@ -202,6 +203,8 @@ export interface GuestSlotPatch {
 
 export interface HostLobbySettingsPatch {
   mapTemplate?: MapTemplateId;
+  scenarioId?: string;
+  rmgArchetype?: RmgArchetypeSelection;
   mapSize?: MapSizeId;
   hasUnderground?: boolean;
   seed?: number;

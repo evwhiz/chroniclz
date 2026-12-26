@@ -150,6 +150,14 @@ export type AdventurePrompt =
       objectId: string;
     }
   | {
+      kind: 'obelisk_puzzle';
+      playerId: string;
+      obelisksVisited: number;
+      totalObelisks: number;
+      previousObelisksVisited: number;
+      message: string;
+    }
+  | {
       kind: 'info';
       title: string;
       message: string;
@@ -212,6 +220,14 @@ export function stepHero(
   const hero = state.heroes[heroId];
   if (!hero || !hero.alive) {
     return { ok: false, message: 'Hero not found.', stepsMoved: 0, sfx: 'error' };
+  }
+  if (hero.garrisonedTownId) {
+    return {
+      ok: false,
+      message: `${hero.name} is garrisoned in a town. Swap to the town gate to move.`,
+      stepsMoved: 0,
+      sfx: 'error',
+    };
   }
   if (state.combat) {
     return { ok: false, message: 'Cannot move while in combat.', stepsMoved: 0, sfx: 'error' };
@@ -496,6 +512,14 @@ export function moveHeroAlongPath(
   const hero = state.heroes[heroId];
   if (!hero || !hero.alive) {
     return { ok: false, message: 'Hero not found.', stepsMoved: 0, sfx: 'error' };
+  }
+  if (hero.garrisonedTownId) {
+    return {
+      ok: false,
+      message: `${hero.name} is garrisoned in a town. Swap to the town gate to move.`,
+      stepsMoved: 0,
+      sfx: 'error',
+    };
   }
 
   const route = path ? [...path] : [...(hero.plannedPath ?? [])];
@@ -956,15 +980,27 @@ export function interactWithObject(
         return { ok: true, message: 'Your kingdom has already recorded this Obelisk.', stepsMoved: 0 };
       }
       obj.data.visitedByPlayerIds.push(player.id);
+      const prevVisited = player.obelisksVisited;
       player.obelisksVisited += 1;
-      const msg = `Obelisk deciphered! (${player.obelisksVisited}/${Math.max(1, state.map.totalObelisks)} puzzle pieces revealed)`;
+      const totalObelisks = Math.max(1, state.map.totalObelisks);
+      const msg = `Obelisk deciphered! (${player.obelisksVisited}/${totalObelisks} puzzle pieces revealed)`;
       addLogEntry(state, `${player.name}: ${msg}`, 'quest', player.id);
       return {
         ok: true,
         message: msg,
         stepsMoved: 0,
         sfx: 'spell_buff',
-        prompt: player.type === 'human' ? { kind: 'info', title: 'Obelisk Deciphered', message: msg } : undefined,
+        prompt:
+          player.type === 'human'
+            ? {
+                kind: 'obelisk_puzzle',
+                playerId: player.id,
+                obelisksVisited: player.obelisksVisited,
+                totalObelisks,
+                previousObelisksVisited: prevVisited,
+                message: msg,
+              }
+            : undefined,
       };
     }
 
