@@ -830,12 +830,38 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                           </span>
                           <span
                             style={{
-                              fontSize: '0.66rem',
-                              color: 'var(--gold-bright)',
-                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              flexShrink: 0,
                             }}
                           >
-                            Lv.{hero.level}
+                            {hero.garrisonedTownId && (
+                              <span
+                                style={{
+                                  fontSize: '0.56rem',
+                                  fontWeight: 700,
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.03em',
+                                  padding: '1px 4px',
+                                  borderRadius: 4,
+                                  color: '#fde68a',
+                                  background: 'rgba(217, 119, 6, 0.25)',
+                                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                                }}
+                              >
+                                Garrison
+                              </span>
+                            )}
+                            <span
+                              style={{
+                                fontSize: '0.66rem',
+                                color: 'var(--gold-bright)',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Lv.{hero.level}
+                            </span>
                           </span>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>

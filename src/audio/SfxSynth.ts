@@ -1,8 +1,11 @@
 import type { SfxName } from './types';
 import {
+  applyClickFreeEnvelope,
+  attachNodeCleanup,
   createStereoPanner,
   getKarplusStrongBuffer,
   getSharedBuffers,
+  isMobileDevice,
   midiToFreq,
   randRange,
   safeDisconnect,
@@ -189,17 +192,22 @@ export class SfxSynth {
     this.lastPlayedAt.clear();
   }
 
-  private routeNode(node: AudioNode, pan = 0, reverbSend = 0): void {
+  private routeNode(node: AudioNode, pan = 0, reverbSend = 0): AudioNode[] {
+    const created: AudioNode[] = [];
     const panner = createStereoPanner(this.ctx, pan);
+    created.push(panner);
     node.connect(panner);
     panner.connect(this.dryBus);
 
-    if (reverbSend > 0.001) {
+    const revTrim = isMobileDevice() ? 0.72 : 1.0;
+    if (reverbSend * revTrim > 0.001) {
       const sendGain = this.ctx.createGain();
-      sendGain.gain.value = reverbSend;
+      sendGain.gain.value = reverbSend * revTrim;
+      created.push(sendGain);
       panner.connect(sendGain);
       sendGain.connect(this.wetSend);
     }
+    return created;
   }
 
   private playTone(opts: ToneOptions): void {
@@ -207,21 +215,34 @@ export class SfxSynth {
     osc.type = opts.type;
     osc.frequency.setValueAtTime(Math.max(20, opts.freqStart), opts.startTime);
     if (opts.freqEnd !== undefined) {
-      osc.frequency.exponentialRampToValueAtTime(
-        Math.max(20, opts.freqEnd),
-        opts.startTime + opts.duration
-      );
+      if (typeof osc.frequency.exponentialRampToValueAtTime === 'function') {
+        osc.frequency.exponentialRampToValueAtTime(
+          Math.max(20, opts.freqEnd),
+          opts.startTime + opts.duration
+        );
+      } else {
+        osc.frequency.linearRampToValueAtTime(
+          Math.max(20, opts.freqEnd),
+          opts.startTime + opts.duration
+        );
+      }
     }
-    if (opts.detuneCents) {
+    if (opts.detuneCents && osc.detune && typeof osc.detune.setValueAtTime === 'function') {
       osc.detune.setValueAtTime(opts.detuneCents, opts.startTime);
     }
 
     const env = this.ctx.createGain();
-    const attack = Math.min(opts.attack ?? 0.006, opts.duration * 0.4);
-    env.gain.setValueAtTime(0.0001, opts.startTime);
-    env.gain.linearRampToValueAtTime(opts.peakGain, opts.startTime + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, opts.startTime + opts.duration);
+    const attack = Math.max(0.004, Math.min(opts.attack ?? 0.006, opts.duration * 0.4));
+    const endTime = applyClickFreeEnvelope(
+      env.gain,
+      opts.startTime,
+      attack,
+      opts.peakGain,
+      0,
+      Math.max(0.012, opts.duration - attack)
+    );
 
+    const cleanup: AudioNode[] = [osc, env];
     if (opts.filterFreq !== undefined) {
       const filter = this.ctx.createBiquadFilter();
       filter.type = opts.filterType ?? 'lowpass';
@@ -229,13 +250,15 @@ export class SfxSynth {
       filter.Q.setValueAtTime(opts.filterQ ?? 1.0, opts.startTime);
       osc.connect(filter);
       filter.connect(env);
+      cleanup.push(filter);
     } else {
       osc.connect(env);
     }
 
-    this.routeNode(env, opts.pan ?? 0, opts.reverbSend ?? 0);
+    cleanup.push(...this.routeNode(env, opts.pan ?? 0, opts.reverbSend ?? 0));
+    attachNodeCleanup(osc, cleanup);
     osc.start(opts.startTime);
-    osc.stop(opts.startTime + opts.duration + 0.02);
+    osc.stop(endTime + 0.02);
   }
 
   private playNoise(opts: NoiseOptions): void {
@@ -249,24 +272,37 @@ export class SfxSynth {
     filter.type = opts.filterType;
     filter.frequency.setValueAtTime(Math.max(20, opts.freqStart), opts.startTime);
     if (opts.freqEnd !== undefined) {
-      filter.frequency.exponentialRampToValueAtTime(
-        Math.max(20, opts.freqEnd),
-        opts.startTime + opts.duration
-      );
+      if (typeof filter.frequency.exponentialRampToValueAtTime === 'function') {
+        filter.frequency.exponentialRampToValueAtTime(
+          Math.max(20, opts.freqEnd),
+          opts.startTime + opts.duration
+        );
+      } else {
+        filter.frequency.linearRampToValueAtTime(
+          Math.max(20, opts.freqEnd),
+          opts.startTime + opts.duration
+        );
+      }
     }
     filter.Q.setValueAtTime(opts.q ?? 1.2, opts.startTime);
 
     const env = this.ctx.createGain();
-    const attack = Math.min(opts.attack ?? 0.005, opts.duration * 0.4);
-    env.gain.setValueAtTime(0.0001, opts.startTime);
-    env.gain.linearRampToValueAtTime(opts.peakGain, opts.startTime + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, opts.startTime + opts.duration);
+    const attack = Math.max(0.004, Math.min(opts.attack ?? 0.005, opts.duration * 0.4));
+    const endTime = applyClickFreeEnvelope(
+      env.gain,
+      opts.startTime,
+      attack,
+      opts.peakGain,
+      0,
+      Math.max(0.012, opts.duration - attack)
+    );
 
     src.connect(filter);
     filter.connect(env);
-    this.routeNode(env, opts.pan ?? 0, opts.reverbSend ?? 0);
+    const routed = this.routeNode(env, opts.pan ?? 0, opts.reverbSend ?? 0);
+    attachNodeCleanup(src, [src, filter, env, ...routed]);
 
-    src.start(opts.startTime, offset, opts.duration + 0.02);
+    src.start(opts.startTime, offset, Math.max(0.02, endTime - opts.startTime + 0.02));
   }
 
   /** Acoustic Karplus-Strong string pluck for warm harp/lute SFX accents. */
@@ -284,15 +320,17 @@ export class SfxSynth {
     src.buffer = buffer;
 
     const dur = Math.min(buffer.duration, Math.max(0.15, duration));
+    const atk = Math.min(0.005, dur * 0.1);
+    const hold = Math.max(0, dur * 0.56);
+    const rel = Math.max(0.03, dur - atk - hold);
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(Math.max(0.0001, gain), startTime);
-    env.gain.setValueAtTime(Math.max(0.0001, gain * 0.85), startTime + dur * 0.65);
-    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+    const endTime = applyClickFreeEnvelope(env.gain, startTime, atk, gain, hold, rel);
 
     src.connect(env);
-    this.routeNode(env, pan, reverbSend);
+    const routed = this.routeNode(env, pan, reverbSend);
+    attachNodeCleanup(src, [src, env, ...routed]);
     src.start(startTime);
-    src.stop(startTime + dur + 0.03);
+    src.stop(endTime + 0.03);
   }
 
   /** Rich 2-op FM crystalline bell chime for spells, treasure, and buffs. */
@@ -313,28 +351,39 @@ export class SfxSynth {
     mod.frequency.setValueAtTime(freq * 3.0, startTime);
 
     const modGain = this.ctx.createGain();
-    modGain.gain.setValueAtTime(Math.min(freq * 0.65, 520), startTime);
-    modGain.gain.exponentialRampToValueAtTime(0.01, startTime + Math.min(0.16, duration * 0.35));
+    modGain.gain.setValueAtTime(0.0001, startTime);
+    modGain.gain.linearRampToValueAtTime(Math.max(0.01, Math.min(freq * 0.65, 520)), startTime + 0.004);
+    if (typeof modGain.gain.exponentialRampToValueAtTime === 'function') {
+      modGain.gain.exponentialRampToValueAtTime(0.01, startTime + Math.min(0.16, duration * 0.35));
+    } else {
+      modGain.gain.linearRampToValueAtTime(0.01, startTime + Math.min(0.16, duration * 0.35));
+    }
 
     mod.connect(modGain);
     modGain.connect(carrier.frequency);
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(gain, startTime + 0.004);
-    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    const endTime = applyClickFreeEnvelope(
+      env.gain,
+      startTime,
+      0.005,
+      gain,
+      0,
+      Math.max(0.04, duration - 0.005)
+    );
 
     const silk = this.ctx.createBiquadFilter();
     silk.type = 'lowpass';
-    silk.frequency.setValueAtTime(5600, startTime);
+    silk.frequency.setValueAtTime(5800, startTime);
 
     carrier.connect(env);
     env.connect(silk);
-    this.routeNode(silk, pan, reverbSend);
+    const routed = this.routeNode(silk, pan, reverbSend);
+    attachNodeCleanup(carrier, [carrier, mod, modGain, env, silk, ...routed]);
 
     carrier.start(startTime);
     mod.start(startTime);
-    carrier.stop(startTime + duration + 0.03);
+    carrier.stop(endTime + 0.03);
     mod.stop(startTime + Math.min(0.2, duration * 0.4) + 0.02);
 
     // Gentle octave shimmer harmonic
@@ -343,7 +392,7 @@ export class SfxSynth {
       freqStart: freq * 2.0,
       startTime,
       duration: duration * 0.55,
-      attack: 0.003,
+      attack: 0.004,
       peakGain: gain * 0.24,
       pan,
       reverbSend,
@@ -363,16 +412,12 @@ export class SfxSynth {
       { type: 'sawtooth', detune: 5, weight: 0.42 },
       { type: 'triangle', detune: 0, weight: 0.32 },
     ];
-    for (const v of voices) {
-      const osc = this.ctx.createOscillator();
-      osc.type = v.type;
-      osc.frequency.setValueAtTime(freq, startTime);
-      osc.detune.setValueAtTime(v.detune, startTime);
-
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.Q.setValueAtTime(1.5, startTime);
-      filter.frequency.setValueAtTime(Math.max(240, freq * 1.15), startTime);
+    const mix = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(1.4, startTime);
+    filter.frequency.setValueAtTime(Math.max(240, freq * 1.15), startTime);
+    if (typeof filter.frequency.exponentialRampToValueAtTime === 'function') {
       filter.frequency.exponentialRampToValueAtTime(
         Math.min(3400, freq * 4.4),
         startTime + Math.min(0.09, duration * 0.3)
@@ -381,20 +426,38 @@ export class SfxSynth {
         Math.max(320, freq * 2.0),
         startTime + duration
       );
+    }
 
-      const env = this.ctx.createGain();
-      const atk = Math.min(0.032, duration * 0.35);
-      const relStart = startTime + Math.max(atk + 0.005, duration * 0.72);
-      env.gain.setValueAtTime(0.0001, startTime);
-      env.gain.linearRampToValueAtTime(gain * v.weight, startTime + atk);
-      env.gain.setValueAtTime(gain * v.weight * 0.88, relStart);
-      env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    const env = this.ctx.createGain();
+    const atk = Math.max(0.008, Math.min(0.032, duration * 0.35));
+    const hold = Math.max(0, duration * 0.4);
+    const rel = Math.max(0.03, duration - atk - hold);
+    const endTime = applyClickFreeEnvelope(env.gain, startTime, atk, gain, hold, rel);
 
-      osc.connect(filter);
-      filter.connect(env);
-      this.routeNode(env, pan, reverbSend);
+    const cleanup: AudioNode[] = [mix, filter, env];
+    let leadOsc: OscillatorNode | null = null;
+    for (const v of voices) {
+      const osc = this.ctx.createOscillator();
+      osc.type = v.type;
+      osc.frequency.setValueAtTime(freq, startTime);
+      if (osc.detune && typeof osc.detune.setValueAtTime === 'function') {
+        osc.detune.setValueAtTime(v.detune, startTime);
+      }
+      const g = this.ctx.createGain();
+      g.gain.value = v.weight;
+      osc.connect(g);
+      g.connect(mix);
+      cleanup.push(osc, g);
       osc.start(startTime);
-      osc.stop(startTime + duration + 0.04);
+      osc.stop(endTime + 0.04);
+      if (!leadOsc) leadOsc = osc;
+    }
+
+    mix.connect(filter);
+    filter.connect(env);
+    cleanup.push(...this.routeNode(env, pan, reverbSend));
+    if (leadOsc) {
+      attachNodeCleanup(leadOsc, cleanup);
     }
   }
 

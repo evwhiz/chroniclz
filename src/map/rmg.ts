@@ -13,6 +13,7 @@ import {
   FACTIONS,
   MAP_SIZE_CONFIGS,
   RESOURCE_SCARCITY_CONFIGS,
+  RMG_ARCHETYPE_ORDER,
 } from '../core';
 import type {
   AdventureMap,
@@ -24,6 +25,7 @@ import type {
   MapCoord,
   NewGameConfig,
   ResourceType,
+  RmgArchetypeId,
   TerrainType,
 } from '../core';
 import {
@@ -34,6 +36,7 @@ import {
   computeGuardCount,
   createLayerGrid,
   dist,
+  ensureAllObjectsReachable,
   getFactionCreatureByTier,
   getNativeTerrain,
   getTownName,
@@ -106,11 +109,23 @@ function foldSymmetricAngle(
   return { sectorIndex, foldedAngle, relAngle };
 }
 
+export interface RmgGenerateOptions {
+  archetype?: RmgArchetypeId;
+  expansionBiome?: TerrainType;
+  centerBiome?: TerrainType;
+  scenarioId?: string;
+  scenarioName?: string;
+  mapTemplate?: AdventureMap['mapTemplate'];
+}
+
 /**
- * Generate a complete, symmetric, fairness-verified AdventureMap using a
- * classic HoMM III Symmetric Zone-Graph architecture.
+ * Generate a complete, symmetric, fairness-verified AdventureMap supporting
+ * 5 distinct macro-geography archetypes with full 360° randomized castle orientations.
  */
-export function generateRandomMap(config: NewGameConfig): AdventureMap {
+export function generateRandomMap(
+  config: NewGameConfig,
+  options: RmgGenerateOptions = {},
+): AdventureMap {
   const sizeCfg = MAP_SIZE_CONFIGS[config.mapSize] ?? MAP_SIZE_CONFIGS.medium;
   const width = sizeCfg.width;
   const height = sizeCfg.height;
@@ -125,23 +140,50 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   const noise = new ValueNoise2D(rng.fork(101));
   const undNoise = new ValueNoise2D(rng.fork(202));
 
+  // Resolve archetype deterministically from config, options, or seed.
+  const archetype: RmgArchetypeId =
+    options.archetype ??
+    (config.rmgArchetype && config.rmgArchetype !== 'random'
+      ? config.rmgArchetype
+      : rng.pick(RMG_ARCHETYPE_ORDER));
+  const hasNavigableSea = archetype === 'inner_sea' || archetype === 'archipelago';
+  const isArchipelago = archetype === 'archipelago';
+  const isValleys = archetype === 'twin_valleys';
+  const isOpenPlains = archetype === 'open_plains';
+
   // Scale factor relative to Medium (72×72).
   const scale = width / 72;
   const cx = (width - 1) / 2;
   const cy = (height - 1) / 2;
   const maxR = Math.min(cx, cy) - 2;
 
-  // Radial band layout (works seamlessly from 36×36 to 144×144 for 2..8 players).
-  const rCenter = Math.max(4.0, maxR * 0.23);
-  const rSeaIn = rCenter + 1.0;
-  const rSeaOut = Math.min(maxR * 0.44, rSeaIn + Math.max(2.6, maxR * 0.17));
-  const rHome = Math.max(rSeaOut + 3.8, maxR * 0.74);
-  const rExpansion = Math.max(rSeaOut + 3.2, maxR * 0.66);
+  // Radial band layout varied per seed and archetype.
+  const rCenter =
+    archetype === 'crossroads'
+      ? Math.max(4.8, maxR * rng.float(0.24, 0.31))
+      : archetype === 'open_plains'
+        ? Math.max(4.5, maxR * rng.float(0.22, 0.28))
+        : Math.max(4.0, maxR * rng.float(0.21, 0.26));
+  const rSeaIn = rCenter + (isArchipelago ? 1.4 : 1.0);
+  const rSeaOut = Math.min(
+    maxR * (isArchipelago ? 0.48 : 0.44),
+    rSeaIn + Math.max(2.6, maxR * (isArchipelago ? 0.21 : 0.16)),
+  );
+  const rHome = clamp(
+    maxR * rng.float(0.67, 0.78),
+    rSeaOut + (isArchipelago ? 4.2 : 3.8),
+    maxR - 3.0,
+  );
+  const rExpansion = clamp(
+    maxR * rng.float(0.6, 0.7),
+    rSeaOut + 3.2,
+    maxR - 3.2,
+  );
 
   const sectorSpan = (Math.PI * 2) / playerCount;
-  // Base angle starts at NW (-3π/4) for 2 players so Player 0 is NW and Player 1 is SE.
-  const baseAngle =
-    playerCount === 2 ? -Math.PI * 0.75 : -Math.PI * 0.75 + rng.float(-0.15, 0.15);
+  // Randomize orientation across the full 360° circle for ALL player counts (including 2P)
+  // so every new seed places starting castles in genuinely fresh positions.
+  const baseAngle = rng.float(0, Math.PI * 2);
 
   const playerFactions: FactionId[] = [];
   for (let i = 0; i < playerCount; i++) {
@@ -150,8 +192,14 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
     );
   }
 
-  const expansionBiome = rng.pick(SECONDARY_BIOMES);
-  const centerBiome: TerrainType = rng.chance(0.5) ? 'rough' : 'grass';
+  const expansionBiome = options.expansionBiome ?? rng.pick(SECONDARY_BIOMES);
+  const centerBiome: TerrainType =
+    options.centerBiome ??
+    (archetype === 'twin_valleys'
+      ? 'rough'
+      : archetype === 'open_plains'
+        ? 'grass'
+        : rng.pick(['rough', 'grass', 'dirt', 'sand'] as const));
 
   // Initialize surface & underground tile grids.
   const surfaceLayer = createLayerGrid(width, height, 0, 'grass', true);
@@ -169,7 +217,10 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
     height,
     hasUnderground,
     seed: config.seed,
-    mapTemplate: 'random_generated',
+    mapTemplate: options.mapTemplate ?? 'random_generated',
+    scenarioId: options.scenarioId,
+    scenarioName: options.scenarioName,
+    rmgArchetype: archetype,
     layers: [surfaceLayer, undergroundLayer],
     objects: {},
     grail: {
@@ -182,7 +233,7 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   const b = new MapBuilder(map);
 
   // ---------------------------------------------------------------------------
-  // 1. Sculpt Symmetric Surface Biomes, Inner Sea, Mountain Ridges & Islands
+  // 1. Sculpt Symmetric Surface Biomes & Archetype Macro-Geography
   // ---------------------------------------------------------------------------
   const causewayHalfWidth = width >= 108 ? 0.08 : 0.11;
 
@@ -203,7 +254,6 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
       const r = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
 
-      // Fold coordinates symmetrically so all N sectors share identical topology.
       const { sectorIndex, foldedAngle, relAngle } = foldSymmetricAngle(
         angle,
         baseAngle - sectorSpan * 0.5,
@@ -216,27 +266,26 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
 
       const playerFaction = playerFactions[sectorIndex];
       const homeBiome = getNativeTerrain(playerFaction);
-
-      // Determine whether this angle lies in the Home sub-sector (centered around relAngle = 0)
-      // or the Expansion sub-sector (near the sector edges |relAngle| > sectorSpan * 0.30).
       const absRel = Math.abs(relAngle);
       const inExpansionBand = absRel > sectorSpan * 0.31;
 
       if (r <= rCenter + coastJitter * 0.65) {
         // Central Contested Treasure Zone (Zone 0)
-        tile.terrain = r > rCenter - 1.1 ? 'sand' : centerBiome;
+        tile.terrain =
+          hasNavigableSea && r > rCenter - 1.1 ? 'sand' : centerBiome;
         tile.passable = true;
         tile.zoneId = 0;
-        if (r > 2.8 && r < rCenter - 1.6 && nVal > 0.78) {
+        const centerObstacleThreshold = isOpenPlains ? 0.88 : isValleys ? 0.72 : 0.78;
+        if (r > 2.8 && r < rCenter - 1.6 && nVal > centerObstacleThreshold) {
           tile.passable = false;
-          tile.obstacleKind = 'forest';
+          tile.obstacleKind = isValleys ? 'mountain' : 'forest';
         }
-      } else if (r <= rSeaOut + coastJitter * 0.65) {
-        // Inner Sea Ring with guarded Causeways & Treasure Islands
+      } else if (hasNavigableSea && r <= rSeaOut + coastJitter * 0.65) {
+        // Navigable Sea Ring (Inner Sea has causeways; Archipelago is open ocean!)
         const rMidSea = (rSeaIn + rSeaOut) * 0.5;
-        const onCauseway = absRel < causewayHalfWidth;
+        const onCauseway = !isArchipelago && absRel < causewayHalfWidth;
         const islandAngleDist = Math.abs(absRel - sectorSpan * 0.5);
-        const islandRadius = Math.max(1.3, (rSeaOut - rSeaIn) * 0.36);
+        const islandRadius = Math.max(1.5, (rSeaOut - rSeaIn) * 0.38);
         const onTreasureIsland =
           width >= 72 &&
           Math.hypot(r - rMidSea, islandAngleDist * rMidSea) <= islandRadius;
@@ -254,11 +303,58 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
           tile.passable = true;
           tile.zoneId = 0;
         }
-      } else {
-        // Outer Continents: Home Zones (1..N) & Expansion Zones (N+1..2N)
-        const isCoast = r < rSeaOut + coastJitter * 0.65 + 1.5;
+      } else if (!hasNavigableSea && r <= rSeaOut + coastJitter * 0.65) {
+        // Land-first mid-ring: Crossroads / Twin Valleys / Open Plains
         const expIndex =
           relAngle >= 0 ? sectorIndex : (sectorIndex + playerCount - 1) % playerCount;
+        tile.terrain = inExpansionBand ? expansionBiome : homeBiome;
+        tile.passable = true;
+        tile.zoneId = inExpansionBand ? playerCount + 1 + expIndex : 0;
+
+        if (isValleys) {
+          // Rugged canyon ridge separating sectors with narrow guarded valley passes
+          const valleyWall = Math.abs(absRel - sectorSpan * 0.28) * r;
+          if (valleyWall + (nVal - 0.5) * 1.2 < 1.35 && absRel > 0.14) {
+            tile.terrain = 'rock';
+            tile.passable = false;
+            tile.obstacleKind = 'mountain';
+          }
+        } else if (archetype === 'crossroads') {
+          // Scenic mountain spurs flanking the crossroads highways
+          const spurDist = Math.abs(absRel - sectorSpan * 0.24) * r;
+          if (spurDist < 0.9 && nVal > 0.42 && absRel > 0.16) {
+            tile.terrain = 'rock';
+            tile.passable = false;
+            tile.obstacleKind = 'mountain';
+          }
+        } else if (isOpenPlains && nVal > 0.87) {
+          tile.passable = false;
+          tile.obstacleKind = 'forest';
+        }
+      } else {
+        // Outer Continents / Home Islands: Home Zones (1..N) & Expansion Zones (N+1..2N)
+        const isCoast =
+          hasNavigableSea && r < rSeaOut + coastJitter * 0.65 + 1.5;
+        const expIndex =
+          relAngle >= 0 ? sectorIndex : (sectorIndex + playerCount - 1) % playerCount;
+
+        if (isArchipelago && r > maxR + coastJitter * 0.5 - 1.0) {
+          // Outer ocean rim frames the island archipelago
+          tile.terrain = 'water';
+          tile.passable = true;
+          tile.zoneId = 0;
+          continue;
+        }
+
+        // Archipelago separates home islands from expansion islands with narrow straits
+        const seamDist = Math.abs(absRel - sectorSpan * 0.31) * r;
+        const ridgeNoise = (nVal - 0.5) * 1.4;
+        if (isArchipelago && seamDist + ridgeNoise < 1.25 && r > rSeaOut + 1.6 && r < maxR - 1.5) {
+          tile.terrain = 'water';
+          tile.passable = true;
+          tile.zoneId = 0;
+          continue;
+        }
 
         if (inExpansionBand) {
           tile.terrain = isCoast ? 'sand' : expansionBiome;
@@ -269,26 +365,32 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
         }
         tile.passable = true;
 
-        // Sculpt mountain ridge separating Home Zone from Expansion Zone.
-        const seamDist = Math.abs(absRel - sectorSpan * 0.31) * r;
-        const ridgeNoise = (nVal - 0.5) * 1.4;
-        if (
-          seamDist + ridgeNoise < 1.15 &&
-          r > rSeaOut + 2.2 &&
+        // Sculpt archetype-specific borders and decorative obstacles
+        if (isOpenPlains) {
+          if (r > maxR + coastJitter * 0.6) {
+            tile.terrain = 'rock';
+            tile.passable = false;
+            tile.obstacleKind = 'mountain';
+          } else if (nVal > 0.86) {
+            tile.passable = false;
+            tile.obstacleKind = 'forest';
+          }
+        } else if (
+          !isArchipelago &&
+          seamDist + ridgeNoise < (isValleys ? 1.55 : 1.15) &&
+          r > rSeaOut + 2.0 &&
           r < maxR - 1.2
         ) {
           tile.terrain = 'rock';
           tile.passable = false;
           tile.obstacleKind = 'mountain';
         } else if (r > maxR + coastJitter * 0.6) {
-          // Scenic outer rim mountains
           tile.terrain = 'rock';
           tile.passable = false;
           tile.obstacleKind = 'mountain';
-        } else if (!isCoast && nVal > 0.72) {
-          // Organic decorative forest groves / rock outcrops
+        } else if (!isCoast && nVal > (isValleys ? 0.66 : 0.73)) {
           tile.passable = false;
-          tile.obstacleKind = nVal > 0.83 ? 'mountain' : 'forest';
+          tile.obstacleKind = nVal > (isValleys ? 0.78 : 0.84) ? 'mountain' : 'forest';
         }
       }
     }
@@ -427,8 +529,11 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
     const homeBiome = getNativeTerrain(playerFactions[i]);
 
     // Road: Home Town -> Causeway -> Central Sanctuary
-    b.carveCorridor(hc, cw, 0, homeBiome, 1, 'cobblestone', false);
-    b.carveCorridor(cw, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
+    // (Archipelago preserves open ocean channels so ships & monoliths link islands.)
+    if (!isArchipelago) {
+      b.carveCorridor(hc, cw, 0, homeBiome, 1, 'cobblestone', false);
+      b.carveCorridor(cw, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
+    }
 
     // Road: Home Town -> Both neighboring Expansion Zones (carving mountain choke!)
     const choke1: MapCoord = {
@@ -437,16 +542,20 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
       layer: 0,
     };
     homeToExpChokes.push(choke1);
-    b.carveCorridor(hc, choke1, 0, homeBiome, 1, 'cobblestone', false);
-    b.carveCorridor(choke1, ec, 0, expansionBiome, 1, 'cobblestone', false);
+    if (!isArchipelago) {
+      b.carveCorridor(hc, choke1, 0, homeBiome, 1, 'cobblestone', false);
+      b.carveCorridor(choke1, ec, 0, expansionBiome, 1, 'cobblestone', false);
+    }
 
     const choke2: MapCoord = {
       x: Math.round((hc.x + prevEc.x) * 0.5),
       y: Math.round((hc.y + prevEc.y) * 0.5),
       layer: 0,
     };
-    b.carveCorridor(hc, choke2, 0, homeBiome, 1, 'dirt', false);
-    b.carveCorridor(choke2, prevEc, 0, expansionBiome, 1, 'dirt', false);
+    if (!isArchipelago) {
+      b.carveCorridor(hc, choke2, 0, homeBiome, 1, 'dirt', false);
+      b.carveCorridor(choke2, prevEc, 0, expansionBiome, 1, 'dirt', false);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -854,82 +963,107 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
       );
     }
 
-    // 5i. Coastal Shipyard + Free Starter Boat + Lighthouse on Inner Sea Shore
-    const shorePref = polarToCoord(
-      cx,
-      cy,
-      rSeaOut + 1.2,
-      theta - sectorSpan * 0.14,
-      width,
-      height,
-      0,
-    );
-    const shoreLand = b.findFreeLandTile(shorePref, 6);
-    if (shoreLand) {
-      b.placeObject({
-        type: 'shipyard',
-        coord: shoreLand,
-        name: 'Shipyard',
-        data: {},
-        fallbackTerrain: 'sand',
-      });
-      b.layRoad(hc, shoreLand, 0, 'dirt', homeBiome, false);
-      shipyardLandCoords.push(shoreLand);
-
-      // Spawn a ready starter boat on adjacent water tile!
-      const boatWater = b.findFreeWaterTile(shoreLand, 4, true);
-      if (boatWater) {
+    // 5i. Coastal Shipyard + Free Starter Boat + Lighthouse on navigable sea archetypes
+    if (hasNavigableSea) {
+      const shorePref = polarToCoord(
+        cx,
+        cy,
+        rSeaOut + 1.2,
+        theta - sectorSpan * 0.14,
+        width,
+        height,
+        0,
+      );
+      const shoreLand = b.findFreeLandTile(shorePref, 6);
+      if (shoreLand) {
         b.placeObject({
-          type: 'boat',
-          coord: boatWater,
-          name: 'Boat',
-          data: { boatHeroId: null },
+          type: 'shipyard',
+          coord: shoreLand,
+          name: 'Shipyard',
+          data: {},
+          fallbackTerrain: 'sand',
+        });
+        b.carveCorridor(hc, shoreLand, 0, homeBiome, 0, 'dirt', false);
+        shipyardLandCoords.push(shoreLand);
+
+        // Spawn a ready starter boat on adjacent water tile!
+        const boatWater = b.findFreeWaterTile(shoreLand, 5, true);
+        if (boatWater) {
+          b.placeObject({
+            type: 'boat',
+            coord: boatWater,
+            name: 'Boat',
+            data: { boatHeroId: null },
+          });
+        }
+      }
+
+      // Coastal Lighthouse
+      const lhPref = polarToCoord(
+        cx,
+        cy,
+        rSeaOut + 1.4,
+        theta + sectorSpan * 0.14,
+        width,
+        height,
+        0,
+      );
+      const lhSpot = b.findFreeLandTile(lhPref, 5);
+      if (lhSpot) {
+        b.placeObject({
+          type: 'lighthouse',
+          coord: lhSpot,
+          name: 'Lighthouse',
+          data: {},
+          fallbackTerrain: 'sand',
+        });
+      }
+    } else {
+      // Land-first archetypes place a strategic Observation Tower overlooking the center
+      const towerPref = polarToCoord(
+        cx,
+        cy,
+        rSeaOut + 1.4,
+        theta + sectorSpan * 0.14,
+        width,
+        height,
+        0,
+      );
+      const towerSpot = b.findFreeLandTile(towerPref, 5);
+      if (towerSpot) {
+        b.placeObject({
+          type: 'observation_tower',
+          coord: towerSpot,
+          name: 'Observation Tower',
+          data: {},
+          fallbackTerrain: homeBiome,
         });
       }
     }
 
-    // Coastal Lighthouse
-    const lhPref = polarToCoord(
-      cx,
-      cy,
-      rSeaOut + 1.4,
-      theta + sectorSpan * 0.14,
-      width,
-      height,
-      0,
-    );
-    const lhSpot = b.findFreeLandTile(lhPref, 5);
-    if (lhSpot) {
-      b.placeObject({
-        type: 'lighthouse',
-        coord: lhSpot,
-        name: 'Lighthouse',
-        data: {},
-        fallbackTerrain: 'sand',
-      });
-    }
-
     // 5k. Guarded Choke Points (Home -> Expansion & Causeway -> Center — neutral border zone 0)
-    const expChoke = homeToExpChokes[i];
-    if (expChoke) {
-      const spot = b.findFreeLandTile(expChoke, 2);
-      if (spot) {
-        b.setZone(spot.x, spot.y, 0, 0);
-        b.placeNeutralStack(spot, chokeGuardCreature, chokeGuardCount, 'hostile', true);
+    if (!isArchipelago) {
+      const expChoke = homeToExpChokes[i];
+      if (expChoke) {
+        const spot = b.findFreeLandTile(expChoke, 2);
+        if (spot) {
+          b.setZone(spot.x, spot.y, 0, 0);
+          b.placeNeutralStack(spot, chokeGuardCreature, chokeGuardCount, 'hostile', true);
+        }
       }
-    }
-    const cwChoke = causewayChokes[i];
-    if (cwChoke) {
-      const spot = b.findFreeLandTile(cwChoke, 2);
-      if (spot) {
-        b.setZone(spot.x, spot.y, 0, 0);
-        b.placeNeutralStack(
-          spot,
-          causewayGuardCreature,
-          causewayGuardCount,
-          'savage',
-          true,
-        );
+      const cwChoke = causewayChokes[i];
+      if (cwChoke) {
+        const spot = b.findFreeLandTile(cwChoke, 2);
+        if (spot) {
+          b.setZone(spot.x, spot.y, 0, 0);
+          b.placeNeutralStack(
+            spot,
+            causewayGuardCreature,
+            causewayGuardCount,
+            'savage',
+            true,
+          );
+        }
       }
     }
   }
@@ -1081,65 +1215,85 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   }
 
   // ---------------------------------------------------------------------------
-  // 7. Populate Inner Sea (Whirlpools, Flotsam, Sea Chests, Treasure Islands)
+  // 7. Populate Mid-Ring (Inner Sea / Archipelago OR Contested Land Approaches)
   // ---------------------------------------------------------------------------
   const rMidSea = (rSeaIn + rSeaOut) * 0.5;
-  for (let i = 0; i < playerCount; i++) {
-    const theta = playerAngles[i];
-    const wpPref = polarToCoord(cx, cy, rMidSea, theta + sectorSpan * 0.24, width, height, 0);
-    const wpSpot = b.findFreeWaterTile(wpPref, 4);
-    if (wpSpot) {
-      b.placeObject({
-        type: 'whirlpool',
-        coord: wpSpot,
-        name: 'Whirlpool',
-        data: {},
-      });
-    }
+  if (hasNavigableSea) {
+    for (let i = 0; i < playerCount; i++) {
+      const theta = playerAngles[i];
+      const wpPref = polarToCoord(cx, cy, rMidSea, theta + sectorSpan * 0.24, width, height, 0);
+      const wpSpot = b.findFreeWaterTile(wpPref, 4);
+      if (wpSpot) {
+        b.placeObject({
+          type: 'whirlpool',
+          coord: wpSpot,
+          name: 'Whirlpool',
+          data: {},
+        });
+      }
 
-    const scPref = polarToCoord(cx, cy, rMidSea, theta - sectorSpan * 0.24, width, height, 0);
-    const scSpot = b.findFreeWaterTile(scPref, 4);
-    if (scSpot) {
-      b.placeObject({
-        type: 'sea_chest',
-        coord: scSpot,
-        name: 'Sea Chest',
-        data: {
-          goldAmount: Math.round(1500 * scarcityCfg.treasureDensity),
-          artifactId: pickArtifactId(rng, 'treasure'),
-        },
-      });
-    }
+      const scPref = polarToCoord(cx, cy, rMidSea, theta - sectorSpan * 0.24, width, height, 0);
+      const scSpot = b.findFreeWaterTile(scPref, 4);
+      if (scSpot) {
+        b.placeObject({
+          type: 'sea_chest',
+          coord: scSpot,
+          name: 'Sea Chest',
+          data: {
+            goldAmount: Math.round(1500 * scarcityCfg.treasureDensity),
+            artifactId: pickArtifactId(rng, 'treasure'),
+          },
+        });
+      }
 
-    const flPref = polarToCoord(cx, cy, rMidSea, theta + sectorSpan * 0.35, width, height, 0);
-    const flSpot = b.findFreeWaterTile(flPref, 4);
-    if (flSpot) {
-      b.placeObject({
-        type: 'flotsam',
-        coord: flSpot,
-        name: 'Flotsam',
-        data: {
-          goldAmount: Math.round(500 * scarcityCfg.mapResourceDensity),
-          secondaryResourceType: 'wood',
-          secondaryResourceAmount: Math.max(3, Math.round(5 * scarcityCfg.mapResourceDensity)),
-        },
-      });
-    }
+      const flPref = polarToCoord(cx, cy, rMidSea, theta + sectorSpan * 0.35, width, height, 0);
+      const flSpot = b.findFreeWaterTile(flPref, 4);
+      if (flSpot) {
+        b.placeObject({
+          type: 'flotsam',
+          coord: flSpot,
+          name: 'Flotsam',
+          data: {
+            goldAmount: Math.round(500 * scarcityCfg.mapResourceDensity),
+            secondaryResourceType: 'wood',
+            secondaryResourceAmount: Math.max(3, Math.round(5 * scarcityCfg.mapResourceDensity)),
+          },
+        });
+      }
 
-    // Treasure Island reward (Medium+)
-    if (width >= 72) {
-      const islCenter = polarToCoord(
-        cx,
-        cy,
-        rMidSea,
-        theta + sectorSpan * 0.5,
-        width,
-        height,
-        0,
-      );
-      const islSpot = b.findFreeLandTile(islCenter, 2);
-      if (islSpot) {
-        b.placeArtifact(islSpot, pickArtifactId(rng, 'major'), 'sand');
+      // Treasure Island reward (Medium+)
+      if (width >= 72) {
+        const islCenter = polarToCoord(
+          cx,
+          cy,
+          rMidSea,
+          theta + sectorSpan * 0.5,
+          width,
+          height,
+          0,
+        );
+        const islSpot = b.findFreeLandTile(islCenter, 2);
+        if (islSpot) {
+          b.placeArtifact(islSpot, pickArtifactId(rng, 'major'), 'sand');
+        }
+      }
+    }
+  } else {
+    // Land-first archetypes feature symmetric crossroads/valley skirmish treasures
+    for (let i = 0; i < playerCount; i++) {
+      const theta = playerAngles[i];
+      const chestPref = polarToCoord(cx, cy, rMidSea, theta - sectorSpan * 0.16, width, height, 0);
+      const chestSpot = b.findFreeLandTile(chestPref, 4, { avoidRoads: true });
+      if (chestSpot) {
+        b.placeTreasureChest(chestSpot, 2, scarcityCfg.treasureDensity, centerBiome);
+      }
+
+      if (width >= 72) {
+        const artPref = polarToCoord(cx, cy, rMidSea, theta + sectorSpan * 0.18, width, height, 0);
+        const artSpot = b.findFreeLandTile(artPref, 4, { avoidRoads: true });
+        if (artSpot) {
+          b.placeArtifact(artSpot, pickArtifactId(rng, 'minor'), centerBiome);
+        }
       }
     }
   }
@@ -1329,23 +1483,23 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   }
 
   // ---------------------------------------------------------------------------
-  // 11. Connectivity Self-Heal + Fairness Verification
+  // 11. Connectivity Self-Heal + Polish + Zero-Unreachable Guarantee
   // ---------------------------------------------------------------------------
   let report = verifyMapFairness(map, playerCount);
   if (!report.valid) {
-    // Auto-carve clean corridors between every home town, home mines, center, shipyards & grail.
     for (let i = 0; i < playerCount; i++) {
       const hc = homeCenters[i];
       const homeBiome = getNativeTerrain(playerFactions[i]);
-      b.carveCorridor(hc, centerCoord, 0, homeBiome, 1, 'dirt', true);
+      if (!isArchipelago) {
+        b.carveCorridor(hc, centerCoord, 0, homeBiome, 1, 'dirt', true);
+      }
       if (shipyardLandCoords[i]) {
-        b.carveCorridor(hc, shipyardLandCoords[i], 0, homeBiome, 1, 'dirt', false);
+        b.carveCorridor(hc, shipyardLandCoords[i], 0, homeBiome, 0, 'dirt', false);
       }
       if (hasUnderground && gateCoords[i]) {
         b.carveCorridor(hc, gateCoords[i], 0, homeBiome, 1, 'dirt', false);
         b.carveCorridor(gateCoords[i], undCenter, 1, 'subterranean', 1, 'dirt', true);
       }
-      // Guarantee every mine in this player's home zone has a clean passable corridor to town.
       for (const obj of Object.values(map.objects)) {
         if (obj.type !== 'mine' || obj.coord.layer !== 0) continue;
         const mt = map.layers[0][obj.coord.y][obj.coord.x];
@@ -1354,8 +1508,7 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
         }
       }
     }
-    b.carveCorridor(centerCoord, map.grail.coord, 0, centerBiome, 1, 'none', true);
-    report = verifyMapFairness(map, playerCount);
+    b.carveCorridor(centerCoord, map.grail.coord, 0, centerBiome, 1, 'none', !isArchipelago);
   }
 
   // Guarantee no neutral monster's 3x3 Zone of Control overlaps any player's starting town entrance
@@ -1375,5 +1528,16 @@ export function generateRandomMap(config: NewGameConfig): AdventureMap {
   }
 
   polishMapBiomeAndRoads(map);
+  ensureAllObjectsReachable(map);
+
+  // Final safety net for archipelago if any town or mine still cannot reach another town
+  report = verifyMapFairness(map, playerCount);
+  if (!report.valid && report.playerMetrics.some((m) => m.reachableOtherTowns < playerCount - 1)) {
+    for (let i = 0; i < playerCount; i++) {
+      b.carveCorridor(homeCenters[i], centerCoord, 0, getNativeTerrain(playerFactions[i]), 0, 'dirt', true);
+    }
+    ensureAllObjectsReachable(map);
+  }
+
   return map;
 }

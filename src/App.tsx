@@ -282,6 +282,8 @@ export function App(): React.ReactElement {
   const [hofOpen, setHofOpen] = useState(false);
   const [kingdomOpen, setKingdomOpen] = useState(false);
   const [puzzleOpen, setPuzzleOpen] = useState(false);
+  const [puzzleRevealFromVisited, setPuzzleRevealFromVisited] = useState<number | null>(null);
+  const [puzzleDiscoveryMessage, setPuzzleDiscoveryMessage] = useState<string | null>(null);
   const [townPortalOpen, setTownPortalOpen] = useState(false);
   const [pendingDimensionDoor, setPendingDimensionDoor] = useState(false);
   const [selectedCombatSpellId, setSelectedCombatSpellId] = useState<SpellId | null>(null);
@@ -814,6 +816,13 @@ export function App(): React.ReactElement {
         setActivePrompt(null);
         return;
       }
+      if (prompt.kind === 'obelisk_puzzle') {
+        clearAdventureHover();
+        setPuzzleRevealFromVisited(prompt.previousObelisksVisited);
+        setPuzzleDiscoveryMessage(prompt.message);
+        setPuzzleOpen(true);
+        return;
+      }
       setActivePrompt(prompt);
     },
     [checkPendingLevelUps, clearAdventureHover, enqueueLevelUpChoices],
@@ -1326,7 +1335,8 @@ export function App(): React.ReactElement {
         h.coord.x === coord.x &&
         h.coord.y === coord.y,
     );
-    const activeH = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    const rawActiveH = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    const activeH = rawActiveH && !rawActiveH.garrisonedTownId ? rawActiveH : null;
     if (clickedFriendlyHero && activeH && clickedFriendlyHero.id !== activeH.id) {
       if (canHeroesTrade(state, activeH.id, clickedFriendlyHero.id)) {
         pendingExchangeHeroIdRef.current = null;
@@ -1384,7 +1394,8 @@ export function App(): React.ReactElement {
         (tile.objectId === t.id ||
           (t.coord.x === coord.x && t.coord.y === coord.y)),
     );
-    const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    const rawHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+    const hero = rawHero && !rawHero.garrisonedTownId ? rawHero : null;
     if (
       clickedOwnedTown &&
       (!hero ||
@@ -2320,6 +2331,20 @@ export function App(): React.ReactElement {
       if (!state) return;
       const hero = state.heroes[heroId];
       if (!hero || !hero.alive) return;
+      if (hero.garrisonedTownId && state.towns[hero.garrisonedTownId]) {
+        const town = state.towns[hero.garrisonedTownId];
+        state.activeTownId = town.id;
+        setOpenTownId(town.id);
+        setTownTab('build');
+        playSfxSafe('click');
+        if (town.coord.layer !== currentLayer) {
+          setCurrentLayer(town.coord.layer);
+          adventureControllerRef.current?.setLayer(town.coord.layer);
+        }
+        adventureControllerRef.current?.centerOnTile(town.coord.x, town.coord.y, false);
+        bump();
+        return;
+      }
       state.activeHeroId = heroId;
       pendingExchangeHeroIdRef.current = null;
       setPathTriggersCombat(false);
@@ -2339,7 +2364,9 @@ export function App(): React.ReactElement {
     if (!state) return;
     const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
     if (!cp) return;
-    const aliveIds = cp.heroIds.filter((id) => state.heroes[id]?.alive);
+    const aliveIds = cp.heroIds.filter(
+      (id) => state.heroes[id]?.alive && !state.heroes[id]?.garrisonedTownId,
+    );
     if (aliveIds.length === 0) return;
     const currIdx = state.activeHeroId ? aliveIds.indexOf(state.activeHeroId) : -1;
     const nextId = aliveIds[(currIdx + 1) % aliveIds.length];
@@ -2827,6 +2854,8 @@ export function App(): React.ReactElement {
         setKingdomOpen(false);
       } else if (puzzleOpen) {
         setPuzzleOpen(false);
+        setPuzzleRevealFromVisited(null);
+        setPuzzleDiscoveryMessage(null);
       } else if (townPortalOpen) {
         setTownPortalOpen(false);
       } else if (saveLoadMode) {
@@ -3811,7 +3840,13 @@ export function App(): React.ReactElement {
             <ObeliskPuzzleModal
               state={game}
               player={viewerPlayer}
-              onClose={() => setPuzzleOpen(false)}
+              previousVisited={puzzleRevealFromVisited}
+              discoveryMessage={puzzleDiscoveryMessage}
+              onClose={() => {
+                setPuzzleOpen(false);
+                setPuzzleRevealFromVisited(null);
+                setPuzzleDiscoveryMessage(null);
+              }}
             />
           )}
 

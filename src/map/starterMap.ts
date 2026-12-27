@@ -37,6 +37,7 @@ import {
   getTownName,
   pickArtifactId,
   pickSpellId,
+  ensureAllObjectsReachable,
   pickWitchHutSkill,
   verifyMapFairness,
 } from './mapHelpers';
@@ -978,6 +979,7 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
   }
 
   polishMapBiomeAndRoads(map);
+  ensureAllObjectsReachable(map);
   return map;
 }
 

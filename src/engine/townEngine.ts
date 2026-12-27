@@ -937,12 +937,39 @@ export function swapTownHeroes(state: GameState, townId: string): EngineActionRe
     h.garrisonedTownId = town.id;
     h.visitingTownId = null;
     h.coord = { ...town.coord };
+    h.plannedPath = [];
   }
   if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
     const h = state.heroes[town.visitingHeroId];
     h.garrisonedTownId = null;
     h.visitingTownId = town.id;
     h.coord = { ...town.coord };
+    h.plannedPath = [];
+  }
+
+  // Keep activeHeroId pointing at a movable (non-garrisoned) hero after swap
+  const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
+  if (
+    town.visitingHeroId &&
+    state.heroes[town.visitingHeroId] &&
+    (state.activeHeroId === oldVisitingId ||
+      !state.activeHeroId ||
+      Boolean(activeHero?.garrisonedTownId))
+  ) {
+    state.activeHeroId = town.visitingHeroId;
+  } else if (
+    !town.visitingHeroId &&
+    town.garrisonHeroId &&
+    state.activeHeroId === town.garrisonHeroId
+  ) {
+    const owner = town.ownerId
+      ? state.players.find((p) => p.id === town.ownerId)
+      : undefined;
+    const nextMovable = owner?.heroIds.find((id) => {
+      const candidate = state.heroes[id];
+      return Boolean(candidate && candidate.alive && !candidate.garrisonedTownId);
+    });
+    state.activeHeroId = nextMovable ?? null;
   }
 
   return { ok: true, message: 'Swapped garrison and visiting heroes.', sfx: 'click' };

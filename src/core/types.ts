@@ -136,7 +136,16 @@ export type BorderGuardColor =
 
 export type FogState = 0 | 1 | 2; // 0 = unexplored shroud, 1 = explored fog, 2 = visible
 
-export type MapTemplateId = 'starter_balanced' | 'random_generated';
+export type MapTemplateId = 'starter_balanced' | 'random_generated' | 'preset_scenario';
+
+export type RmgArchetypeId =
+  | 'crossroads'
+  | 'inner_sea'
+  | 'archipelago'
+  | 'twin_valleys'
+  | 'open_plains';
+
+export type RmgArchetypeSelection = RmgArchetypeId | 'random';
 
 export type MapObjectType =
   | 'town'
@@ -301,6 +310,9 @@ export interface AdventureMap {
   hasUnderground: boolean;
   seed: number;
   mapTemplate: MapTemplateId;
+  scenarioId?: string;
+  scenarioName?: string;
+  rmgArchetype?: RmgArchetypeId;
   /** layers[0] = Surface tiles [y][x], layers[1] = Underground tiles [y][x]. */
   layers: [MapTile[][], MapTile[][]];
   objects: Record<string, AdventureObject>;
@@ -1276,6 +1288,8 @@ export interface NewGamePlayerConfig {
 
 export interface NewGameConfig {
   mapTemplate: MapTemplateId;
+  scenarioId?: string;
+  rmgArchetype?: RmgArchetypeSelection;
   mapSize: MapSizeId;
   hasUnderground: boolean;
   seed: number;
@@ -1537,6 +1551,8 @@ export interface OnlineLobbyState {
   savedSlotName?: string;
   savedDateLabel?: string;
   mapTemplate: MapTemplateId;
+  scenarioId?: string;
+  rmgArchetype?: RmgArchetypeSelection;
   mapSize: MapSizeId;
   hasUnderground: boolean;
   seed: number;

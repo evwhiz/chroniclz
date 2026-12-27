@@ -103,7 +103,13 @@ describe('Map, Starter Map, Symmetric RMG, Pathfinding & Fog of War', () => {
       }));
       const t0 = performance.now();
       const map = generateRandomMap(
-        makeConfig({ mapSize: c.size, hasUnderground: true, seed: 2026 + c.players, players }),
+        makeConfig({
+          mapSize: c.size,
+          hasUnderground: true,
+          seed: 2026 + c.players,
+          rmgArchetype: 'inner_sea',
+          players,
+        }),
       );
       const elapsedMs = performance.now() - t0;
 

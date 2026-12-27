@@ -28,6 +28,7 @@ import type {
   ResourceScarcityConfig,
   ResourceScarcityId,
   ResourceType,
+  RmgArchetypeId,
   RoadType,
   SecondarySkillId,
   SecondarySkillLevel,
@@ -477,6 +478,50 @@ export const MAP_SIZE_CONFIGS: Record<MapSizeId, MapSizeConfig> = {
     width: 144,
     height: 144,
     recommendedPlayers: 8,
+  },
+};
+
+export const RMG_ARCHETYPE_ORDER: readonly RmgArchetypeId[] = [
+  'crossroads',
+  'inner_sea',
+  'archipelago',
+  'twin_valleys',
+  'open_plains',
+] as const;
+
+export const RMG_ARCHETYPE_META: Record<
+  RmgArchetypeId,
+  { id: RmgArchetypeId; label: string; shortLabel: string; description: string }
+> = {
+  crossroads: {
+    id: 'crossroads',
+    label: 'Crossroads',
+    shortLabel: 'Crossroads',
+    description: 'Land-first provinces divided by mountain ridges converging on a contested heartland.',
+  },
+  inner_sea: {
+    id: 'inner_sea',
+    label: 'Inner Sea',
+    shortLabel: 'Inner Sea',
+    description: 'Coastal realms ringing a navigable sea with shipyards, whirlpools, and a central island.',
+  },
+  archipelago: {
+    id: 'archipelago',
+    label: 'Archipelago',
+    shortLabel: 'Islands',
+    description: 'Separate home islands and neutral treasure isles linked by ships and monolith portals.',
+  },
+  twin_valleys: {
+    id: 'twin_valleys',
+    label: 'Twin Valleys',
+    shortLabel: 'Valleys',
+    description: 'Rugged canyons and guarded chokepoints with subterranean bypass tunnels.',
+  },
+  open_plains: {
+    id: 'open_plains',
+    label: 'Open Plains',
+    shortLabel: 'Plains',
+    description: 'Wide sweeping plains with fast road networks, groves, and scenic inland lakes.',
   },
 };
 

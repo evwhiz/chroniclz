@@ -50,6 +50,67 @@ export function createStereoPanner(
   return fallback;
 }
 
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { maxTouchPoints?: number };
+  const ua = typeof nav.userAgent === 'string' ? nav.userAgent : '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Pixel/i.test(ua)) return true;
+  if (typeof nav.maxTouchPoints === 'number' && nav.maxTouchPoints > 1 && /Macintosh|Linux/i.test(ua)) {
+    return true;
+  }
+  return false;
+}
+
+export function applyClickFreeEnvelope(
+  gainParam: AudioParam,
+  startTime: number,
+  attackSec: number,
+  peakGain: number,
+  holdSec: number,
+  releaseSec: number
+): number {
+  const safeAtk = Math.max(0.004, attackSec);
+  const safeHold = Math.max(0, holdSec);
+  const safeRel = Math.max(0.012, releaseSec);
+  const safePeak = Math.max(0.0002, peakGain);
+  const endTime = startTime + safeAtk + safeHold + safeRel;
+
+  gainParam.setValueAtTime(0.0001, startTime);
+  gainParam.linearRampToValueAtTime(safePeak, startTime + safeAtk);
+  if (safeHold > 0.001) {
+    gainParam.setValueAtTime(safePeak, startTime + safeAtk + safeHold);
+  }
+  if (typeof gainParam.exponentialRampToValueAtTime === 'function') {
+    gainParam.exponentialRampToValueAtTime(0.0001, endTime);
+  } else {
+    gainParam.linearRampToValueAtTime(0.0001, endTime);
+  }
+  return endTime;
+}
+
+export function attachNodeCleanup(
+  source: AudioScheduledSourceNode,
+  nodes: readonly (AudioNode | null | undefined)[],
+  onEnded?: () => void
+): void {
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (let i = 0; i < nodes.length; i++) {
+      safeDisconnect(nodes[i]);
+    }
+    onEnded?.();
+  };
+  if ('onended' in source) {
+    try {
+      source.onended = cleanup;
+    } catch {
+      // Ignore in strict mocked nodes
+    }
+  }
+}
+
 export type PluckedTimbre = 'harp' | 'lute' | 'harpsichord' | 'pizzicato';
 
 export interface SharedAudioBuffers {
@@ -104,6 +165,10 @@ function generatePinkNoise(ctx: AudioContext, durationSec: number): AudioBuffer 
   return buffer;
 }
 
+/**
+ * Generates an ultra-soft, completely pop-free warm room air bed.
+ * Legacy crackle/pop impulses were removed because they caused audible clicks on mobile speakers.
+ */
 function generateVinylDust(ctx: AudioContext, durationSec: number): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
@@ -111,19 +176,9 @@ function generateVinylDust(ctx: AudioContext, durationSec: number): AudioBuffer 
     const data = buffer.getChannelData(ch);
     let lp = 0;
     for (let i = 0; i < length; i++) {
-      // Silky soft room air floor
-      const hiss = (Math.random() * 2 - 1) * 0.02;
-      lp = lp * 0.86 + hiss * 0.14;
-      let sample = lp;
-
-      // Very gentle, rare warm vinyl crackle ticks
-      const r = Math.random();
-      if (r > 0.99978) {
-        const pop = (Math.random() * 0.28 + 0.12) * (Math.random() < 0.5 ? 1 : -1);
-        sample += pop;
-        if (i + 1 < length) data[i + 1] = (data[i + 1] ?? 0) + pop * 0.35;
-      }
-      data[i] = clamp(sample, -1, 1);
+      const hiss = (Math.random() * 2 - 1) * 0.014;
+      lp = lp * 0.9 + hiss * 0.1;
+      data[i] = clamp(lp, -0.015, 0.015);
     }
   }
   return buffer;
@@ -176,7 +231,7 @@ function generateReverbImpulse(
     taps.forEach((ms, idx) => {
       const tapIdx = Math.floor((ms / 1000) * sr);
       if (tapIdx > 0 && tapIdx < length - 2) {
-        const amp = (0.24 / (idx + 1.2)) * (idx % 2 === 0 ? 1 : -1);
+        const amp = (0.2 / (idx + 1.3)) * (idx % 2 === 0 ? 1 : -1);
         data[tapIdx] = clamp((data[tapIdx] ?? 0) + amp, -1, 1);
         data[tapIdx + 1] = clamp((data[tapIdx + 1] ?? 0) + amp * 0.5, -1, 1);
       }
@@ -201,13 +256,14 @@ export function getSharedBuffers(ctx: AudioContext): SharedAudioBuffers {
   const cached = bufferCache.get(ctx);
   if (cached) return cached;
 
+  const mobile = isMobileDevice();
   const created: SharedAudioBuffers = {
-    whiteNoise: generateWhiteNoise(ctx, 2.0),
-    pinkNoise: generatePinkNoise(ctx, 2.5),
-    vinylDust: generateVinylDust(ctx, 5.0),
-    warmReverbImpulse: generateReverbImpulse(ctx, 2.6, 2.5, 0.52),
-    cathedralReverbImpulse: generateReverbImpulse(ctx, 4.2, 2.05, 0.42),
-    tapeCurve: createTapeSaturationCurve(1.22),
+    whiteNoise: generateWhiteNoise(ctx, mobile ? 1.5 : 2.0),
+    pinkNoise: generatePinkNoise(ctx, mobile ? 1.8 : 2.5),
+    vinylDust: generateVinylDust(ctx, 3.0),
+    warmReverbImpulse: generateReverbImpulse(ctx, mobile ? 1.35 : 2.3, 2.55, 0.52),
+    cathedralReverbImpulse: generateReverbImpulse(ctx, mobile ? 1.9 : 3.2, 2.1, 0.44),
+    tapeCurve: createTapeSaturationCurve(1.2),
     pluckedCache: new Map<string, AudioBuffer>(),
   };
   bufferCache.set(ctx, created);

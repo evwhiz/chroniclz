@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconAward,
   IconCloseRune,
@@ -992,6 +992,8 @@ export const TreasureChestModal: React.FC<TreasureChestModalProps> = ({
 export interface ObeliskPuzzleModalProps {
   state: GameState;
   player: PlayerState;
+  previousVisited?: number | null;
+  discoveryMessage?: string | null;
   onClose: () => void;
 }
 
@@ -1011,12 +1013,22 @@ const TERRAIN_PUZZLE_COLOR: Record<TerrainType, string> = {
 export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
   state,
   player,
+  previousVisited = null,
+  discoveryMessage = null,
   onClose,
 }) => {
   const totalObelisks = Math.max(1, state.map.totalObelisks);
   const visited = Math.min(totalObelisks, player.obelisksVisited);
   const totalPieces = 24;
   const revealedPieces = Math.round((visited / totalObelisks) * totalPieces);
+  const prevVisitedClamped =
+    previousVisited !== null && previousVisited !== undefined
+      ? Math.max(0, Math.min(totalObelisks, previousVisited))
+      : null;
+  const prevRevealedPieces =
+    prevVisitedClamped !== null
+      ? Math.round((prevVisitedClamped / totalObelisks) * totalPieces)
+      : revealedPieces;
 
   // Build deterministic shuffle order of puzzle piece indices so center is revealed last
   const pieceOrder = useMemo(() => {
@@ -1027,6 +1039,37 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
     const inner = indices.filter((i) => center.has(i));
     return [...outer, ...inner];
   }, []);
+
+  const newlyRevealedOrder = useMemo(() => {
+    if (prevVisitedClamped === null || revealedPieces <= prevRevealedPieces) {
+      return [] as number[];
+    }
+    return pieceOrder.slice(prevRevealedPieces, revealedPieces);
+  }, [pieceOrder, prevRevealedPieces, prevVisitedClamped, revealedPieces]);
+
+  const newlyRevealedDelayMap = useMemo(() => {
+    const map = new Map<number, number>();
+    newlyRevealedOrder.forEach((pieceIdx, orderIdx) => {
+      map.set(pieceIdx, orderIdx * 110);
+    });
+    return map;
+  }, [newlyRevealedOrder]);
+
+  const [revealStarted, setRevealStarted] = useState(
+    () => newlyRevealedOrder.length === 0,
+  );
+
+  useEffect(() => {
+    if (newlyRevealedOrder.length === 0) {
+      setRevealStarted(true);
+      return;
+    }
+    setRevealStarted(false);
+    const timer = window.setTimeout(() => {
+      setRevealStarted(true);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [newlyRevealedOrder, visited]);
 
   const revealedSet = useMemo(
     () => new Set(pieceOrder.slice(0, revealedPieces)),
@@ -1062,6 +1105,24 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
         </div>
 
         <div className="homm-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {discoveryMessage && (
+            <div
+              style={{
+                padding: '8px 12px',
+                borderRadius: 8,
+                background: 'linear-gradient(90deg, rgba(212, 175, 55, 0.22), rgba(245, 158, 11, 0.12))',
+                border: '1px solid rgba(247, 220, 132, 0.45)',
+                color: '#fef08a',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                textAlign: 'center',
+                animation: 'obeliskBannerPulse 360ms ease both',
+              }}
+            >
+              {discoveryMessage}
+            </div>
+          )}
+
           <div
             style={{
               position: 'relative',
@@ -1142,18 +1203,26 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
               }}
             >
               {Array.from({ length: totalPieces }).map((_, idx) => {
-                const revealed = revealedSet.has(idx);
+                const isRevealed = revealedSet.has(idx);
+                const delayMs = newlyRevealedDelayMap.get(idx);
+                const isNewlyRevealed = delayMs !== undefined;
+                const showShroud = !isRevealed || (isNewlyRevealed && !revealStarted);
+                const animateDissolve = isNewlyRevealed && revealStarted;
+
                 return (
                   <div
                     key={idx}
+                    className={animateDissolve ? 'obelisk-piece-revealing' : undefined}
                     style={{
-                      background: revealed
-                        ? 'transparent'
-                        : 'linear-gradient(135deg, rgba(22, 26, 42, 0.96), rgba(11, 14, 24, 0.98))',
-                      border: revealed
-                        ? '1px solid rgba(255,255,255,0.04)'
-                        : '1px solid rgba(212, 175, 55, 0.25)',
-                      transition: 'opacity 300ms ease',
+                      background:
+                        showShroud || animateDissolve
+                          ? 'linear-gradient(135deg, rgba(22, 26, 42, 0.96), rgba(11, 14, 24, 0.98))'
+                          : 'transparent',
+                      border:
+                        showShroud || animateDissolve
+                          ? '1px solid rgba(212, 175, 55, 0.28)'
+                          : '1px solid rgba(255,255,255,0.04)',
+                      animationDelay: animateDissolve ? `${delayMs}ms` : undefined,
                     }}
                   />
                 );
@@ -1167,6 +1236,17 @@ export const ObeliskPuzzleModal: React.FC<ObeliskPuzzleModalProps> = ({
               : visited === 0
                 ? 'Visit Obelisks across the realm to lift pieces of the shroud and pinpoint the Grail.'
                 : 'Send a hero with full movement points to the marked X and press D (Dig) to unearth the Grail.'}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="homm-btn-primary"
+              style={{ minWidth: 136 }}
+              onClick={onClose}
+            >
+              Continue
+            </button>
           </div>
         </div>
       </div>
