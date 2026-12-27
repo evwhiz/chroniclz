@@ -389,6 +389,25 @@ async function resolveGoogleAccessToken(env) {
   return null;
 }
 
+async function formatDriveApiError(res) {
+  try {
+    const text = await res.text();
+    if (!text) return '';
+    try {
+      const parsed = JSON.parse(text);
+      const reason = parsed?.error?.errors?.[0]?.reason || parsed?.error?.status || '';
+      const message = parsed?.error?.message || '';
+      const detail = [reason, message].filter(Boolean).join(': ');
+      if (detail) return ` — ${sanitizeText(detail).slice(0, 400)}`;
+    } catch {
+      return ` — ${sanitizeText(text).slice(0, 200)}`;
+    }
+  } catch {
+    // Ignore body read error
+  }
+  return '';
+}
+
 async function readDriveFileText(fileId, accessToken) {
   const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
   const res = await fetchWithRetry(url, {
@@ -398,7 +417,8 @@ async function readDriveFileText(fileId, accessToken) {
     throw new Error(`Google Drive file not found (${fileId}). Ensure it exists and is shared with the CI credentials.`);
   }
   if (!res.ok) {
-    throw new Error(`Failed reading Google Drive file (HTTP ${res.status}).`);
+    const detail = await formatDriveApiError(res);
+    throw new Error(`Failed reading Google Drive file (HTTP ${res.status})${detail}.`);
   }
   return res.text();
 }
@@ -414,7 +434,8 @@ async function writeDriveFileText(fileId, accessToken, jsonContent) {
     body: jsonContent,
   });
   if (!res.ok) {
-    throw new Error(`Failed updating Google Drive file (HTTP ${res.status}).`);
+    const detail = await formatDriveApiError(res);
+    throw new Error(`Failed updating Google Drive file (HTTP ${res.status})${detail}.`);
   }
 }
 
