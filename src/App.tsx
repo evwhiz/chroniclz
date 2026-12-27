@@ -3622,6 +3622,8 @@ export function App(): React.ReactElement {
               if (!heroObj) return null;
               const isPinned = Boolean(inspectedCombatHero);
               const isAtk = target.side === 'attacker';
+              const hoverX = !isPinned && hoveredCombatHero ? hoveredCombatHero.x : 0;
+              const hoverY = !isPinned && hoveredCombatHero ? hoveredCombatHero.y : 0;
               const eff = getHeroEffectiveStats(heroObj);
               const equippedIds = Object.values(heroObj.equipment).filter(
                 (id): id is ArtifactId => Boolean(id),
@@ -3635,9 +3637,9 @@ export function App(): React.ReactElement {
                   className="hud-glass-strong"
                   style={{
                     position: 'fixed',
-                    top: isPinned ? '50%' : Math.min(window.innerHeight - 260, Math.max(72, target.y - 40)),
-                    left: isPinned ? '50%' : isAtk ? Math.min(260, target.x + 28) : undefined,
-                    right: !isPinned && !isAtk ? Math.min(260, window.innerWidth - target.x + 28) : undefined,
+                    top: isPinned ? '50%' : Math.min(window.innerHeight - 260, Math.max(72, hoverY - 40)),
+                    left: isPinned ? '50%' : isAtk ? Math.min(260, hoverX + 28) : undefined,
+                    right: !isPinned && !isAtk ? Math.min(260, window.innerWidth - hoverX + 28) : undefined,
                     transform: isPinned ? 'translate(-50%, -50%)' : undefined,
                     zIndex: 68,
                     width: isPinned ? 320 : 250,
@@ -3650,7 +3652,7 @@ export function App(): React.ReactElement {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                     <img
-                      src={assets.getHeroPortraitUrl(heroObj.templateId, heroObj.faction)}
+                      src={assets.getHeroPortraitUrl?.(heroObj.templateId, heroObj.faction)}
                       alt={heroObj.name}
                       style={{
                         width: 48,
@@ -3731,7 +3733,7 @@ export function App(): React.ReactElement {
                       {equippedIds.map((artId, idx) => (
                         <img
                           key={`${artId}-${idx}`}
-                          src={assets.getArtifactIconUrl(artId)}
+                          src={assets.getArtifactIconUrl?.(artId)}
                           alt={ARTIFACTS[artId]?.name ?? artId}
                           title={ARTIFACTS[artId]?.name ?? artId}
                           style={{

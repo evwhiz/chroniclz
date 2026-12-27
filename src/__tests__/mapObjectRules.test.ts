@@ -17,7 +17,8 @@ import {
   resolveChestChoice,
   stepHero,
 } from '../engine';
-import { buildCreatureBankData, findPath } from '../map';
+import { findPath } from '../map';
+import { buildCreatureBankData } from '../map/mapHelpers';
 import { SeededRng } from '../map/rng';
 
 function makeTestState() {
@@ -113,8 +114,8 @@ describe('Angel Wings Adventure Map Flight', () => {
     placeTestObj(state, 'bg_fly', 'border_guard', { x: 8, y: 10, layer: 0 }, 'Red Guard', {
       keyColor: 'red',
     });
-    placeTestObj(state, 'ns_fly', 'neutral_stack', { x: 9, y: 10, layer: 0 }, 'Goblins', {
-      creatureId: 'goblin',
+    placeTestObj(state, 'ns_fly', 'neutral_stack', { x: 9, y: 10, layer: 0 }, 'Imps', {
+      creatureId: 'imp',
       stackCount: 5,
     });
 
@@ -269,7 +270,7 @@ describe('Creature Bank & Dragon Utopia Reward Rules', () => {
       }
 
       // Adventure log explicitly mentions the reward
-      const lastCombatLog = state.log.filter((l) => l.category === 'combat').at(-1);
+      const lastCombatLog = state.eventLog.filter((l) => l.kind === 'combat').at(-1);
       expect(lastCombatLog?.text).toContain(bk.name);
       if (tc.expectedGold > 0) {
         expect(lastCombatLog?.text).toContain(`${tc.expectedGold.toLocaleString()} gold`);
