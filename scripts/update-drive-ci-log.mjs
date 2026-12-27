@@ -672,7 +672,9 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   main().catch((err) => {
-    console.error(`Failed to update CI/CD summary: ${err?.message ?? err}`);
+    const rawMsg = sanitizeText(err?.message ?? err);
+    const cmdMsg = rawMsg.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    console.error(`::error::Failed to update CI/CD summary: ${cmdMsg}`);
     process.exitCode = 1;
   });
 }
