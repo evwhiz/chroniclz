@@ -22,6 +22,7 @@ import type {
   CombatSide,
   CombatState,
   CombatUnit,
+  HeroState,
   HexCoord,
   SpellId,
   SpellTargetType,

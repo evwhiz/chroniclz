@@ -602,7 +602,7 @@ describe('Adventure Map Object Rules Coverage', () => {
     const ns = placeTestObj(state, 't_ns', 'neutral_stack', { x: 10, y: 8, layer: 0 }, 'Imps', {
       creatureId: 'imp',
       stackCount: 5,
-      neverJoin: true,
+      disposition: 'savage',
       neverFlee: true,
     });
     const xpBefore = hero.xp;
