@@ -47,3 +47,33 @@ Chroniclz is playable in Chrome on **Google Pixel 11 Pro Fold** directly from th
 - **Performance & display:** PixiJS caps device pixel ratio at `Math.min(window.devicePixelRatio || 1, 2)` for crisp rendering and smooth frame pacing on high-DPI foldable panels.
 - **Offline/install tip:** From Chrome's menu, use **Add to Home screen** for a distraction-free, full-height shortcut to `https://evwhiz.github.io/chroniclz/`.
 - **Posture transitions:** Folding/unfolding triggers a viewport resize—verify that the Adventure Map, Combat Canvas, and Town panorama refit cleanly with zero console errors or 404 asset requests.
+
+## CI/CD Run Summary on Google Drive
+
+Both [`deploy-pages.yml`](.github/workflows/deploy-pages.yml) (`prod`) and [`deploy-pages-dev.yml`](.github/workflows/deploy-pages-dev.yml) (`dev`) use least-privilege job permissions (`permissions: {}` at root), SHA-pinned actions, shared `concurrency: { group: pages, cancel-in-progress: false }`, and a post-deploy `sync-gh-pages` job so `gh-pages` is only updated after `actions/deploy-pages` succeeds. Both end with a `report` job (`if: always()`) that runs [`scripts/update-drive-ci-log.mjs`](scripts/update-drive-ci-log.mjs) to update `chroniclz_cicd_run_summary.json` in Google Drive for downstream Gemini agents and text updates.
+
+### Size-Bounding Strategy
+
+- **Rolling ring buffer:** Keeps at most **20** recent runs (`CI_LOG_MAX_RUNS`), newest first, deduplicated by `(run_id, attempt)`.
+- **Hard byte cap:** Enforces **≤ 32 KB** (`CI_LOG_MAX_BYTES`) UTF-8 output by pruning the oldest runs first (switching to minified JSON and trimming `failure_tail` if ever needed for a single oversized entry).
+- **Compact entries only:** Stores run metadata, `jobs` status map (`build`, `deploy`, `sync_gh_pages`), commit SHA/first-line message (≤ 140 chars), run URL, duration, and `url` (populated only when `deploy` succeeds, otherwise `null`).
+- **Failure tails only:** On failure, strips ANSI color codes and timestamps, scrubs secret-like patterns, and keeps only the last **25** non-empty lines (`CI_LOG_MAX_ERROR_LINES`), capped at **1,200** characters (`CI_LOG_MAX_ERROR_CHARS`).
+- **Fast status lookup:** Maintains a compact `latest_by_env` (`prod` and `dev`) summary object preserving `last_deployed_url`, `last_deployed_commit`, and `last_deployed_at` when a later run fails.
+- **Serialized writes:** Both workflows share the `pages` concurrency group (`cancel-in-progress: false`), preventing concurrent `gh-pages` and Drive writes.
+
+### One-Time Setup
+
+1. Create `chroniclz_cicd_run_summary.json` in Google Drive (empty or `{}`) and note its **File ID** from the Drive URL (`.../file/d/<FILE_ID>/view`).
+2. Add GitHub Actions repository **Secrets** (Settings → Secrets and variables → Actions):
+   - `GDRIVE_LOG_FILE_ID`: the Google Drive file ID (can also be stored as a Variable).
+   - `GDRIVE_SERVICE_ACCOUNT_KEY`: full JSON key for a Google Cloud service account with the Drive API enabled, shared as **Editor** on `chroniclz_cicd_run_summary.json`.
+
+If `GDRIVE_LOG_FILE_ID` or `GDRIVE_SERVICE_ACCOUNT_KEY` is not yet set, the `report` job logs a notice and exits `0` so deployments are never blocked.
+
+### Local Verification
+
+```bash
+node --test scripts/update-drive-ci-log.test.mjs
+LOCAL_LOG_PATH=/tmp/chroniclz_cicd_run_summary.json BUILD_RESULT=success DEPLOY_RESULT=success SYNC_RESULT=success node scripts/update-drive-ci-log.mjs
+```
+
