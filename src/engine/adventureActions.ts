@@ -182,6 +182,7 @@ export function calculateStepCost(
   hero: HeroState,
   from: MapCoord,
   to: MapCoord,
+  canFly?: boolean,
 ): number {
   const tile = state.map.layers[to.layer]?.[to.y]?.[to.x];
   if (!tile) return Number.POSITIVE_INFINITY;
@@ -189,7 +190,7 @@ export function calculateStepCost(
   const isDiag = Math.abs(to.x - from.x) === 1 && Math.abs(to.y - from.y) === 1;
   const diagMult = isDiag ? DIAGONAL_MOVEMENT_MULTIPLIER : 1.0;
 
-  if (tile.terrain === 'water') {
+  if (canFly || tile.terrain === 'water') {
     return Math.round(100 * diagMult);
   }
 
@@ -216,6 +217,7 @@ export function stepHero(
   state: GameState,
   heroId: string,
   nextCoord: MapCoord,
+  options?: { flyingOver?: boolean },
 ): AdventureActionResult {
   const hero = state.heroes[heroId];
   if (!hero || !hero.alive) {
@@ -246,9 +248,30 @@ export function stepHero(
   // Check Boat embarkation / disembarkation (or Water Walk / Fly buffs)
   const canFly = hasDailyAdventureBuff(state, hero.id, 'fly');
   const canWaterWalk = hasDailyAdventureBuff(state, hero.id, 'water_walk');
+  const flyingOver = Boolean(canFly && options?.flyingOver);
   const targetIsWater = targetTile.terrain === 'water';
+
+  // Intermediate flight step: soar straight over water, obstacles, border guards, monsters, and objects
+  if (flyingOver) {
+    const cost = calculateStepCost(state, hero, hero.coord, nextCoord, true);
+    if (hero.movement < cost && hero.movement < 50) {
+      return { ok: false, message: 'Not enough movement points.', stepsMoved: 0, sfx: 'error' };
+    }
+    leaveCurrentTown(state, hero);
+    hero.movement = Math.max(0, hero.movement - cost);
+    hero.coord = { ...nextCoord };
+    appendHeroTrail(hero, hero.coord);
+    updateFogOfWar(state, hero.ownerId);
+    return {
+      ok: true,
+      message: `${hero.name} flies onward.`,
+      stepsMoved: 1,
+      sfx: 'horse_step',
+    };
+  }
+
   if (!hero.inBoat && targetIsWater) {
-    if (targetObj?.type === 'boat' && !targetObj.data.boatHeroId) {
+    if (targetObj?.type === 'boat' && !targetObj.data.boatHeroId && !canFly) {
       // Embark into unoccupied boat (uses remaining movement or 100 minimum)
       if (hero.movement <= 0) {
         return { ok: false, message: 'No movement points left to embark.', stepsMoved: 0, sfx: 'error' };
@@ -340,7 +363,7 @@ export function stepHero(
   }
 
   // Movement cost check (allow final step onto adjacent tile if hero has at least 50 MP)
-  const cost = calculateStepCost(state, hero, hero.coord, nextCoord);
+  const cost = calculateStepCost(state, hero, hero.coord, nextCoord, canFly);
   if (hero.movement < cost && hero.movement < 50) {
     return { ok: false, message: 'Not enough movement points.', stepsMoved: 0, sfx: 'error' };
   }
@@ -539,9 +562,12 @@ export function moveHeroAlongPath(
     stepsMoved: 0,
   };
 
+  const canFly = hasDailyAdventureBuff(state, hero.id, 'fly');
   while (route.length > 0) {
     const next = route[0];
-    const stepRes = stepHero(state, heroId, next);
+    const stepRes = stepHero(state, heroId, next, {
+      flyingOver: canFly && route.length > 1,
+    });
     if (!stepRes.ok) {
       lastResult = {
         ...stepRes,

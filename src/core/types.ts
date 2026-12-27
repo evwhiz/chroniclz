@@ -1184,6 +1184,7 @@ export interface CombatOutcome {
   ransomPaid?: number;
   artifactsCaptured: ArtifactId[];
   lootedResources?: PartialResourceBundle;
+  lootedCreatures?: ArmySlot;
 }
 
 export interface CombatState {

@@ -1266,6 +1266,7 @@ def generate_manifest():
     hero_portraits = scan_ids("portraits")
     creature_portraits = scan_ids("creatures")
     creature_sprites = scan_ids("sprites/creatures")
+    hero_battle_sprites = scan_ids("sprites/heroes")
     terrain_textures = scan_ids("terrain")
     map_objects = scan_ids("objects")
     town_panoramas = scan_ids("towns")
@@ -1307,6 +1308,8 @@ def generate_manifest():
 
 {format_ts_set("ILLUSTRATED_CREATURE_SPRITES", creature_sprites)}
 
+{format_ts_set("ILLUSTRATED_HERO_BATTLE_SPRITES", hero_battle_sprites)}
+
 {format_ts_set("ILLUSTRATED_TERRAIN_TEXTURES", terrain_textures)}
 
 {format_ts_set("ILLUSTRATED_MAP_OBJECTS", map_objects)}
@@ -1332,6 +1335,7 @@ export const ASSET_MANIFEST = {{
   heroPortraits: ILLUSTRATED_HERO_PORTRAITS,
   creaturePortraits: ILLUSTRATED_CREATURE_PORTRAITS,
   creatureSprites: ILLUSTRATED_CREATURE_SPRITES,
+  heroBattleSprites: ILLUSTRATED_HERO_BATTLE_SPRITES,
   terrainTextures: ILLUSTRATED_TERRAIN_TEXTURES,
   mapObjects: ILLUSTRATED_MAP_OBJECTS,
   townPanoramas: ILLUSTRATED_TOWN_PANORAMAS,
@@ -1350,6 +1354,7 @@ export const ASSET_MANIFEST = {{
         "heroPortraits": len(hero_portraits),
         "creaturePortraits": len(creature_portraits),
         "creatureSprites": len(creature_sprites),
+        "heroBattleSprites": len(hero_battle_sprites),
         "terrainTextures": len(terrain_textures),
         "mapObjects": len(map_objects),
         "townPanoramas": len(town_panoramas),

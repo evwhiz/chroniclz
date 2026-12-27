@@ -3244,6 +3244,38 @@ function computeXpFromLosses(losses: ArmySlot[], enemyHero: HeroState | null): n
   return Math.max(0, Math.round(xp));
 }
 
+function getCreatureBankEffectiveRewards(obj: GameState['map']['objects'][string]): {
+  rewardGold?: number;
+  rewardResources?: PartialResourceBundle;
+  rewardArtifacts?: ArtifactId[];
+  rewardCreatures?: ArmySlot;
+} {
+  const { rewardGold, rewardResources, rewardArtifacts, rewardCreatures, bankType } = obj.data;
+  const hasAny =
+    Boolean(rewardGold) ||
+    Boolean(rewardResources && Object.values(rewardResources).some((v) => v && v > 0)) ||
+    Boolean(rewardArtifacts && rewardArtifacts.length > 0) ||
+    Boolean(rewardCreatures && rewardCreatures.count > 0);
+  if (hasAny) {
+    return { rewardGold, rewardResources, rewardArtifacts, rewardCreatures };
+  }
+  const effectiveType = bankType ?? (obj.type === 'dragon_utopia' ? 'dragon_utopia' : undefined);
+  switch (effectiveType) {
+    case 'dwarven_treasury':
+      return { rewardGold: 5000, rewardResources: { crystal: 6, gems: 6 } };
+    case 'naga_bank':
+      return { rewardGold: 8000, rewardResources: { gems: 12 } };
+    case 'crypt':
+      return { rewardGold: 3500 };
+    case 'griffin_conservatory':
+      return { rewardCreatures: { creatureId: 'angel', count: 2 } };
+    case 'dragon_utopia':
+      return { rewardGold: 25000 };
+    default:
+      return { rewardGold: 3500 };
+  }
+}
+
 function finalizeOutcome(
   state: GameState,
   combat: CombatState,
@@ -3336,25 +3368,30 @@ function finalizeOutcome(
     }
   }
 
-  // Creature Bank / Dragon Utopia looted resources & artifacts preview
+  // Creature Bank / Dragon Utopia looted resources, artifacts & creatures preview
   let lootedResources: PartialResourceBundle | undefined;
+  let lootedCreatures: ArmySlot | undefined;
   if (winner === 'attacker' && reason === 'victory' && combat.neutralObjectId) {
     const obj = state.map.objects[combat.neutralObjectId];
     if (obj && (obj.type === 'dragon_utopia' || obj.type === 'creature_bank')) {
+      const effective = getCreatureBankEffectiveRewards(obj);
       const res: PartialResourceBundle = {};
-      if (obj.data.rewardGold) res.gold = obj.data.rewardGold;
-      if (obj.data.rewardResources) {
-        for (const [k, v] of Object.entries(obj.data.rewardResources)) {
+      if (effective.rewardGold) res.gold = effective.rewardGold;
+      if (effective.rewardResources) {
+        for (const [k, v] of Object.entries(effective.rewardResources)) {
           if (v) res[k as keyof PartialResourceBundle] = (res[k as keyof PartialResourceBundle] ?? 0) + v;
         }
       }
       if (Object.keys(res).length > 0) lootedResources = res;
-      if (obj.data.rewardArtifacts) {
-        for (const artId of obj.data.rewardArtifacts) {
+      if (effective.rewardArtifacts) {
+        for (const artId of effective.rewardArtifacts) {
           if (ARTIFACTS[artId] && !artifactsCaptured.includes(artId)) {
             artifactsCaptured.push(artId);
           }
         }
+      }
+      if (effective.rewardCreatures && effective.rewardCreatures.count > 0) {
+        lootedCreatures = { ...effective.rewardCreatures };
       }
     }
   }
@@ -3421,6 +3458,7 @@ function finalizeOutcome(
     ransomPaid,
     artifactsCaptured,
     lootedResources,
+    lootedCreatures,
   };
 }
 
@@ -3678,29 +3716,60 @@ export function finishCombat(state: GameState): CombatFinishResult | null {
 
       if (obj.type === 'dragon_utopia' || obj.type === 'creature_bank') {
         obj.consumed = true;
-        if (attPlayer) {
-          if (obj.data.rewardGold) attPlayer.resources.gold += obj.data.rewardGold;
-          if (obj.data.rewardResources) addResources(attPlayer.resources, obj.data.rewardResources);
+        const effective = getCreatureBankEffectiveRewards(obj);
+        const tile = state.map.layers[obj.coord.layer]?.[obj.coord.y]?.[obj.coord.x];
+        if (tile && tile.objectId === obj.id) {
+          tile.objectId = undefined;
         }
-        if (attHero && obj.data.rewardArtifacts) {
-          for (const artId of obj.data.rewardArtifacts) {
+        const rewardParts: string[] = [];
+        if (attPlayer) {
+          if (effective.rewardGold) {
+            attPlayer.resources.gold += effective.rewardGold;
+            rewardParts.push(`${effective.rewardGold.toLocaleString()} gold`);
+          }
+          if (effective.rewardResources) {
+            addResources(attPlayer.resources, effective.rewardResources);
+            for (const [k, v] of Object.entries(effective.rewardResources)) {
+              if (v && v > 0) rewardParts.push(`${v} ${k}`);
+            }
+          }
+        }
+        if (attHero && effective.rewardArtifacts) {
+          for (const artId of effective.rewardArtifacts) {
+            const artName = ARTIFACTS[artId]?.name ?? artId;
             // Avoid double-granting artifacts already in outcome.artifactsCaptured
-            if (outcome.artifactsCaptured.includes(artId)) continue;
+            if (outcome.artifactsCaptured.includes(artId)) {
+              rewardParts.push(artName);
+              continue;
+            }
             const slot = findOpenArtifactSlot(attHero, artId);
             if (slot) attHero.equipment[slot] = artId;
             else attHero.backpack.push(artId);
+            rewardParts.push(artName);
           }
         }
-        if (attHero && obj.data.rewardCreatures) {
-          addArmyToSlots(
+        if (attHero && effective.rewardCreatures && effective.rewardCreatures.count > 0) {
+          const added = addArmyToSlots(
             attHero.army,
-            obj.data.rewardCreatures.creatureId,
-            obj.data.rewardCreatures.count,
+            effective.rewardCreatures.creatureId,
+            effective.rewardCreatures.count,
           );
+          const cDef = CREATURES[effective.rewardCreatures.creatureId];
+          const cLabel = cDef
+            ? effective.rewardCreatures.count === 1
+              ? cDef.name
+              : cDef.pluralName
+            : effective.rewardCreatures.creatureId;
+          if (added) {
+            rewardParts.push(`${effective.rewardCreatures.count} ${cLabel}`);
+          } else {
+            rewardParts.push(`${effective.rewardCreatures.count} ${cLabel} (army full — could not join)`);
+          }
         }
+        const lootSuffix = rewardParts.length > 0 ? `: ${rewardParts.join(', ')}` : '!';
         addLogEntry(
           state,
-          `${attHero?.name ?? 'Hero'} conquered ${obj.name} and claimed its treasures!`,
+          `${attHero?.name ?? 'Hero'} conquered ${obj.name} and claimed its treasures${lootSuffix}`,
           'combat',
           combat.attackerPlayerId,
         );
