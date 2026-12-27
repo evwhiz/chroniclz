@@ -14,24 +14,25 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+# Deny all permissions by default; grant least-privilege per job.
+permissions: {}
 
+# Must match deploy-pages.yml exactly so prod and dev runs never race on gh-pages.
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
   build:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -51,26 +52,19 @@ jobs:
           VITE_BASE: /chroniclz/dev/
         run: npm run build
 
-      - name: Stage dev bundle into gh-pages branch
+      - name: Stage combined Pages artifact (read-only)
         run: |
           set -euo pipefail
-          SITE_DIR="${RUNNER_TEMP}/gh-pages-site"
+          SITE_DIR="${RUNNER_TEMP}/gh-pages-stage"
           rm -rf "$SITE_DIR"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch origin gh-pages:gh-pages --depth=1
             git worktree add "$SITE_DIR" gh-pages
           else
-            # First-ever bootstrap: create an orphan gh-pages branch and preserve
-            # production root (/) by building origin/main before adding /dev/.
-            EMPTY_TREE="$(git hash-object -t tree /dev/null)"
-            ROOT_COMMIT="$(git commit-tree "$EMPTY_TREE" -m "chore: initialize gh-pages branch")"
-            git branch -f gh-pages "$ROOT_COMMIT"
-            git worktree add "$SITE_DIR" gh-pages
-
+            # First-ever bootstrap: stage production root (/) from origin/main
+            # before overlaying /dev/ without mutating remote gh-pages.
+            mkdir -p "$SITE_DIR"
             MAIN_DIR="${RUNNER_TEMP}/main-prod-build"
             rm -rf "$MAIN_DIR"
             git fetch origin main --depth=1
@@ -94,39 +88,47 @@ jobs:
           cp -r dist/. "${SITE_DIR}/dev/"
           touch "${SITE_DIR}/.nojekyll"
 
-          git -C "$SITE_DIR" add -A
-          if ! git -C "$SITE_DIR" diff --cached --quiet; then
-            git -C "$SITE_DIR" commit -m "chore(pages): deploy dev from ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
-            git -C "$SITE_DIR" push origin gh-pages
-          else
-            echo "No changes to gh-pages /dev/ bundle."
-          fi
-
-          # Build clean Pages upload artifact excluding .git
           rm -rf _pages_artifact
           mkdir -p _pages_artifact
           tar -C "$SITE_DIR" --exclude='./.git' -cf - . | tar -C _pages_artifact -xf -
 
-          git worktree remove --force "$SITE_DIR"
+          if [ -e "${SITE_DIR}/.git" ]; then
+            git worktree remove --force "$SITE_DIR"
+          else
+            rm -rf "$SITE_DIR"
+          fi
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _pages_artifact
 
+      - name: Upload dist artifact for post-deploy gh-pages sync
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-dev
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
   deploy:
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}dev/
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url != '' && format('{0}dev/', steps.deployment.outputs.page_url) || '' }}
     runs-on: ubuntu-latest
     needs: build
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
       - name: Write deployment summary
         env:
@@ -139,3 +141,87 @@ jobs:
             echo "- **Branch:** \`${GITHUB_REF_NAME}\`"
             echo "- **Commit:** \`${GITHUB_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  sync-gh-pages:
+    name: Sync gh-pages branch
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - deploy
+    steps:
+      - name: Download dev dist artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist-dev
+          path: dist
+
+      - name: Push verified dev bundle to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          GIT_CRED='!f() { echo "username=x-access-token"; echo "password=${GITHUB_TOKEN}"; }; f'
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+          SITE_DIR="${RUNNER_TEMP}/gh-pages-sync"
+          rm -rf "$SITE_DIR"
+
+          if ! git -c credential.helper="$GIT_CRED" ls-remote --exit-code --heads "$REPO_URL" gh-pages >/dev/null 2>&1; then
+            echo "::warning::Skipping gh-pages sync because branch gh-pages does not exist yet. Run 'Deploy to GitHub Pages' (main) first to initialize it."
+            exit 0
+          fi
+
+          git -c credential.helper="$GIT_CRED" clone --depth=1 --branch gh-pages "$REPO_URL" "$SITE_DIR"
+          git -C "$SITE_DIR" config user.name "github-actions[bot]"
+          git -C "$SITE_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Replace only /dev/ so production root (/) remains untouched
+          rm -rf "${SITE_DIR}/dev"
+          mkdir -p "${SITE_DIR}/dev"
+          cp -r dist/. "${SITE_DIR}/dev/"
+          touch "${SITE_DIR}/.nojekyll"
+
+          git -C "$SITE_DIR" add -A
+          if ! git -C "$SITE_DIR" diff --cached --quiet; then
+            git -C "$SITE_DIR" commit -m "chore(pages): deploy dev from ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
+            git -c credential.helper="$GIT_CRED" -C "$SITE_DIR" push origin gh-pages
+          else
+            echo "No changes to gh-pages /dev/ bundle."
+          fi
+
+  report:
+    name: Report CI Summary to Drive
+    if: always()
+    needs:
+      - build
+      - deploy
+      - sync-gh-pages
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout reporter script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Update Google Drive run summary JSON
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          SYNC_RESULT: ${{ needs.sync-gh-pages.result }}
+          DEPLOY_ENV: dev
+          DEPLOY_URL: ${{ needs.deploy.result == 'success' && (needs.deploy.outputs.page_url || 'https://evwhiz.github.io/chroniclz/dev/') || '' }}
+          SKIP_TESTS: ${{ inputs.skip_tests || 'false' }}
+          GDRIVE_LOG_FILE_ID: ${{ secrets.GDRIVE_LOG_FILE_ID || vars.GDRIVE_LOG_FILE_ID }}
+          GDRIVE_SERVICE_ACCOUNT_KEY: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/update-drive-ci-log.mjs
