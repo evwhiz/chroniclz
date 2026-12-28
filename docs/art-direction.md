@@ -49,8 +49,4 @@ Never overwrite these files. Always attach them as `inlineData` style reference 
 - Swapped `public/assets/objects/garrison.png` ↔ `public/assets/objects/tavern.png` so filenames match artwork (twin-turret stone gatehouse vs. half-timbered Tudor inn).
 - Neutralized trapped `#FF00FF` chroma-key magenta bleed inside the upper clear glass neck/shoulders of `public/assets/objects/resource_mercury.png` while preserving cork, ink outlines, and bottom cyan mercury liquid.
 - **Vertical Slice #1 (`v7_terrains_fix` — 1 API call, approved):** Replaced `cursed.png`, `rock.png`, `road_cobble.png`, and `road_dirt.png` with style-anchored painterly tiles processed through toroidal seamless crossfading.
-
-### Pending Vertical Slice #2 — `v7_objects_slice` (1 API call, opt-in)
-- `observation_tower.png` — currently a duplicate red-and-white striped coastal lighthouse; replace with a medieval stone watchtower with timber balcony and signal brazier.
-- `artifact_weapon.png` — has a baked-in green grass skirt under its stone pedestal.
-- `artifact_armor.png`, `artifact_pickup.png`, `shrine_1.png`, `shrine_2.png`, `shrine_3.png`, `resource_crystal.png` — optional harmonization batch on the same 8-up sheet (review side-by-side before applying).
+- **Vertical Slice #2 (`v7_objects_slice` — 1 API call, cherry-picked):** Replaced `observation_tower.png` (medieval stone watchtower with signal brazier), `artifact_weapon.png` (clean carved stone plinth, zero grass skirt), and `shrine_1.png` (clean rune obelisk, zero fake lettering or grass tufts). Retained existing `artifact_armor.png`, `artifact_pickup.png`, `shrine_2.png`, `shrine_3.png`, and `resource_crystal.png` where originals had superior silhouette and scale.
