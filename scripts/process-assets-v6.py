@@ -381,12 +381,40 @@ SHEETS = [
             "inferno_dwelling_5", "inferno_dwelling_6", "inferno_dwelling_7", None,
         ],
     },
+
+    # H. Opt-In Vertical Slice Sheets (skipped unless passed via --only=)
+    {
+        "id": "v7_terrains_fix",
+        "opt_in_only": True,
+        "kind": "terrain",
+        "cols": 2,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "terrain",
+        "ids": ["cursed", "rock", "road_cobble", "road_dirt"],
+    },
+    {
+        "id": "v7_objects_slice",
+        "opt_in_only": True,
+        "kind": "sprite",
+        "cols": 4,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "objects",
+        "ids": [
+            "observation_tower", "artifact_weapon", "artifact_armor", "artifact_pickup",
+            "shrine_1", "shrine_2", "shrine_3", "resource_crystal",
+        ],
+    },
 ]
 
 
 # =============================================================================
-# PURE-PYTHON BMP READER & RGBA PNG WRITER + SIPS RESAMPLING
+# PURE-PYTHON BMP READER & RGBA PNG WRITER + SIPS / PILLOW RESAMPLING
 # =============================================================================
+HAS_SIPS = Path("/usr/bin/sips").exists()
+
+
 def run_sips(args):
     res = subprocess.run(
         ["/usr/bin/sips", *args],
@@ -398,8 +426,33 @@ def run_sips(args):
         raise RuntimeError(f"sips failed ({' '.join(args)}): {res.stderr.strip()}")
 
 
+def resize_image_file(src_path: Path, out_path: Path, width: int, height: int):
+    """Resizes src_path to (width, height) PNG via macOS sips or Linux Pillow fallback."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if HAS_SIPS:
+        run_sips([
+            "-s", "format", "png",
+            "-z", str(height), str(width),
+            str(src_path), "--out", str(out_path),
+        ])
+    else:
+        from PIL import Image
+        with Image.open(src_path) as im:
+            resized = im.convert("RGBA" if "A" in im.getbands() else "RGB").resize(
+                (width, height), Image.Resampling.LANCZOS
+            )
+            resized.save(out_path, format="PNG")
+
+
 def decode_to_rgb(src_path: Path, tmp_dir: Path):
-    """Decodes any PNG/JPG to (width, height, bytearray RGB) via macOS sips BMP."""
+    """Decodes any PNG/JPG to (width, height, bytearray RGB) via sips BMP or Pillow."""
+    if not HAS_SIPS:
+        from PIL import Image
+        with Image.open(src_path) as im:
+            rgb_im = im.convert("RGB")
+            w, h = rgb_im.size
+            return w, h, bytearray(rgb_im.tobytes())
+
     bmp_path = tmp_dir / f"{src_path.stem}.bmp"
     run_sips(["-s", "format", "bmp", str(src_path), "--out", str(bmp_path)])
     data = bmp_path.read_bytes()
@@ -1142,7 +1195,7 @@ def chroma_cutout_and_fit(cw: int, ch: int, rgb: bytearray, target_size: int, tm
     tmp_crop = tmp_dir / "crop_rgba.png"
     tmp_resized = tmp_dir / "resized_rgba.png"
     write_rgba_png(tmp_crop, bw, bh, crop_rgba)
-    run_sips(["-z", str(rh), str(rw), str(tmp_crop), "--out", str(tmp_resized)])
+    resize_image_file(tmp_crop, tmp_resized, rw, rh)
     sw, sh, s_rgba = decode_rgba_png(tmp_resized)
     tmp_crop.unlink(missing_ok=True)
     tmp_resized.unlink(missing_ok=True)
@@ -1183,8 +1236,7 @@ def opaque_crop_and_resize(cw: int, ch: int, rgb: bytearray, target_size: int, k
 
     tmp_in = tmp_dir / "opaque_cell.png"
     write_rgba_png(tmp_in, side, side, rgba)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    run_sips(["-s", "format", "png", "-z", str(target_size), str(target_size), str(tmp_in), "--out", str(out_path)])
+    resize_image_file(tmp_in, out_path, target_size, target_size)
     tmp_in.unlink(missing_ok=True)
 
 
@@ -1211,11 +1263,7 @@ def process_sheet(sheet: dict, tmp_dir: Path, overwrite_existing: bool):
         if out_path.exists() and not overwrite_existing:
             print(f"[preserve] {sheet['out_dir']}/{sheet['out_name']}.png already exists")
             return 0
-        run_sips([
-            "-s", "format", "png",
-            "-z", str(sheet["height"]), str(sheet["width"]),
-            str(raw_path), "--out", str(out_path),
-        ])
+        resize_image_file(raw_path, out_path, sheet["width"], sheet["height"])
         print(f"[ok] {sheet['out_dir']}/{sheet['out_name']}.png ({sheet['width']}x{sheet['height']})")
         return 1
 
@@ -1384,7 +1432,11 @@ def main():
     only_set = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
 
     if not args.manifest_only:
-        targets = [s for s in SHEETS if (not only_set or s["id"] in only_set)]
+        targets = (
+            [s for s in SHEETS if s["id"] in only_set]
+            if only_set
+            else [s for s in SHEETS if not s.get("opt_in_only")]
+        )
         total_out = 0
         with tempfile.TemporaryDirectory(prefix="chroniclz_v6_proc_") as td:
             tmp_dir = Path(td)

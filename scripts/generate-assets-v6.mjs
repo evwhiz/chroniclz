@@ -106,6 +106,24 @@ const REF_ARENA_GRASS = loadInlineImage(
 const REF_ARENA_CURSED = loadInlineImage(
   path.join(ROOT, 'public', 'assets', 'arenas', 'arena_cursed.png')
 );
+const REF_TOWN_CASTLE = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'objects', 'town_castle.png')
+);
+const REF_FOUNTAIN = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'objects', 'fountain_of_youth.png')
+);
+const REF_HERO_CASTLE = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'objects', 'hero_castle.png')
+);
+const REF_TERRAIN_GRASS = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'terrain', 'grass.png')
+);
+const REF_TERRAIN_LAVA = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'terrain', 'lava.png')
+);
+const REF_TERRAIN_DIRT = loadInlineImage(
+  path.join(ROOT, 'public', 'assets', 'terrain', 'dirt.png')
+);
 
 const STYLE_CORE =
   'Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.';
@@ -707,6 +725,47 @@ const SHEETS = [
       ]
     ),
   },
+
+  // ---------------------------------------------------------------------------
+  // H. OPT-IN V7 VERTICAL SLICE SHEETS (never run by default; use --only=)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'v7_terrains_fix',
+    optInOnly: true,
+    aspectRatio: '1:1',
+    refs: ['terrain_grass', 'terrain_lava', 'terrain_dirt'],
+    prompt: [
+      'A crisp 2x2 grid of 4 seamless top-down painterly dark-fantasy RPG terrain texture tiles separated by clean thin dark grid lines, matching the exact hand-painted brushwork, texture density, and natural desaturated lighting of the reference terrain tiles. Strictly ZERO text, ZERO labels, ZERO numbers, ZERO vignettes, ZERO borders or frames inside any tile edge.',
+      'Top-left tile (cursed): seamless blighted cracked ash-slate earth with subtle weathered stone grit and faint misty muted-teal fissures, even edge-to-edge density with NO dark border or vignette.',
+      'Top-right tile (rock): seamless dark highland granite cavern-rock slate floor with natural layered mineral facets, even edge-to-edge texture with NO green frame or border.',
+      'Bottom-left tile (road_cobble): seamless weathered medieval limestone flagstones and rounded cobbles nestled in compacted warm earthy mortar with faint dry moss flecks, irregular organic pattern (NO rigid brick grid).',
+      'Bottom-right tile (road_dirt): seamless warm compacted ochre-umber frontier dirt road texture with subtle fine pebbles and dusty brush variation (NO vertical stripes or mirroring).',
+    ].join('\n\n'),
+  },
+  {
+    id: 'v7_objects_slice',
+    optInOnly: true,
+    aspectRatio: '16:9',
+    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
+    prompt: buildGridPrompt({
+      cols: 4,
+      rows: 2,
+      subjectIntro:
+        '3/4 top-down isometric medieval dark-fantasy adventure map landmark & pickup sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
+      cells: [
+        'Observation Watchtower: tall medieval carved-stone watchtower with overhanging timber lookout balcony, steep slate spire roof, fluttering blue pennant, and glowing warm iron signal brazier (clearly NOT a red-and-white striped coastal lighthouse)',
+        'Enchanted Weapon Artifact: radiant steel-and-gold greatsword plunged upright into a clean carved octagonal stone pedestal with subtle cyan runes and NO green grass skirt underneath',
+        'Knight Armor Artifact: gleaming fluted steel-and-gold plate cuirass, pauldrons, and plumed greathelm mounted on an oak stand atop a matching clean carved octagonal stone pedestal with NO grass skirt',
+        'Relic Trinket Pickup: ornate jeweled dagger, sapphire medallion, and ruby signet ring resting on a royal purple velvet cushion atop a matching clean carved octagonal stone pedestal with NO grass skirt',
+        'Shrine of Level 1 Magic: ancient rune-carved grey-granite standing monolith glowing softly with etched cyan arcane glyphs on a small octagonal stone base',
+        'Shrine of Level 2 Magic: carved granite twin-pillar arcane archway pulsing gently with emerald-green floating rune energy on a clean octagonal stone base',
+        'Shrine of Level 3 Magic: gilded marble tri-column sanctuary temple housing a hovering faceted sapphire crystal radiating soft blue light on an octagonal stone base',
+        'Ruby Crystal Resource Pile: vibrant cluster of sharp translucent crimson-ruby magic crystal spires growing out of dark slate rock (solid faceted bases with NO white cutout holes)',
+      ],
+      extraRules:
+        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO drop shadows, and ZERO text.',
+    }),
+  },
 ];
 
 // =============================================================================
@@ -725,7 +784,8 @@ async function discoverModel() {
   if (resolvedModel) return resolvedModel;
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${API_KEY}&pageSize=200`
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+      { headers: { 'x-goog-api-key': API_KEY } }
     );
     if (res.ok) {
       const data = await res.json();
@@ -773,6 +833,12 @@ function getRefParts(refNames = []) {
     if (r === 'necro' && REF_NECRO) parts.push(REF_NECRO);
     if (r === 'arena_grass' && REF_ARENA_GRASS) parts.push(REF_ARENA_GRASS);
     if (r === 'arena_cursed' && REF_ARENA_CURSED) parts.push(REF_ARENA_CURSED);
+    if (r === 'town_castle' && REF_TOWN_CASTLE) parts.push(REF_TOWN_CASTLE);
+    if (r === 'fountain_of_youth' && REF_FOUNTAIN) parts.push(REF_FOUNTAIN);
+    if (r === 'hero_castle' && REF_HERO_CASTLE) parts.push(REF_HERO_CASTLE);
+    if (r === 'terrain_grass' && REF_TERRAIN_GRASS) parts.push(REF_TERRAIN_GRASS);
+    if (r === 'terrain_lava' && REF_TERRAIN_LAVA) parts.push(REF_TERRAIN_LAVA);
+    if (r === 'terrain_dirt' && REF_TERRAIN_DIRT) parts.push(REF_TERRAIN_DIRT);
   }
   return parts;
 }
@@ -807,10 +873,13 @@ async function generateSheet(sheet) {
 
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${API_KEY}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': API_KEY,
+          },
           body: JSON.stringify(body),
         }
       );
@@ -876,7 +945,9 @@ async function generateSheet(sheet) {
 
 async function main() {
   fs.mkdirSync(RAW_DIR, { recursive: true });
-  const targets = onlyFilter ? SHEETS.filter((s) => onlyFilter.has(s.id)) : SHEETS;
+  const targets = onlyFilter
+    ? SHEETS.filter((s) => onlyFilter.has(s.id))
+    : SHEETS.filter((s) => !s.optInOnly);
 
   if (targets.length === 0) {
     console.error('No matching v6 sheets found for --only filter.');
