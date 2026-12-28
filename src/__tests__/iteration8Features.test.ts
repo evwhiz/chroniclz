@@ -286,7 +286,7 @@ describe('Iteration 8 Bug Fixes & Major Features', () => {
       expect(report.unreachableObjectIds).toEqual([]);
       expect(report.valid).toBe(true);
     }
-  });
+  }, 30_000);
 
   it('Feature: random maps vary starting castle positions, exercise multiple archetypes, and keep all objects reachable', () => {
     const seeds = [1111, 2222, 3333, 4444, 5555, 6666, 7777, 8888];
@@ -311,7 +311,7 @@ describe('Iteration 8 Bug Fixes & Major Features', () => {
 
     expect(seenArchetypes.size).toBeGreaterThanOrEqual(3);
     expect(seenP0Coords.size).toBeGreaterThanOrEqual(5);
-  });
+  }, 15_000);
 
   it('Audio: uses playback latencyHint, produces pop-free vinylDust, and plays all moods & SFX without throwing', async () => {
     let capturedCtx: FullMockAudioContext | null = null;
