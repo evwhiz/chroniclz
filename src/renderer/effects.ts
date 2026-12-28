@@ -264,24 +264,15 @@ export class EffectsManager {
     if (mode === 'underground') {
       this.ambientWash
         .rect(0, 0, this.boundsW, this.boundsH)
-        .fill({ color: 0x0b071c, alpha: 0.44 });
-    } else if (mode === 'necropolis' || mode === 'combat_necropolis' || mode === 'town_necropolis') {
+        .fill({ color: 0x0b071c, alpha: 0.28 });
+    } else if (mode === 'combat_necropolis') {
       this.ambientWash
         .rect(0, 0, this.boundsW, this.boundsH)
-        .fill({ color: 0x160b28, alpha: 0.22 });
-    } else if (mode === 'combat_inferno' || mode === 'town_inferno') {
+        .fill({ color: 0x160b28, alpha: 0.14 });
+    } else if (mode === 'combat_inferno') {
       this.ambientWash
         .rect(0, 0, this.boundsW, this.boundsH)
-        .fill({ color: 0x2b0a07, alpha: 0.14 });
-    } else if (mode === 'combat_tower' || mode === 'town_tower') {
-      this.ambientWash
-        .rect(0, 0, this.boundsW, this.boundsH)
-        .fill({ color: 0xdbeafe, alpha: 0.04 });
-    } else if (mode === 'surface' || mode === 'town_castle' || mode === 'town_rampart' || mode === 'combat_rampart') {
-      // Very subtle warm golden daylight glaze
-      this.ambientWash
-        .rect(0, 0, this.boundsW, this.boundsH)
-        .fill({ color: 0xffefc2, alpha: 0.04 });
+        .fill({ color: 0x2b0a07, alpha: 0.10 });
     }
 
     this.rebuildAmbientMotes();
@@ -293,6 +284,15 @@ export class EffectsManager {
     }
     this.ambientMotes.length = 0;
 
+    // Keep surface adventure map & town panoramas completely crisp (no hazy floating orbs!)
+    if (
+      this.ambientMode === 'surface' ||
+      this.ambientMode === 'necropolis' ||
+      this.ambientMode.startsWith('town_')
+    ) {
+      return;
+    }
+
     const profile = getGraphicsQualityProfile(this.quality);
     if (profile.ambientMotesScale <= 0) return;
 
@@ -302,7 +302,7 @@ export class EffectsManager {
     const isTower = this.ambientMode.includes('tower');
     const isRampart = this.ambientMode.includes('rampart');
     const isUnder = this.ambientMode === 'underground';
-    const baseCount = isUnder || isInferno ? 36 : isNecro ? 38 : isTower ? 34 : 30;
+    const baseCount = isUnder || isInferno ? 18 : isNecro ? 18 : isTower ? 16 : 14;
     const count = Math.max(0, Math.round(baseCount * profile.ambientMotesScale));
 
     for (let i = 0; i < count; i++) {

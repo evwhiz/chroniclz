@@ -1114,10 +1114,16 @@ export class AdventureCanvasController {
           wsp.height = ADVENTURE_TILE_SIZE;
 
           let landMask = 0;
-          if (y > 0 && grid[y - 1]?.[x]?.terrain !== 'water') landMask |= 1;
-          if (x < map.width - 1 && row[x + 1]?.terrain !== 'water') landMask |= 2;
-          if (y < map.height - 1 && grid[y + 1]?.[x]?.terrain !== 'water') landMask |= 4;
-          if (x > 0 && row[x - 1]?.terrain !== 'water') landMask |= 8;
+          const isLand = (cx: number, cy: number) =>
+            cx >= 0 && cy >= 0 && cx < map.width && cy < map.height && grid[cy]?.[cx]?.terrain !== 'water';
+          if (isLand(x, y - 1)) landMask |= 1;
+          if (isLand(x + 1, y)) landMask |= 2;
+          if (isLand(x, y + 1)) landMask |= 4;
+          if (isLand(x - 1, y)) landMask |= 8;
+          if (isLand(x + 1, y - 1)) landMask |= 16;
+          if (isLand(x + 1, y + 1)) landMask |= 32;
+          if (isLand(x - 1, y + 1)) landMask |= 64;
+          if (isLand(x - 1, y - 1)) landMask |= 128;
           if (landMask !== 0) {
             const ssp = this.borrowSprite(this.shorePool, this.shoreLayer, shoreCount++);
             ssp.texture = this.sprites.getShorelineTexture(landMask);
@@ -1126,12 +1132,20 @@ export class AdventureCanvasController {
             ssp.height = ADVENTURE_TILE_SIZE;
           }
         } else {
-          // Feathered painterly biome edge blending wherever neighboring land tiles differ
-          const neighbors: Array<{ nx: number; ny: number; side: 'n' | 'e' | 's' | 'w' }> = [
+          // Feathered painterly biome edge & diagonal corner blending (eliminates square seams!)
+          const neighbors: Array<{
+            nx: number;
+            ny: number;
+            side: 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw';
+          }> = [
             { nx: x, ny: y - 1, side: 'n' },
             { nx: x + 1, ny: y, side: 'e' },
             { nx: x, ny: y + 1, side: 's' },
             { nx: x - 1, ny: y, side: 'w' },
+            { nx: x + 1, ny: y - 1, side: 'ne' },
+            { nx: x + 1, ny: y + 1, side: 'se' },
+            { nx: x - 1, ny: y + 1, side: 'sw' },
+            { nx: x - 1, ny: y - 1, side: 'nw' },
           ];
           for (const nb of neighbors) {
             if (nb.nx < 0 || nb.ny < 0 || nb.nx >= map.width || nb.ny >= map.height) continue;
@@ -1383,37 +1397,76 @@ export class AdventureCanvasController {
     isIllustrated: boolean,
     town?: GameState['towns'][string],
   ): { w: number; h: number } {
+    // 1. Towns dominate the landscape cleanly, scaling progressively by fortification tier
     if (type === 'town') {
       const tier = town ? this.getTownProgressionTier(town) : 1;
-      const scaleMult = tier === 3 ? 1.95 : tier === 2 ? 1.68 : tier === 1 ? 1.42 : 1.15;
-      const base = isIllustrated ? 104 : 100;
-      const dim = Math.round(base * scaleMult);
+      const dim = tier >= 3 ? 196 : tier === 2 ? 172 : tier === 1 ? 148 : 126;
       return isIllustrated ? { w: dim, h: dim } : { w: dim, h: Math.round(dim * 0.8) };
     }
-    if (type === 'dragon_utopia' || type === 'creature_bank' || type === 'shipyard') {
-      return { w: 112, h: 112 };
+    // 2. Major landmarks & Creature Banks (Dwarven Treasury, Dragon Utopia, Shipyard)
+    if (type === 'dragon_utopia' || type === 'creature_bank') {
+      return { w: 122, h: 122 };
     }
+    if (type === 'shipyard') {
+      return { w: 118, h: 118 };
+    }
+    // 3. Mines, Dwellings, Utilities & Portals
     if (
       type === 'mine' ||
       type === 'dwelling' ||
       type === 'windmill' ||
       type === 'water_wheel' ||
       type === 'garrison' ||
+      type === 'arena' ||
       type === 'tavern' ||
       type === 'trading_post' ||
-      type === 'obelisk' ||
+      type === 'stables' ||
+      type === 'temple' ||
+      type === 'lighthouse' ||
       type === 'subterranean_gate' ||
       type === 'monolith_two_way' ||
       type === 'monolith_one_way_in' ||
-      type === 'monolith_one_way_out'
+      type === 'monolith_one_way_out' ||
+      type === 'whirlpool'
     ) {
-      return { w: 98, h: 98 };
+      return { w: 106, h: 106 };
     }
-    if (type === 'neutral_stack') return { w: 88, h: 88 };
-    if (type === 'treasure_chest' || type === 'sea_chest' || type === 'resource_pile' || type === 'artifact') {
-      return { w: 74, h: 74 };
+    // 4. Shrines, Stat Boosters & Small Visitables
+    if (
+      type === 'shrine_1' ||
+      type === 'shrine_2' ||
+      type === 'shrine_3' ||
+      type === 'learning_stone' ||
+      type === 'magic_well' ||
+      type === 'fountain_of_youth' ||
+      type === 'keymaster_tent' ||
+      type === 'border_guard' ||
+      type === 'witch_hut' ||
+      type === 'obelisk' ||
+      type === 'observation_tower' ||
+      type === 'garden_of_revelation' ||
+      type === 'star_axis' ||
+      type === 'marletto_tower' ||
+      type === 'mercenary_camp'
+    ) {
+      return { w: 90, h: 90 };
     }
-    return { w: 88, h: 88 };
+    // 5. Neutral Creature Stacks
+    if (type === 'neutral_stack') return { w: 84, h: 84 };
+    // 6. Collectible Pickups (compact, grounded, clearly readable)
+    if (
+      type === 'artifact' ||
+      type === 'resource_pile' ||
+      type === 'treasure_chest' ||
+      type === 'sea_chest' ||
+      type === 'campfire'
+    ) {
+      return { w: 72, h: 72 };
+    }
+    if (type === 'flotsam' || type === 'buoy' || type === 'signpost') {
+      return { w: 68, h: 68 };
+    }
+    return { w: 86, h: 86 };
   }
 
   private syncEntities(): void {
@@ -1466,7 +1519,7 @@ export class AdventureCanvasController {
         this.shadowLayer.addChild(shadow);
 
         const sprite = new Sprite(tex);
-        sprite.anchor.set(0.5, 0.88);
+        sprite.anchor.set(0.5, 0.90);
         this.objectLayer.addChild(sprite);
         entry = { sprite, shadow };
         this.objectSprites.set(obj.id, entry);
@@ -1478,16 +1531,30 @@ export class AdventureCanvasController {
       const wx = (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
       const wy = (obj.coord.y + 0.92) * ADVENTURE_TILE_SIZE;
 
+      const isPickup =
+        obj.type === 'artifact' ||
+        obj.type === 'resource_pile' ||
+        obj.type === 'treasure_chest' ||
+        obj.type === 'sea_chest' ||
+        obj.type === 'campfire' ||
+        obj.type === 'flotsam';
+      const isMajorLandmark =
+        obj.type === 'town' || obj.type === 'dragon_utopia' || obj.type === 'creature_bank';
+
       entry.sprite.width = w;
       entry.sprite.height = h;
       entry.sprite.position.set(wx, wy);
-      entry.sprite.zIndex = obj.coord.y * 100 + (obj.type === 'town' ? 60 : 40);
+      entry.sprite.zIndex =
+        obj.coord.y * 100 + (obj.type === 'town' ? 60 : isMajorLandmark ? 50 : isPickup ? 28 : 40);
       entry.sprite.alpha = fog === 1 ? 0.72 : 1;
 
-      entry.shadow.position.set(wx, wy - 6);
-      entry.shadow.width = w * 0.68;
-      entry.shadow.height = h * 0.24;
-      entry.shadow.alpha = fog === 1 ? 0.35 : 0.62;
+      // Grounded elliptical contact shadow scaled proportionally to object footprint
+      const shadowWidthFactor = obj.type === 'town' ? 0.78 : isMajorLandmark ? 0.74 : isPickup ? 0.58 : 0.66;
+      const shadowHeightFactor = obj.type === 'town' ? 0.25 : isMajorLandmark ? 0.24 : isPickup ? 0.2 : 0.22;
+      entry.shadow.position.set(wx + (isMajorLandmark ? 4 : 2), wy - (isPickup ? 4 : 7));
+      entry.shadow.width = w * shadowWidthFactor;
+      entry.shadow.height = h * shadowHeightFactor;
+      entry.shadow.alpha = fog === 1 ? 0.34 : isMajorLandmark ? 0.68 : isPickup ? 0.52 : 0.6;
 
       // Progressive Town Fortifications (Village -> Town/Fort -> City/Citadel -> Capitol/Castle + Grail)
       if (obj.type === 'town' && town) {
@@ -1834,30 +1901,30 @@ export class AdventureCanvasController {
         const p = (a.progress + b.progress) * 0.5;
         const alpha = 0.06 + p * 0.32;
 
-        // Outer wide mystical fog veil
+        // Outer subtle mist veil
         ribbon
           .moveTo(a.x, a.y)
           .lineTo(b.x, b.y)
-          .stroke({ width: 20 + p * 12, color: primaryMist, alpha: alpha * 0.45, cap: 'round' });
-        // Inner luminous mist core
+          .stroke({ width: 8 + p * 6, color: primaryMist, alpha: alpha * 0.22, cap: 'round' });
+        // Inner delicate luminous trail thread
         ribbon
           .moveTo(a.x, a.y)
           .lineTo(b.x, b.y)
-          .stroke({ width: 7 + p * 5, color: secondaryMist, alpha: alpha * 0.68, cap: 'round' });
+          .stroke({ width: 2.2 + p * 2, color: secondaryMist, alpha: alpha * 0.34, cap: 'round' });
       }
       this.ridingFogLayer.addChild(ribbon);
 
-      // Soft drifting mist wisp puffs along the trail
+      // Subtle small drifting mist motes (no oversized blurry neon orbs!)
       for (let i = 0; i < visiblePts.length; i++) {
         const pt = visiblePts[i];
-        const baseAlpha = 0.08 + pt.progress * 0.3;
+        const baseAlpha = 0.04 + pt.progress * 0.12;
         const wisp = new Sprite(glowTex);
         wisp.anchor.set(0.5);
         wisp.blendMode = 'add';
         wisp.tint = i % 2 === 0 ? primaryMist : secondaryMist;
-        const sz = 28 + pt.progress * 26;
+        const sz = 12 + pt.progress * 10;
         wisp.width = sz;
-        wisp.height = sz * 0.65;
+        wisp.height = sz * 0.6;
         wisp.position.set(pt.x, pt.y);
         wisp.alpha = baseAlpha;
         this.ridingFogLayer.addChild(wisp);
@@ -2018,9 +2085,15 @@ export class AdventureCanvasController {
   private updateDynamicLights(): void {
     if (!this.gameState) return;
     const lights: DynamicLightSpec[] = [];
+    // Keep the sunlit surface adventure map 100% crisp with zero additive haze pools!
+    if (this.activeLayer !== 1) {
+      this.effects.setDynamicLights(lights);
+      return;
+    }
+
     const state = this.gameState;
 
-    // Active hero warm lantern (especially dramatic Underground)
+    // Underground cavern warm hero lantern
     const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
     if (activeHero && activeHero.alive && activeHero.coord.layer === this.activeLayer) {
       const override = this.heroAnimOverrides.get(activeHero.id);
@@ -2031,22 +2104,15 @@ export class AdventureCanvasController {
         id: `hero_lantern_${activeHero.id}`,
         x: scr.x,
         y: scr.y,
-        radius: (this.activeLayer === 1 ? 240 : 120) * this.zoom,
-        color:
-          activeHero.faction === 'necropolis'
-            ? 0x86efac
-            : activeHero.faction === 'tower'
-              ? 0x7dd3fc
-              : activeHero.faction === 'inferno'
-                ? 0xfb923c
-                : 0xffdf9e,
-        intensity: this.activeLayer === 1 ? 0.55 : 0.22,
-        flicker: 0.14,
+        radius: 220 * this.zoom,
+        color: 0xffdf9e,
+        intensity: 0.38,
+        flicker: 0.1,
         bloom: false,
       });
     }
 
-    // Towns, portals, shrines, campfires visible in viewport
+    // Underground portals & campfires only
     for (const obj of Object.values(state.map.objects)) {
       if (obj.consumed || obj.coord.layer !== this.activeLayer) continue;
       if (this.getFogAt(obj.coord.x, obj.coord.y) === 0) continue;
@@ -2054,37 +2120,18 @@ export class AdventureCanvasController {
       let color = 0;
       let radius = 0;
       let intensity = 0;
-      if (obj.type === 'town') {
-        const town = obj.data.townId ? state.towns[obj.data.townId] : undefined;
-        const fac = town?.faction ?? 'castle';
-        color =
-          fac === 'necropolis'
-            ? 0xa855f7
-            : fac === 'inferno'
-              ? 0xf97316
-              : fac === 'tower'
-                ? 0x38bdf8
-                : fac === 'rampart'
-                  ? 0x4ade80
-                  : 0xfde047;
-        radius = 150;
-        intensity = fac === 'necropolis' || fac === 'inferno' ? 0.34 : 0.24;
-      } else if (
+      if (
         obj.type === 'monolith_two_way' ||
         obj.type === 'monolith_one_way_in' ||
         obj.type === 'monolith_one_way_out'
       ) {
         color = 0x38bdf8;
-        radius = 95;
-        intensity = 0.36;
+        radius = 80;
+        intensity = 0.26;
       } else if (obj.type === 'campfire') {
         color = 0xf97316;
-        radius = 90;
-        intensity = 0.42;
-      } else if (obj.type === 'artifact' || obj.type === 'dragon_utopia') {
-        color = 0xfacc15;
-        radius = 85;
-        intensity = 0.3;
+        radius = 75;
+        intensity = 0.30;
       } else {
         continue;
       }
@@ -2102,7 +2149,7 @@ export class AdventureCanvasController {
         radius: radius * this.zoom,
         color,
         intensity,
-        flicker: 0.18,
+        flicker: 0.12,
       });
     }
 

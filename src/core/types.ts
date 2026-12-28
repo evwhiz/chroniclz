@@ -1184,6 +1184,7 @@ export interface CombatOutcome {
   ransomPaid?: number;
   artifactsCaptured: ArtifactId[];
   lootedResources?: PartialResourceBundle;
+  lootedCreatures?: ArmySlot;
 }
 
 export interface CombatState {
@@ -1442,6 +1443,9 @@ export type MusicMood =
   | 'menu'
   | 'adventure_castle'
   | 'adventure_necropolis'
+  | 'adventure_rampart'
+  | 'adventure_tower'
+  | 'adventure_inferno'
   | 'town_castle'
   | 'town_necropolis'
   | 'town_rampart'

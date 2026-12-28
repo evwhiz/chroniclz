@@ -921,6 +921,143 @@ export class InstrumentRack {
     }
   }
 
+  public playOrchestralOboe(
+    startTime: number,
+    midi: number,
+    duration: number,
+    velocity: number,
+    pan = 0.08,
+    prevMidi?: number
+  ): void {
+    if (!this.canPlay('lead')) return;
+
+    const freq = midiToFreq(midi);
+    const dur = Math.max(0.14, duration);
+    const useLegato =
+      prevMidi !== undefined && Math.abs(prevMidi - midi) > 0 && Math.abs(prevMidi - midi) <= 7;
+
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'triangle';
+    setDetune(osc2, 3, startTime);
+
+    if (useLegato) {
+      const pFreq = midiToFreq(prevMidi);
+      osc1.frequency.setValueAtTime(pFreq, startTime);
+      osc2.frequency.setValueAtTime(pFreq, startTime);
+      expRamp(osc1.frequency, freq, startTime + Math.min(0.04, dur * 0.2));
+      expRamp(osc2.frequency, freq, startTime + Math.min(0.04, dur * 0.2));
+    } else {
+      osc1.frequency.setValueAtTime(freq, startTime);
+      osc2.frequency.setValueAtTime(freq, startTime);
+    }
+
+    // Double-reed nasal formant peak (~1100-1400 Hz)
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(clamp(freq * 1.9, 900, 1750), startTime);
+    bp.Q.setValueAtTime(2.0, startTime);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(clamp(freq * 4.2, 1600, 3800), startTime);
+    lp.Q.setValueAtTime(0.8, startTime);
+
+    const g1 = this.ctx.createGain();
+    g1.gain.value = 0.55;
+    const g2 = this.ctx.createGain();
+    g2.gain.value = 0.35;
+    const mix = this.ctx.createGain();
+
+    const env = this.ctx.createGain();
+    const atk = Math.min(useLegato ? 0.032 : 0.048, dur * 0.28);
+    const hold = Math.max(0, dur * 0.52);
+    const rel = Math.max(0.04, dur - atk - hold);
+    const endTime = applyClickFreeEnvelope(env.gain, startTime, atk, velocity, hold, rel);
+    const stopAt = endTime + 0.04;
+
+    osc1.connect(g1);
+    osc2.connect(g2);
+    g1.connect(bp);
+    g2.connect(lp);
+    bp.connect(mix);
+    lp.connect(mix);
+    mix.connect(env);
+
+    const cleanup: AudioNode[] = [osc1, osc2, g1, g2, bp, lp, mix, env];
+    cleanup.push(...this.route(env, pan, 0.52, 0.16));
+
+    osc1.start(startTime);
+    osc2.start(startTime);
+    osc1.stop(stopAt);
+    osc2.stop(stopAt);
+    this.trackVoice(osc1, cleanup, stopAt - startTime);
+  }
+
+  public playOrchestralChoir(
+    startTime: number,
+    voicing: readonly number[],
+    duration: number,
+    velocity: number
+  ): void {
+    if (!this.canPlay('harmony')) return;
+    const notes = this.mobile ? voicing.slice(0, 2) : voicing.slice(0, 4);
+    const dur = Math.max(0.4, duration);
+
+    const mix = this.ctx.createGain();
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(680, startTime); // "Ah/Oh" vowel formant 1
+    f1.Q.setValueAtTime(1.4, startTime);
+
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'lowpass';
+    f2.frequency.setValueAtTime(1450, startTime);
+    f2.Q.setValueAtTime(0.7, startTime);
+
+    const env = this.ctx.createGain();
+    const atk = Math.min(0.42, dur * 0.34);
+    const hold = Math.max(0.05, dur * 0.36);
+    const rel = Math.max(0.18, dur - atk - hold);
+    const perNote = velocity / Math.max(1, notes.length * 0.72);
+    const endTime = applyClickFreeEnvelope(env.gain, startTime, atk, perNote, hold, rel);
+    const stopAt = endTime + 0.08;
+
+    const cleanup: AudioNode[] = [mix, f1, f2, env];
+    let leadOsc: OscillatorNode | null = null;
+
+    notes.forEach((midi, idx) => {
+      const freq = midiToFreq(midi);
+      const oA = this.ctx.createOscillator();
+      oA.type = 'sawtooth';
+      oA.frequency.setValueAtTime(freq, startTime);
+      setDetune(oA, idx % 2 === 0 ? -7 : 7, startTime);
+      oA.connect(mix);
+      oA.start(startTime);
+      oA.stop(stopAt);
+      cleanup.push(oA);
+      if (!leadOsc) leadOsc = oA;
+    });
+
+    mix.connect(f1);
+    mix.connect(f2);
+    const f1g = this.ctx.createGain();
+    f1g.gain.value = 0.6;
+    const f2g = this.ctx.createGain();
+    f2g.gain.value = 0.4;
+    f1.connect(f1g);
+    f2.connect(f2g);
+    f1g.connect(env);
+    f2g.connect(env);
+    cleanup.push(f1g, f2g);
+    cleanup.push(...this.route(env, 0, 0.72, 0.14));
+
+    if (leadOsc) {
+      this.trackVoice(leadOsc, cleanup, stopAt - startTime);
+    }
+  }
+
   // --- Warm Musical Percussion (click-free envelopes + node cleanup) ---
 
   public playPercussion(

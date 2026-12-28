@@ -1064,40 +1064,18 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
         nt.obstacleKind = undefined;
         placed++;
       }
-    } else if (
-      (obj.type === 'mine' || obj.type === 'resource_pile') &&
-      obj.data.resourceType === 'wood'
-    ) {
-      let placed = 0;
-      for (const [dx, dy] of ringOffsets) {
-        if (placed >= 2) break;
-        const nx = obj.coord.x + dx;
-        const ny = obj.coord.y + dy;
-        if (!isSafeDecorTile(layer, nx, ny)) continue;
-        const nt = tiles[ny][nx];
-        nt.passable = false;
-        nt.obstacleKind = 'forest';
-        placed++;
-      }
-    } else if (
-      (obj.type === 'mine' || obj.type === 'resource_pile') &&
-      obj.data.resourceType === 'ore'
-    ) {
-      let placed = 0;
-      for (const [dx, dy] of ringOffsets) {
-        if (placed >= 2) break;
-        const nx = obj.coord.x + dx;
-        const ny = obj.coord.y + dy;
-        if (!isSafeDecorTile(layer, nx, ny)) continue;
-        const nt = tiles[ny][nx];
-        nt.passable = false;
-        nt.obstacleKind = 'mountain';
-        placed++;
-      }
     }
   }
 
-  // 2. Prune orphaned 1-tile road stubs (0 road neighbors and no town/mine on tile)
+  // 2. Prune orphaned 1-tile road stubs (0 cardinal road neighbors)
+  // Roads connect cardinally (N/E/S/W), so a tile with 0 cardinal road neighbors
+  // is an isolated stub that would otherwise appear as a stray dot on open ground.
+  const cardinalOffsets: Array<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
   const layerCount = hasUnderground ? 2 : 1;
   for (let l = 0; l < layerCount; l++) {
     const tiles = map.layers[l];
@@ -1105,22 +1083,44 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
       for (let x = 0; x < width; x++) {
         const tile = tiles[y][x];
         if (tile.road === 'none') continue;
-        if (tile.objectId) {
-          const o = map.objects[tile.objectId];
-          if (o && (o.type === 'town' || o.type === 'mine')) continue;
-        }
         let roadNeighbors = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (dx === 0 && dy === 0) continue;
-            const nt = tiles[y + dy]?.[x + dx];
-            if (nt && nt.road !== 'none') roadNeighbors++;
-          }
+        for (const [dx, dy] of cardinalOffsets) {
+          const nt = tiles[y + dy]?.[x + dx];
+          if (nt && nt.road !== 'none') roadNeighbors++;
         }
         if (roadNeighbors === 0) {
           tile.road = 'none';
         }
       }
+    }
+  }
+
+  // 3. Prune isolated 1-tile obstacle speckles (single stray shrubs/trees/spikes
+  // with 0 neighboring obstacle tiles) so forests and mountains read as cohesive clusters.
+  for (let l = 0; l < layerCount; l++) {
+    const tiles = map.layers[l];
+    const toClear: Array<[number, number]> = [];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const tile = tiles[y][x];
+        if (tile.obstacleKind !== 'forest' && tile.obstacleKind !== 'mountain') continue;
+        let obsNeighbors = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nt = tiles[y + dy]?.[x + dx];
+            if (nt && nt.obstacleKind) obsNeighbors++;
+          }
+        }
+        if (obsNeighbors === 0) {
+          toClear.push([x, y]);
+        }
+      }
+    }
+    for (const [x, y] of toClear) {
+      const tile = tiles[y][x];
+      tile.obstacleKind = undefined;
+      tile.passable = true;
     }
   }
 }

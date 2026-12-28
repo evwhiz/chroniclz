@@ -198,34 +198,42 @@ class MoodChannel {
 
     this.dryInput.connect(this.lowShelf);
 
-    if (!mobile) {
+    const useAnalogChain = !mobile && (score.wobbleDepthSec > 0.00001 || score.vinylGain > 0);
+    if (useAnalogChain) {
       this.tapeSaturator = ctx.createWaveShaper();
       this.tapeSaturator.curve = buffers.tapeCurve;
       this.tapeSaturator.oversample = 'none';
       this.lowShelf.connect(this.tapeSaturator);
       this.tapeSaturator.connect(this.silkFilter);
 
-      this.wobbleDelay = ctx.createDelay(0.1);
-      this.wobbleDelay.delayTime.setValueAtTime(0.008, now);
+      if (score.wobbleDepthSec > 0.00001) {
+        this.wobbleDelay = ctx.createDelay(0.1);
+        this.wobbleDelay.delayTime.setValueAtTime(0.008, now);
 
-      this.wobbleLfo = ctx.createOscillator();
-      this.wobbleLfo.type = 'sine';
-      this.wobbleLfo.frequency.setValueAtTime(score.wobbleRateHz, now);
+        this.wobbleLfo = ctx.createOscillator();
+        this.wobbleLfo.type = 'sine';
+        this.wobbleLfo.frequency.setValueAtTime(score.wobbleRateHz, now);
 
-      this.wobbleLfoGain = ctx.createGain();
-      this.wobbleLfoGain.gain.setValueAtTime(
-        Math.min(score.wobbleDepthSec, 0.00045),
-        now
-      );
+        this.wobbleLfoGain = ctx.createGain();
+        this.wobbleLfoGain.gain.setValueAtTime(
+          Math.min(score.wobbleDepthSec, 0.00045),
+          now
+        );
 
-      this.wobbleLfo.connect(this.wobbleLfoGain);
-      this.wobbleLfoGain.connect(this.wobbleDelay.delayTime);
-      this.wobbleLfo.start(now);
+        this.wobbleLfo.connect(this.wobbleLfoGain);
+        this.wobbleLfoGain.connect(this.wobbleDelay.delayTime);
+        this.wobbleLfo.start(now);
 
-      this.silkFilter.connect(this.wobbleDelay);
-      this.wobbleDelay.connect(this.channelGain);
+        this.silkFilter.connect(this.wobbleDelay);
+        this.wobbleDelay.connect(this.channelGain);
+      } else {
+        this.wobbleDelay = null;
+        this.wobbleLfo = null;
+        this.wobbleLfoGain = null;
+        this.silkFilter.connect(this.channelGain);
+      }
     } else {
-      // Bypass oversampled waveshaper & continuously modulated delay on mobile to eliminate CPU pops
+      // Pure orchestral signal path (no tape saturation / wobble pitch drift)
       this.tapeSaturator = null;
       this.wobbleDelay = null;
       this.wobbleLfo = null;
@@ -530,6 +538,43 @@ class MoodChannel {
           true
         );
         break;
+      case 'choir':
+        this.instruments.playOrchestralChoir(
+          t,
+          bar.voicing.slice(0, 4),
+          barDur * 1.16,
+          0.11 * intensity
+        );
+        break;
+      case 'choir_strings':
+        this.instruments.playOrchestralChoir(
+          t,
+          bar.voicing.slice(0, 3),
+          barDur * 1.16,
+          0.082 * intensity
+        );
+        this.instruments.playChamberStrings(
+          t,
+          bar.voicing.slice(1, 4),
+          barDur * 1.14,
+          0.074 * intensity,
+          false
+        );
+        break;
+      case 'organ_choir':
+        this.instruments.playCathedralOrgan(
+          t,
+          bar.voicing.slice(0, 3),
+          barDur * 1.14,
+          0.078 * intensity
+        );
+        this.instruments.playOrchestralChoir(
+          t,
+          bar.voicing.slice(1, 4),
+          barDur * 1.16,
+          0.075 * intensity
+        );
+        break;
       case 'none':
         break;
     }
@@ -805,6 +850,10 @@ class MoodChannel {
           0.16,
           prevMidi
         );
+        break;
+
+      case 'oboe':
+        this.instruments.playOrchestralOboe(t, midi, dur * 1.04, vel * 0.16, 0.08, prevMidi);
         break;
 
       case 'none':

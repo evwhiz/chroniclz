@@ -48,6 +48,7 @@ interface ActiveAssetManifest {
   heroPortraits: ManifestCollection;
   creaturePortraits: ManifestCollection;
   creatureSprites: ManifestCollection;
+  heroBattleSprites?: ManifestCollection;
   terrainTextures: ManifestCollection;
   mapObjects: ManifestCollection;
   townPanoramas?: ManifestCollection;
@@ -648,9 +649,10 @@ function renderTerrainTile(
 function renderShorelineTile(landMask: number): HTMLCanvasElement {
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
-  if ((landMask & 0x0f) === 0) return canvas;
+  const m = landMask & 0xff;
+  if (m === 0) return canvas;
 
-  const drawEdge = (side: 'n' | 'e' | 's' | 'w') => {
+  const drawSoftShelfEdge = (side: 'n' | 'e' | 's' | 'w') => {
     ctx.save();
     if (side === 'e') {
       ctx.translate(S, 0);
@@ -663,47 +665,91 @@ function renderShorelineTile(landMask: number): HTMLCanvasElement {
       ctx.rotate(-Math.PI / 2);
     }
 
-    // Shallow turquoise surf shelf
-    const shelf = ctx.createLinearGradient(0, 0, 0, 18);
-    shelf.addColorStop(0, 'rgba(148, 126, 86, 0.85)');
-    shelf.addColorStop(0.38, 'rgba(196, 176, 128, 0.55)');
-    shelf.addColorStop(0.62, 'rgba(186, 230, 253, 0.65)');
-    shelf.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    // Smooth wet-sand -> warm shallows -> aqua -> deep water (zero harsh black boxes!)
+    const shelf = ctx.createLinearGradient(0, -1, 0, 26);
+    shelf.addColorStop(0, 'rgba(164, 140, 100, 0.58)');
+    shelf.addColorStop(0.24, 'rgba(148, 134, 100, 0.42)');
+    shelf.addColorStop(0.46, 'rgba(92, 166, 178, 0.30)');
+    shelf.addColorStop(0.72, 'rgba(176, 224, 238, 0.14)');
+    shelf.addColorStop(1, 'rgba(43, 109, 127, 0)');
     ctx.fillStyle = shelf;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(S, 0);
-    ctx.lineTo(S, 13);
-    ctx.quadraticCurveTo(S * 0.75, 18, S * 0.5, 13);
-    ctx.quadraticCurveTo(S * 0.25, 9, 0, 14);
+    ctx.moveTo(0, -1);
+    ctx.lineTo(S, -1);
+    ctx.lineTo(S, 22);
+    ctx.bezierCurveTo(S * 0.72, 27, S * 0.52, 18, S * 0.28, 25);
+    ctx.bezierCurveTo(S * 0.14, 28, S * 0.05, 22, 0, 22);
     ctx.closePath();
     ctx.fill();
 
-    // Crisp dark ink shore contour
-    ctx.strokeStyle = 'rgba(20, 22, 30, 0.55)';
-    ctx.lineWidth = 1.6;
+    // Soft diffused lacy surf crest (endpoints match cleanly across adjacent tiles)
+    ctx.strokeStyle = 'rgba(232, 248, 255, 0.26)';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(0, 6);
-    ctx.quadraticCurveTo(S * 0.25, 3, S * 0.5, 6);
-    ctx.quadraticCurveTo(S * 0.75, 9, S, 5.5);
-    ctx.stroke();
-
-    // Frothy white animated foam crest
-    ctx.strokeStyle = 'rgba(232, 248, 255, 0.78)';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(2, 10.5);
-    ctx.quadraticCurveTo(S * 0.25, 7.5, S * 0.5, 10.5);
-    ctx.quadraticCurveTo(S * 0.75, 13.5, S - 2, 10);
+    ctx.moveTo(0, 10.5);
+    ctx.bezierCurveTo(S * 0.28, 7.5, S * 0.62, 13.5, S, 10.5);
     ctx.stroke();
 
     ctx.restore();
   };
 
-  if (landMask & 1) drawEdge('n');
-  if (landMask & 2) drawEdge('e');
-  if (landMask & 4) drawEdge('s');
-  if (landMask & 8) drawEdge('w');
+  const drawConcaveCorner = (cx: number, cy: number, startAngle: number, endAngle: number) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, S, S);
+    ctx.clip();
+
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 34);
+    g.addColorStop(0, 'rgba(164, 140, 100, 0.58)');
+    g.addColorStop(0.32, 'rgba(142, 136, 102, 0.40)');
+    g.addColorStop(0.60, 'rgba(92, 166, 178, 0.24)');
+    g.addColorStop(0.84, 'rgba(176, 224, 238, 0.10)');
+    g.addColorStop(1, 'rgba(43, 109, 127, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 34, startAngle, endAngle);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(232, 248, 255, 0.26)';
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 15.5, startAngle, endAngle);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawSoftCorner = (cx: number, cy: number) => {
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 28);
+    g.addColorStop(0, 'rgba(164, 140, 100, 0.55)');
+    g.addColorStop(0.32, 'rgba(122, 142, 126, 0.34)');
+    g.addColorStop(0.62, 'rgba(128, 198, 212, 0.16)');
+    g.addColorStop(1, 'rgba(43, 109, 127, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  if (m & 1) drawSoftShelfEdge('n');
+  if (m & 2) drawSoftShelfEdge('e');
+  if (m & 4) drawSoftShelfEdge('s');
+  if (m & 8) drawSoftShelfEdge('w');
+
+  // Smooth concave inner bay rounding where two adjacent cardinal land edges meet
+  if ((m & 1) && (m & 2)) drawConcaveCorner(S, 0, Math.PI * 0.5, Math.PI);
+  if ((m & 2) && (m & 4)) drawConcaveCorner(S, S, Math.PI, Math.PI * 1.5);
+  if ((m & 4) && (m & 8)) drawConcaveCorner(0, S, -Math.PI * 0.5, 0);
+  if ((m & 8) && (m & 1)) drawConcaveCorner(0, 0, 0, Math.PI * 0.5);
+
+  // Soft outer diagonal corner rounding (NE=16, SE=32, SW=64, NW=128)
+  if ((m & 16) && !(m & 1) && !(m & 2)) drawSoftCorner(S, 0);
+  if ((m & 32) && !(m & 4) && !(m & 2)) drawSoftCorner(S, S);
+  if ((m & 64) && !(m & 4) && !(m & 8)) drawSoftCorner(0, S);
+  if ((m & 128) && !(m & 1) && !(m & 8)) drawSoftCorner(0, 0);
 
   return canvas;
 }
@@ -4012,7 +4058,7 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   if (state === 'explored') {
-    ctx.fillStyle = 'rgba(7, 10, 18, 0.5)';
+    ctx.fillStyle = 'rgba(9, 13, 24, 0.44)';
     ctx.fillRect(0, 0, S, S);
     return canvas;
   }
@@ -4020,13 +4066,13 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
   ctx.fillStyle = '#060810';
   ctx.fillRect(0, 0, S, S);
 
-  const rng = makeRng(hashString(`fog_v2_${edgeMask}`));
-  for (let i = 0; i < 4; i++) {
+  const rng = makeRng(hashString(`fog_v3_${edgeMask}`));
+  for (let i = 0; i < 5; i++) {
     const cx = 10 + rng() * 44;
     const cy = 10 + rng() * 44;
-    const r = 16 + rng() * 14;
+    const r = 18 + rng() * 14;
     const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-    g.addColorStop(0, 'rgba(24, 30, 50, 0.55)');
+    g.addColorStop(0, 'rgba(22, 29, 48, 0.42)');
     g.addColorStop(1, 'rgba(6, 8, 16, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -4034,35 +4080,61 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
     ctx.fill();
   }
 
-  ctx.fillStyle = 'rgba(32, 42, 68, 0.45)';
-  if (edgeMask & 1) {
-    for (let x = 8; x < S; x += 16) {
+  const drawMistBorder = (side: 'n' | 'e' | 's' | 'w') => {
+    ctx.save();
+    if (side === 'e') {
+      ctx.translate(S, 0);
+      ctx.rotate(Math.PI / 2);
+    } else if (side === 's') {
+      ctx.translate(S, S);
+      ctx.rotate(Math.PI);
+    } else if (side === 'w') {
+      ctx.translate(0, S);
+      ctx.rotate(-Math.PI / 2);
+    }
+
+    const wash = ctx.createLinearGradient(0, 0, 0, 22);
+    wash.addColorStop(0, 'rgba(38, 50, 78, 0.52)');
+    wash.addColorStop(0.45, 'rgba(24, 33, 56, 0.24)');
+    wash.addColorStop(1, 'rgba(12, 16, 30, 0)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, S, 22);
+
+    for (let i = 0; i < 5; i++) {
+      const mx = 6 + i * 13;
+      const my = 2 + rng() * 5;
+      const mr = 12 + rng() * 6;
+      const puff = ctx.createRadialGradient(mx, my, 1, mx, my, mr);
+      puff.addColorStop(0, 'rgba(48, 62, 94, 0.32)');
+      puff.addColorStop(1, 'rgba(20, 28, 48, 0)');
+      ctx.fillStyle = puff;
       ctx.beginPath();
-      ctx.arc(x, 4, 11, 0, Math.PI * 2);
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
       ctx.fill();
     }
-  }
-  if (edgeMask & 4) {
-    for (let x = 8; x < S; x += 16) {
-      ctx.beginPath();
-      ctx.arc(x, S - 4, 11, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  if (edgeMask & 8) {
-    for (let y = 8; y < S; y += 16) {
-      ctx.beginPath();
-      ctx.arc(4, y, 11, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  if (edgeMask & 2) {
-    for (let y = 8; y < S; y += 16) {
-      ctx.beginPath();
-      ctx.arc(S - 4, y, 11, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+
+    ctx.restore();
+  };
+
+  const drawCornerMistBloom = (cx: number, cy: number) => {
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 22);
+    g.addColorStop(0, 'rgba(44, 58, 88, 0.30)');
+    g.addColorStop(1, 'rgba(12, 16, 30, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  if (edgeMask & 1) drawMistBorder('n');
+  if (edgeMask & 2) drawMistBorder('e');
+  if (edgeMask & 4) drawMistBorder('s');
+  if (edgeMask & 8) drawMistBorder('w');
+
+  if ((edgeMask & 1) && (edgeMask & 2)) drawCornerMistBloom(S, 0);
+  if ((edgeMask & 2) && (edgeMask & 4)) drawCornerMistBloom(S, S);
+  if ((edgeMask & 4) && (edgeMask & 8)) drawCornerMistBloom(0, S);
+  if ((edgeMask & 8) && (edgeMask & 1)) drawCornerMistBloom(0, 0);
 
   return canvas;
 }
@@ -4076,17 +4148,17 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
 // -----------------------------------------------------------------------------
 
 const BIOME_PALETTE: Record<string, [string, string, string]> = {
-  grass: ['#396c35', '#4b8340', '#295027'],
-  dirt: ['#6c4f37', '#826043', '#513926'],
-  cursed: ['#222a2c', '#2f3a3b', '#151b1e'],
-  sand: ['#c6a468', '#d9b97e', '#a4834b'],
-  snow: ['#cfe0f0', '#e6f1fa', '#a6bed6'],
-  swamp: ['#283b2e', '#364f3c', '#1b2920'],
-  rough: ['#685b4b', '#7d6e5a', '#4d4337'],
-  lava: ['#311c1f', '#422325', '#1d1013'],
-  subterranean: ['#232030', '#312c42', '#171421'],
-  water: ['#123f66', '#1a5687', '#0b2b47'],
-  rock: ['#212129', '#2f2f3b', '#131319'],
+  grass: ['#6d6d1b', '#838328', '#4f4f12'],
+  dirt: ['#805a34', '#986e44', '#5f4022'],
+  cursed: ['#35382b', '#474b3a', '#23251c'],
+  sand: ['#da9a46', '#e8af60', '#b57b2e'],
+  snow: ['#e5e6df', '#f1f2ec', '#c3c8c2'],
+  swamp: ['#454420', '#58572c', '#2e2d14'],
+  rough: ['#ab8058', '#be9369', '#836140'],
+  lava: ['#342e29', '#4a3d33', '#1e1915'],
+  subterranean: ['#6d6557', '#807767', '#4e483d'],
+  water: ['#2b6d7f', '#38859a', '#1b4a58'],
+  rock: ['#352f27', '#484035', '#211d18'],
 };
 
 /**
@@ -4212,76 +4284,139 @@ function renderWaterShimmerOverlay(frame: number): HTMLCanvasElement {
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   const phase = (frame / 6) * Math.PI * 2;
-  for (let row = 0; row < 3; row++) {
-    const y = 11 + row * 19 + Math.sin(phase + row * 1.4) * 2.4;
-    const shift = Math.cos(phase + row) * 5;
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.24)';
-    ctx.lineWidth = 1.4;
+
+  // Soft translucent caustic sheen (no repeating horizontal line grid!)
+  const cx = 32 + Math.cos(phase) * 9;
+  const cy = 32 + Math.sin(phase) * 6;
+  const sheen = ctx.createRadialGradient(cx, cy, 2, cx, cy, 26);
+  sheen.addColorStop(0, 'rgba(186, 232, 245, 0.11)');
+  sheen.addColorStop(0.55, 'rgba(120, 200, 218, 0.05)');
+  sheen.addColorStop(1, 'rgba(43, 109, 127, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, S, S);
+
+  // Delicate staggered sunlit glints
+  for (let i = 0; i < 3; i++) {
+    const sx = ((11 + i * 21 + frame * 5) % 52) + 6;
+    const sy = ((13 + i * 19 + Math.round(Math.sin(phase + i) * 4)) % 48) + 8;
+    const alpha = 0.08 + 0.20 * Math.abs(Math.sin(phase + i * 1.9));
+    ctx.fillStyle = `rgba(232, 248, 255, ${alpha.toFixed(2)})`;
     ctx.beginPath();
-    ctx.moveTo(4 + shift, y);
-    ctx.quadraticCurveTo(18 + shift, y - 3.2, 32 + shift, y);
-    ctx.quadraticCurveTo(46 + shift, y + 3.2, 60 + shift, y);
-    ctx.stroke();
-  }
-  for (let i = 0; i < 4; i++) {
-    const sx = ((9 + i * 15 + frame * 7) % 56) + 4;
-    const sy = ((10 + i * 16) % 52) + 6;
-    const alpha = 0.16 + 0.34 * Math.abs(Math.sin(phase + i * 1.1));
-    ctx.fillStyle = `rgba(224, 246, 255, ${alpha.toFixed(2)})`;
-    ctx.beginPath();
-    ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy, 2.2, 0.9, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   return canvas;
 }
 
 /**
- * Feathered organic brushstroke biome-edge transition so neighboring terrains
- * (e.g. Grass <-> Cursed/Dirt/Sand/Swamp) blend without sharp square edges.
+ * Wide soft organic biome-edge and diagonal corner transition so neighboring
+ * terrains (e.g. Sand <-> Cursed/Grass/Dirt) melt together with zero square seams.
  */
 function renderBiomeEdgeBlend(
   neighborTerrainKey: string,
-  side: 'n' | 'e' | 's' | 'w',
+  side: 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw',
+  neighborImg?: HTMLImageElement | null,
 ): HTMLCanvasElement {
   const S = 64;
   const { canvas, ctx } = createHiDpiCanvas(S, S, 2);
   const [c1, c2] = BIOME_PALETTE[neighborTerrainKey] ?? BIOME_PALETTE.grass;
 
-  ctx.save();
-  if (side === 'e') {
-    ctx.translate(S, 0);
-    ctx.rotate(Math.PI / 2);
-  } else if (side === 's') {
-    ctx.translate(S, S);
-    ctx.rotate(Math.PI);
-  } else if (side === 'w') {
-    ctx.translate(0, S);
-    ctx.rotate(-Math.PI / 2);
+  // Step A: fill with real neighbor terrain texture pattern (or fallback gradient before load)
+  let filledPattern = false;
+  if (neighborImg) {
+    const pat = ctx.createPattern(neighborImg, 'repeat');
+    if (pat) {
+      const offsetHash = hashString(`splat_${neighborTerrainKey}_${side}`);
+      const ox = offsetHash % 64;
+      const oy = (offsetHash >>> 8) % 64;
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.fillStyle = pat;
+      ctx.fillRect(-ox, -oy, S, S);
+      ctx.restore();
+      filledPattern = true;
+    }
+  }
+  if (!filledPattern) {
+    const fallbackGrad = ctx.createLinearGradient(0, 0, S, S);
+    fallbackGrad.addColorStop(0, c1);
+    fallbackGrad.addColorStop(1, c2);
+    ctx.fillStyle = fallbackGrad;
+    ctx.fillRect(0, 0, S, S);
   }
 
-  const grad = ctx.createLinearGradient(0, 0, 0, 18);
-  grad.addColorStop(0, `${c1}dd`);
-  grad.addColorStop(0.55, `${c2}66`);
-  grad.addColorStop(1, `${c1}00`);
-  ctx.fillStyle = grad;
+  // Step B: apply soft organic alpha mask (seamless across tile borders via wrapped periodic feather dabs)
+  const { canvas: maskCanvas, ctx: maskCtx } = createHiDpiCanvas(S, S, 2);
 
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(S, 0);
-  ctx.lineTo(S, 11);
-  ctx.bezierCurveTo(S * 0.78, 17, S * 0.62, 7, S * 0.48, 14);
-  ctx.bezierCurveTo(S * 0.32, 19, S * 0.16, 8, 0, 13);
-  ctx.closePath();
-  ctx.fill();
+  if (side === 'ne' || side === 'se' || side === 'sw' || side === 'nw') {
+    const cx = side === 'ne' || side === 'se' ? S : 0;
+    const cy = side === 'sw' || side === 'se' ? S : 0;
+    const rg = maskCtx.createRadialGradient(cx, cy, 1, cx, cy, 32);
+    rg.addColorStop(0, 'rgba(0,0,0,0.88)');
+    rg.addColorStop(0.42, 'rgba(0,0,0,0.48)');
+    rg.addColorStop(0.76, 'rgba(0,0,0,0.14)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    maskCtx.fillStyle = rg;
+    maskCtx.fillRect(0, 0, S, S);
+  } else {
+    maskCtx.save();
+    if (side === 'e') {
+      maskCtx.translate(S, 0);
+      maskCtx.rotate(Math.PI / 2);
+    } else if (side === 's') {
+      maskCtx.translate(S, S);
+      maskCtx.rotate(Math.PI);
+    } else if (side === 'w') {
+      maskCtx.translate(0, S);
+      maskCtx.rotate(-Math.PI / 2);
+    }
 
-  ctx.restore();
+    const baseGrad = maskCtx.createLinearGradient(0, -1, 0, 20);
+    baseGrad.addColorStop(0, 'rgba(0,0,0,0.92)');
+    baseGrad.addColorStop(0.38, 'rgba(0,0,0,0.52)');
+    baseGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    maskCtx.fillStyle = baseGrad;
+    maskCtx.fillRect(0, -1, S, 21);
+
+    const waveHash = hashString(`edge_wave_${neighborTerrainKey}`);
+    const p1 = ((waveHash & 0xffff) / 65536) * Math.PI * 2;
+    const p2 = (((waveHash >>> 16) & 0xffff) / 65536) * Math.PI * 2;
+
+    const drawFeatherDab = (dx: number, dy: number, dr: number) => {
+      const dg = maskCtx.createRadialGradient(dx, dy, 0.5, dx, dy, dr);
+      dg.addColorStop(0, 'rgba(0,0,0,0.46)');
+      dg.addColorStop(0.55, 'rgba(0,0,0,0.18)');
+      dg.addColorStop(1, 'rgba(0,0,0,0)');
+      maskCtx.fillStyle = dg;
+      maskCtx.beginPath();
+      maskCtx.arc(dx, dy, dr, 0, Math.PI * 2);
+      maskCtx.fill();
+    };
+
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const px = t * S;
+      const py = 11 + 4.2 * Math.sin(t * Math.PI * 2 + p1) + 2.2 * Math.sin(t * Math.PI * 4 + p2);
+      const pr = 10.5 + 2.5 * Math.cos(t * Math.PI * 2 + p2);
+      drawFeatherDab(px, py, pr);
+      if (px - pr < 0) drawFeatherDab(px + S, py, pr);
+      if (px + pr > S) drawFeatherDab(px - S, py, pr);
+    }
+
+    maskCtx.restore();
+  }
+
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(maskCanvas, 0, 0, S, S);
+  ctx.globalCompositeOperation = 'source-over';
   return canvas;
 }
 
 /**
- * Organic feathered dirt paths & weathered cobblestone trails (replaces brown
- * capsule roads and isolated circular disks completely!). Uses loaded painted
- * road pattern when available and softly feathers isolated tiles & endpoints.
+ * Organic feathered dirt paths & weathered cobblestone trails.
+ * Uses smooth curved splines across turns/junctions, unified road width so
+ * dirt/cobblestone junctions align cleanly, a soft layered alpha mask so edges
+ * melt naturally into the terrain, and tapered feathered dead-ends.
  */
 function renderOrganicRoadTile(
   road: RoadType,
@@ -4298,150 +4433,171 @@ function renderOrganicRoadTile(
   const hasS = (mask & 4) !== 0;
   const hasW = (mask & 8) !== 0;
   const neighborCount = (hasN ? 1 : 0) + (hasE ? 1 : 0) + (hasS ? 1 : 0) + (hasW ? 1 : 0);
-  const rng = makeRng(hashString(`org_road_v3_${road}_${mask}`));
+
+  // Never render isolated 0-neighbor floating puddles on open terrain
+  if (neighborCount === 0) return canvas;
+
+  const rng = makeRng(hashString(`org_road_v4_${road}_${mask}`));
   const isCobble = road === 'cobblestone';
-  const baseWidth = isCobble ? 20 : road === 'gravel' ? 18 : 17;
+  // Unified road width across dirt, gravel, and cobblestone so mixed junctions flow seamlessly
+  const baseWidth = 22;
 
   let strokeFill: string | CanvasPattern = isCobble
-    ? '#87909e'
+    ? '#785f38'
     : road === 'gravel'
-      ? '#8a8478'
-      : '#8f7252';
+      ? '#7d776a'
+      : '#835a2b';
   if (patternImg) {
     const pat = ctx.createPattern(patternImg, 'repeat');
     if (pat) strokeFill = pat;
   }
 
-  // Isolated single road tile (mask === 0): render a softly feathered irregular
-  // earthen/cobbled stepping patch — NEVER a hard circular gray disk!
-  if (neighborCount === 0) {
-    ctx.save();
-    ctx.fillStyle = strokeFill;
-    ctx.beginPath();
-    ctx.moveTo(C - 13, C - 4);
-    ctx.quadraticCurveTo(C - 6, C - 14, C + 5, C - 11);
-    ctx.quadraticCurveTo(C + 15, C - 5, C + 12, C + 6);
-    ctx.quadraticCurveTo(C + 4, C + 14, C - 8, C + 10);
-    ctx.quadraticCurveTo(C - 16, C + 4, C - 13, C - 4);
-    ctx.closePath();
-    ctx.fill();
+  // Subtle deterministic organic sway for straight segments (kept small so tile edges match cleanly)
+  const sway = (rng() - 0.5) * 3.2;
 
-    // Soft radial feather fade so edges melt smoothly into surrounding grass/earth
-    ctx.globalCompositeOperation = 'destination-in';
-    const maskGrad = ctx.createRadialGradient(C, C, 4, C, C, 20);
-    maskGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
-    maskGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.45)');
-    maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = maskGrad;
-    ctx.fillRect(0, 0, S, S);
-    ctx.restore();
+  // Trace smooth flowing road geometry on any target 2D context.
+  // Connected edges extend 10px past tile boundaries so adjacent tiles fuse with zero pinching.
+  const traceFlowingRoad = (targetCtx: CanvasRenderingContext2D) => {
+    targetCtx.beginPath();
+    if (neighborCount === 1) {
+      // Single dead-end: gently approach center from the connected edge
+      if (hasN) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C + sway * 0.4, C * 0.45, C, C + 2);
+      } else if (hasE) {
+        targetCtx.moveTo(S + 10, C);
+        targetCtx.quadraticCurveTo(C + C * 0.55, C + sway * 0.4, C - 2, C);
+      } else if (hasS) {
+        targetCtx.moveTo(C, S + 10);
+        targetCtx.quadraticCurveTo(C + sway * 0.4, C + C * 0.55, C, C - 2);
+      } else if (hasW) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C * 0.45, C + sway * 0.4, C + 2, C);
+      }
+      return;
+    }
 
-    // A few delicate scattered pebbles so it reads as a natural trail marker
-    for (let i = 0; i < 6; i++) {
-      const ang = (Math.PI * 2 * i) / 6 + rng() * 0.5;
-      const dist = 4 + rng() * 10;
-      ctx.fillStyle = isCobble ? 'rgba(186, 196, 212, 0.32)' : 'rgba(138, 108, 76, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(
-        C + Math.cos(ang) * dist,
-        C + Math.sin(ang) * dist,
-        2.2 + rng() * 1.4,
-        1.4 + rng() * 1.0,
-        rng() * Math.PI,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
+    if (neighborCount === 2) {
+      // Straight through-road with subtle organic undulation
+      if (hasN && hasS) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C + sway, C, C, S + 10);
+        return;
+      }
+      if (hasE && hasW) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C, C + sway, S + 10, C);
+        return;
+      }
+      // Smooth curved 90-degree bend (no sharp L-corner!)
+      if (hasN && hasE) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C, C, S + 10, C);
+      } else if (hasE && hasS) {
+        targetCtx.moveTo(S + 10, C);
+        targetCtx.quadraticCurveTo(C, C, C, S + 10);
+      } else if (hasS && hasW) {
+        targetCtx.moveTo(C, S + 10);
+        targetCtx.quadraticCurveTo(C, C, -10, C);
+      } else if (hasW && hasN) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C, C, C, -10);
+      }
+      return;
     }
-    return canvas;
-  }
 
-  // Build organic irregular spline stroke helper for connected road segments
-  // Extend 8px beyond connected tile edges so round caps never pinch at tile seams!
-  const traceOrganicRoad = (jitterAmp: number) => {
-    ctx.beginPath();
-    const j = () => (rng() - 0.5) * jitterAmp;
-    if (hasN) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C * 0.5, C, -8);
+    // 3-way or 4-way junction: smooth curved fillets between adjacent edges + straight spans
+    if (hasN && hasS) {
+      targetCtx.moveTo(C, -10);
+      targetCtx.lineTo(C, S + 10);
     }
-    if (hasE) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + C * 0.5, C + j(), S + 8, C);
+    if (hasE && hasW) {
+      targetCtx.moveTo(-10, C);
+      targetCtx.lineTo(S + 10, C);
     }
-    if (hasS) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C + C * 0.5, C, S + 8);
+    if (hasN && hasE) {
+      targetCtx.moveTo(C, -10);
+      targetCtx.quadraticCurveTo(C, C, S + 10, C);
     }
-    if (hasW) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C * 0.5, C + j(), -8, C);
+    if (hasE && hasS) {
+      targetCtx.moveTo(S + 10, C);
+      targetCtx.quadraticCurveTo(C, C, C, S + 10);
+    }
+    if (hasS && hasW) {
+      targetCtx.moveTo(C, S + 10);
+      targetCtx.quadraticCurveTo(C, C, -10, C);
+    }
+    if (hasW && hasN) {
+      targetCtx.moveTo(-10, C);
+      targetCtx.quadraticCurveTo(C, C, C, -10);
     }
   };
 
-  // 1. Soft neutral warm-stone/earth feathered shoulder (natural on BOTH green grass & dark cursed earth)
+  // 1. Paint full tile with the real painterly road texture (no fake procedural brick stamps!)
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  traceOrganicRoad(2.6);
-  ctx.strokeStyle = isCobble ? 'rgba(72, 68, 66, 0.28)' : 'rgba(84, 66, 48, 0.30)';
-  ctx.lineWidth = baseWidth + 7;
-  ctx.stroke();
+  ctx.fillStyle = strokeFill;
+  ctx.fillRect(0, 0, S, S);
+  // Subtle unifying earth/stone glaze so road harmonizes across light grass and dark cursed ground
+  ctx.fillStyle = isCobble ? 'rgba(54, 48, 40, 0.10)' : 'rgba(64, 48, 32, 0.08)';
+  ctx.fillRect(0, 0, S, S);
   ctx.restore();
 
-  // 2. Main organic road body — filled with painted raster texture if loaded
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  traceOrganicRoad(2.2);
-  ctx.strokeStyle = strokeFill;
-  ctx.lineWidth = baseWidth;
-  ctx.stroke();
+  // 2. Build soft feathered alpha mask on an offscreen canvas
+  const { canvas: maskCanvas, ctx: mctx } = createHiDpiCanvas(S, S, 2);
+  mctx.lineCap = 'round';
+  mctx.lineJoin = 'round';
 
-  if (neighborCount >= 2) {
-    ctx.fillStyle = strokeFill;
-    ctx.beginPath();
-    ctx.arc(C, C, baseWidth * 0.48, 0, Math.PI * 2);
-    ctx.fill();
+  const maskLayers: Array<{ width: number; alpha: number }> = [
+    { width: baseWidth + 11, alpha: 0.16 },
+    { width: baseWidth + 6, alpha: 0.36 },
+    { width: baseWidth + 1, alpha: 0.68 },
+    { width: baseWidth - 3, alpha: 0.94 },
+  ];
+  for (const layer of maskLayers) {
+    traceFlowingRoad(mctx);
+    mctx.strokeStyle = `rgba(0, 0, 0, ${layer.alpha})`;
+    mctx.lineWidth = layer.width;
+    mctx.stroke();
   }
 
-  // Neutral stone/earth glaze over pattern to eliminate any bright green grass tint on cobblestone slabs
-  traceOrganicRoad(2.2);
-  ctx.strokeStyle = isCobble ? 'rgba(98, 96, 94, 0.24)' : 'rgba(116, 92, 68, 0.16)';
-  ctx.lineWidth = baseWidth;
+  // 3. Apply feathered mask to painted road texture
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(maskCanvas, 0, 0, S, S);
+  ctx.restore();
+
+  // 4. Subtle grounded shoulder shadow underneath so road embeds organically into soil
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceFlowingRoad(ctx);
+  ctx.strokeStyle = 'rgba(20, 16, 10, 0.16)';
+  ctx.lineWidth = baseWidth + 10;
   ctx.stroke();
   ctx.restore();
 
-  // 3. Subtle worn tracks / weathered cobblestone crevices & loose border pebbles
-  if (isCobble) {
-    ctx.strokeStyle = 'rgba(24, 28, 38, 0.42)';
-    ctx.lineWidth = 0.85;
-    for (let i = 0; i < 20; i++) {
-      const bx = C + (rng() - 0.5) * (hasE || hasW ? 56 : 15);
-      const by = C + (rng() - 0.5) * (hasN || hasS ? 56 : 15);
-      const onVert = Math.abs(bx - C) < 9 && ((by < C && hasN) || (by > C && hasS));
-      const onHoriz = Math.abs(by - C) < 9 && ((bx < C && hasW) || (bx > C && hasE));
-      if (onVert || onHoriz || (neighborCount >= 2 && Math.abs(bx - C) < 8 && Math.abs(by - C) < 8)) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.15)' : 'rgba(15, 23, 42, 0.13)';
-        drawRoundedRectPath(ctx, bx - 3.2, by - 2.3, 6.4, 4.6, 1.5);
-        ctx.fill();
-        ctx.stroke();
-      }
+  // 5. On dead-ends (neighborCount === 1), softly dissolve both road & shadow tip into the terrain
+  if (neighborCount === 1) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    let fadeGrad: CanvasGradient;
+    if (hasN) {
+      fadeGrad = ctx.createLinearGradient(0, 0, 0, C + 14);
+    } else if (hasS) {
+      fadeGrad = ctx.createLinearGradient(0, S, 0, C - 14);
+    } else if (hasE) {
+      fadeGrad = ctx.createLinearGradient(S, 0, C - 14, 0);
+    } else {
+      fadeGrad = ctx.createLinearGradient(0, 0, C + 14, 0);
     }
-  } else {
-    ctx.strokeStyle = 'rgba(214, 185, 146, 0.22)';
-    ctx.lineWidth = 2.1;
-    traceOrganicRoad(1.6);
-    ctx.stroke();
-
-    for (let i = 0; i < 12; i++) {
-      const px = 8 + rng() * 48;
-      const py = 8 + rng() * 48;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 52, 38, 0.36)' : 'rgba(180, 162, 134, 0.32)';
-      ctx.beginPath();
-      ctx.ellipse(px, py, 1.4 + rng() * 1.4, 1 + rng() * 0.9, rng() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    fadeGrad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    fadeGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.95)');
+    fadeGrad.addColorStop(0.82, 'rgba(0, 0, 0, 0.45)');
+    fadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(0, 0, S, S);
+    ctx.restore();
   }
 
   return canvas;
@@ -4518,7 +4674,10 @@ function renderGroundShadowSpriteCanvas(): HTMLCanvasElement {
   const W = 128;
   const H = 64;
   const { canvas, ctx } = createHiDpiCanvas(W, H, 1);
-  drawGroundShadow(ctx, W / 2, H / 2, W * 0.46, H * 0.42, 0.56);
+  // Soft directional cast shadow offset down-right (matching top-left sunlight)
+  drawGroundShadow(ctx, W * 0.55, H * 0.54, W * 0.44, H * 0.40, 0.34);
+  // Tight grounded ambient-occlusion contact core directly underneath sprite base
+  drawGroundShadow(ctx, W * 0.49, H * 0.49, W * 0.33, H * 0.28, 0.54);
   return canvas;
 }
 
@@ -4528,6 +4687,7 @@ export class SpriteFactory {
   private readonly terrainAtlasCache = new Map<string, Texture>();
   private readonly terrainSubTexCache = new Map<string, Texture>();
   private readonly roadImages = new Map<string, HTMLImageElement>();
+  private readonly terrainImages = new Map<string, HTMLImageElement>();
   private readonly assetListeners = new Set<() => void>();
   private preloadedAdventure = false;
 
@@ -4542,6 +4702,21 @@ export class SpriteFactory {
     for (const cb of this.assetListeners) {
       cb();
     }
+  }
+
+  private loadTerrainImageForBlending(terrainKey: string, url: string): void {
+    if (this.terrainImages.has(terrainKey) || illustratedImagePending.has(url)) return;
+    void loadHtmlImage(url).then((img) => {
+      if (!img) return;
+      this.terrainImages.set(terrainKey, img);
+      // Drop fallback :0 cache entries without destroying them mid-frame while live sprites reference them
+      for (const k of Array.from(this.textureCache.keys())) {
+        if (k.startsWith(`biome_edge:${terrainKey}:`) && k.endsWith(':0')) {
+          this.textureCache.delete(k);
+        }
+      }
+      this.notifyAssetsUpdated();
+    });
   }
 
   private getOrCreateTexture(key: string, builder: () => HTMLCanvasElement): Texture {
@@ -4586,6 +4761,7 @@ export class SpriteFactory {
           this.notifyAssetsUpdated();
         });
       } else {
+        this.loadTerrainImageForBlending(key, url);
         void loadIllustratedTexture(url, () => this.getTerrainAtlasTexture(key)).then((tex) => {
           this.terrainAtlasCache.set(key, tex);
           // Invalidate sliced sub-textures for this biome so world tiles pick up the painted PNG
@@ -4645,17 +4821,18 @@ export class SpriteFactory {
     tileX: number,
     tileY: number,
   ): Texture {
-    const subX = ((tileX % 8) + 8) % 8;
-    const subY = ((tileY % 8) + 8) % 8;
-    const cacheKey = `ws_terrain:${terrainKey}:${subX}:${subY}`;
-    const cached = this.terrainSubTexCache.get(cacheKey);
-    if (cached) return cached;
-
     const atlas = this.getTerrainAtlasTexture(terrainKey);
     const srcW = Math.max(8, atlas.source.pixelWidth || atlas.width || 512);
     const srcH = Math.max(8, atlas.source.pixelHeight || atlas.height || 512);
-    const stepX = Math.floor(srcW / 8);
-    const stepY = Math.floor(srcH / 8);
+    const div = srcW <= 256 ? 4 : 8;
+    const subX = ((tileX % div) + div) % div;
+    const subY = ((tileY % div) + div) % div;
+    const cacheKey = `ws_terrain:${terrainKey}:${div}:${subX}:${subY}`;
+    const cached = this.terrainSubTexCache.get(cacheKey);
+    if (cached) return cached;
+
+    const stepX = Math.floor(srcW / div);
+    const stepY = Math.floor(srcH / div);
     const frame = new Rectangle(subX * stepX, subY * stepY, stepX, stepY);
     const sub = new Texture({ source: atlas.source, frame });
     this.terrainSubTexCache.set(cacheKey, sub);
@@ -4669,10 +4846,17 @@ export class SpriteFactory {
 
   public getBiomeEdgeTexture(
     neighborTerrainKey: string,
-    side: 'n' | 'e' | 's' | 'w',
+    side: 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw',
   ): Texture {
-    const key = `biome_edge:${neighborTerrainKey}:${side}`;
-    return this.getOrCreateTexture(key, () => renderBiomeEdgeBlend(neighborTerrainKey, side));
+    const img = this.terrainImages.get(neighborTerrainKey) ?? null;
+    if (!img) {
+      const url = manifestResolveUrl(activeManifest.terrainTextures, neighborTerrainKey, '/assets/terrain');
+      if (url) {
+        this.loadTerrainImageForBlending(neighborTerrainKey, url);
+      }
+    }
+    const key = `biome_edge:${neighborTerrainKey}:${side}:${img ? 1 : 0}`;
+    return this.getOrCreateTexture(key, () => renderBiomeEdgeBlend(neighborTerrainKey, side, img));
   }
 
   public getOrganicRoadTexture(road: RoadType, mask: number): Texture {
@@ -5022,6 +5206,37 @@ export class SpriteFactory {
     };
   }
 
+  /**
+   * Returns a dedicated HoMM III-style flanking battle hero sprite (facing RIGHT)
+   * from `/assets/sprites/heroes/<faction>_<pose>.png` if present in the manifest.
+   */
+  public getHeroBattleSpriteTexture(
+    faction: FactionId | string,
+    pose: 'idle' | 'cast' = 'idle',
+  ): { texture: Texture; isIllustrated: boolean } {
+    const key = `${faction}_${pose}`;
+    const fallbackKey = `${faction}_idle`;
+    const col = activeManifest.heroBattleSprites;
+    const url =
+      (col && manifestResolveUrl(col, key, '/assets/sprites/heroes')) ||
+      (col && manifestResolveUrl(col, fallbackKey, '/assets/sprites/heroes'));
+    if (url) {
+      const cached = illustratedTextureCache.get(url);
+      if (cached) return { texture: cached, isIllustrated: true };
+      if (!illustratedTexturePending.has(url)) {
+        void loadIllustratedTexture(url, () =>
+          this.getCreatureTexture('pikeman', 'right'),
+        ).then(() => {
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+    return {
+      texture: Texture.EMPTY,
+      isIllustrated: false,
+    };
+  }
+
   // --- Legacy & Fallback PixiJS Texture Getters ---
 
   public getTerrainTexture(
@@ -5043,7 +5258,7 @@ export class SpriteFactory {
   }
 
   public getShorelineTexture(landMask: number): Texture {
-    const m = landMask & 0x0f;
+    const m = landMask & 0xff;
     const key = `shore:${m}`;
     return this.getOrCreateTexture(key, () => renderShorelineTile(m));
   }

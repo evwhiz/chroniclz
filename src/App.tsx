@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './ui/ui.css';
 import {
   DIFFICULTY_CONFIGS,
+  FACTION_META,
   PLAYER_COLOR_HEX,
   RESOURCE_SCARCITY_CONFIGS,
   type AdventureAnimEvent,
   type AdventureObject,
+  type ArtifactId,
   type ArtifactSlot,
   type AudioSettings,
   type BuildingId,
@@ -67,6 +69,7 @@ import {
   getDimensionDoorValidTiles,
   getGuardingMonsterAt,
   getHallOfFame,
+  getHeroEffectiveStats,
   getMapObjectVisitStatus,
   getMarketplaceRate,
   getMonsterGuardZone,
@@ -442,6 +445,16 @@ export function App(): React.ReactElement {
     attackerPlayer: PlayerState | null;
     defenderPlayer: PlayerState | null;
   } | null>(null);
+  const [inspectedCombatHero, setInspectedCombatHero] = useState<{
+    side: 'attacker' | 'defender';
+    heroId: string;
+  } | null>(null);
+  const [hoveredCombatHero, setHoveredCombatHero] = useState<{
+    side: 'attacker' | 'defender';
+    heroId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const localTimerKeyRef = useRef<string>('');
 
   const showOvernightReport = useCallback((report: OvernightReportData) => {
@@ -634,7 +647,16 @@ export function App(): React.ReactElement {
                   : 'town_castle';
       } else {
         const f = currentPlayer?.faction ?? 'castle';
-        mood = f === 'necropolis' || f === 'inferno' ? 'adventure_necropolis' : 'adventure_castle';
+        mood =
+          f === 'necropolis'
+            ? 'adventure_necropolis'
+            : f === 'rampart'
+              ? 'adventure_rampart'
+              : f === 'tower'
+                ? 'adventure_tower'
+                : f === 'inferno'
+                  ? 'adventure_inferno'
+                  : 'adventure_castle';
       }
     }
     audioEngine.setMood(mood);
@@ -1796,6 +1818,8 @@ export function App(): React.ReactElement {
   const combatId = combat?.id ?? null;
   useEffect(() => {
     setInspectedCombatUnitId(null);
+    setInspectedCombatHero(null);
+    setHoveredCombatHero(null);
     if (!combatId || !combatHostEl || !gameRef.current?.combat) return;
     const controller = new CombatCanvasController(
       {
@@ -1805,7 +1829,20 @@ export function App(): React.ReactElement {
           combatHoverHandlerRef.current(hex, attackFromHex, targetUnitId, screenX, screenY),
         onUnitRightClick: (unit) => {
           setCombatHoverPreview(null);
+          setInspectedCombatHero(null);
           setInspectedCombatUnitId(unit.id);
+        },
+        onHeroClick: (side, hero) => {
+          setHoveredCombatHero(null);
+          setInspectedCombatUnitId(null);
+          setInspectedCombatHero((prev) =>
+            prev?.heroId === hero.id ? null : { side, heroId: hero.id },
+          );
+        },
+        onHeroHover: (side, hero, sx, sy) => {
+          setHoveredCombatHero(
+            hero ? { side, heroId: hero.id, x: sx ?? 0, y: sy ?? 0 } : null,
+          );
         },
         onTouchLockChange: (info) => setCombatTouchLockInfo(info),
       },
@@ -1837,6 +1874,8 @@ export function App(): React.ReactElement {
               ? getReachableHexes(st, c, active.id)
               : [],
           activeUnitCanShoot: active ? canUnitShoot(c, active) : false,
+          attackerHero: c.attackerHeroId ? st.heroes[c.attackerHeroId] ?? null : null,
+          defenderHero: c.defenderHeroId ? st.heroes[c.defenderHeroId] ?? null : null,
         });
       })
       .catch((err) => {
@@ -3572,6 +3611,144 @@ export function App(): React.ReactElement {
               }}
             />
           )}
+
+          {/* 4b. Flanking Battle Hero Inspection Card (click/hover on hero entity) */}
+          {displayCombat &&
+            (inspectedCombatHero || hoveredCombatHero) &&
+            (() => {
+              const target = inspectedCombatHero ?? hoveredCombatHero;
+              if (!target) return null;
+              const heroObj = game.heroes[target.heroId];
+              if (!heroObj) return null;
+              const isPinned = Boolean(inspectedCombatHero);
+              const isAtk = target.side === 'attacker';
+              const hoverX = !isPinned && hoveredCombatHero ? hoveredCombatHero.x : 0;
+              const hoverY = !isPinned && hoveredCombatHero ? hoveredCombatHero.y : 0;
+              const eff = getHeroEffectiveStats(heroObj);
+              const equippedIds = Object.values(heroObj.equipment).filter(
+                (id): id is ArtifactId => Boolean(id),
+              );
+              const manaPct =
+                heroObj.maxMana > 0
+                  ? Math.min(100, Math.round((heroObj.mana / heroObj.maxMana) * 100))
+                  : 0;
+              return (
+                <div
+                  className="hud-glass-strong"
+                  style={{
+                    position: 'fixed',
+                    top: isPinned ? '50%' : Math.min(window.innerHeight - 260, Math.max(72, hoverY - 40)),
+                    left: isPinned ? '50%' : isAtk ? Math.min(260, hoverX + 28) : undefined,
+                    right: !isPinned && !isAtk ? Math.min(260, window.innerWidth - hoverX + 28) : undefined,
+                    transform: isPinned ? 'translate(-50%, -50%)' : undefined,
+                    zIndex: 68,
+                    width: isPinned ? 320 : 250,
+                    padding: 12,
+                    borderRadius: 11,
+                    border: `1px solid ${isAtk ? 'rgba(96,165,250,0.65)' : 'rgba(248,113,113,0.65)'}`,
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.62)',
+                    pointerEvents: isPinned ? 'auto' : 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                    <img
+                      src={assets.getHeroPortraitUrl?.(heroObj.templateId, heroObj.faction)}
+                      alt={heroObj.name}
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 8,
+                        objectFit: 'cover',
+                        border: `1px solid ${FACTION_META[heroObj.faction].accentHex}`,
+                      }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="font-display" style={{ fontSize: '0.94rem', color: 'var(--gold-bright)' }}>
+                        {heroObj.name}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                        Lv.{heroObj.level} {FACTION_META[heroObj.faction].name} · {heroObj.heroClass}
+                      </div>
+                    </div>
+                    {isPinned && (
+                      <button
+                        type="button"
+                        className="homm-btn"
+                        style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                        onClick={() => setInspectedCombatHero(null)}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, 1fr)',
+                      gap: 6,
+                      textAlign: 'center',
+                      fontSize: '0.74rem',
+                      marginBottom: 8,
+                    }}
+                  >
+                    {[
+                      ['ATK', eff.attack, '#f87171'],
+                      ['DEF', eff.defense, '#60a5fa'],
+                      ['PWR', eff.power, '#c084fc'],
+                      ['KNW', eff.knowledge, '#38bdf8'],
+                    ].map(([lbl, val, col]) => (
+                      <div
+                        key={String(lbl)}
+                        style={{
+                          background: 'rgba(15,23,42,0.72)',
+                          borderRadius: 6,
+                          padding: '4px 2px',
+                          border: '1px solid rgba(255,255,255,0.08)',
+                        }}
+                      >
+                        <div style={{ fontSize: '0.62rem', color: String(col) }}>{lbl}</div>
+                        <strong style={{ color: '#fef3c7' }}>{val}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ marginBottom: equippedIds.length > 0 ? 8 : 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: '#93c5fd', marginBottom: 2 }}>
+                      <span>Spell Points</span>
+                      <span>
+                        {heroObj.mana} / {heroObj.maxMana}
+                      </span>
+                    </div>
+                    <div className="homm-bar-track" style={{ height: 6 }}>
+                      <div
+                        className="homm-bar-fill"
+                        style={{
+                          width: `${manaPct}%`,
+                          background: 'linear-gradient(90deg, #2563eb, #67e8f9)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {equippedIds.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {equippedIds.map((artId, idx) => (
+                        <img
+                          key={`${artId}-${idx}`}
+                          src={assets.getArtifactIconUrl?.(artId)}
+                          alt={ARTIFACTS[artId]?.name ?? artId}
+                          title={ARTIFACTS[artId]?.name ?? artId}
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: 4,
+                            border: '1px solid rgba(247,220,132,0.4)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* 5. Hero Paper-Doll Sheet Modal */}
           {openHero && (

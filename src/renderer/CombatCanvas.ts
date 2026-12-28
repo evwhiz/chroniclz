@@ -22,6 +22,7 @@ import type {
   CombatSide,
   CombatState,
   CombatUnit,
+  HeroState,
   HexCoord,
   SpellId,
   SpellTargetType,
@@ -558,6 +559,13 @@ export interface CombatCanvasCallbacks {
     screenY?: number,
   ) => void;
   onUnitRightClick?: (unit: CombatUnit) => void;
+  onHeroClick?: (side: CombatSide, hero: HeroState) => void;
+  onHeroHover?: (
+    side: CombatSide,
+    hero: HeroState | null,
+    screenX?: number,
+    screenY?: number,
+  ) => void;
   onTouchLockChange?: (
     info: { targetUnitId: string; approachCount: number; isRanged: boolean } | null,
   ) => void;
@@ -574,6 +582,26 @@ export interface CombatUpdateOptions {
   activeUnitCanShoot?: boolean;
   /** Optional explicit flag whether active unit has half-damage range penalty on hovered target. */
   rangedPenaltyAtHex?: (hex: HexCoord) => boolean;
+  /** Optional attacker hero entity to display on the left flank. */
+  attackerHero?: HeroState | null;
+  /** Optional defender hero entity to display on the right flank. */
+  defenderHero?: HeroState | null;
+}
+
+interface RenderedHero {
+  side: CombatSide;
+  container: Container;
+  shadow: Sprite;
+  aura: Graphics;
+  sprite: Sprite;
+  pillBg: Graphics;
+  pillText: Text;
+  baseX: number;
+  baseY: number;
+  baseScale: number;
+  castTimer: number;
+  hovered: boolean;
+  hero: HeroState;
 }
 
 interface RenderedUnit {
@@ -622,11 +650,15 @@ export class CombatCanvasController {
   private readonly overlayGraphic = new Graphics();
   private readonly siegeLayer = new Container();
   private readonly obstacleLayer = new Container();
+  private readonly heroLayer = new Container();
   private readonly unitLayer = new Container();
   private readonly cursorGraphic = new Graphics();
   private readonly topOverlay = new Container();
 
   private readonly unitViews = new Map<string, RenderedUnit>();
+  private readonly heroViews = new Map<CombatSide, RenderedHero>();
+  private attackerHero: HeroState | null = null;
+  private defenderHero: HeroState | null = null;
 
   private combat: CombatState | null = null;
   private loadedArenaKey: string | null = null;
@@ -777,6 +809,7 @@ export class CombatCanvasController {
     this.sceneRoot.addChild(this.overlayGraphic);
     this.sceneRoot.addChild(this.siegeLayer);
     this.sceneRoot.addChild(this.obstacleLayer);
+    this.sceneRoot.addChild(this.heroLayer);
     this.sceneRoot.addChild(this.unitLayer);
     this.effects.attachTo(this.sceneRoot, this.topOverlay);
     this.sceneRoot.addChild(this.topOverlay);
@@ -790,6 +823,7 @@ export class CombatCanvasController {
     this.unsubscribeAssets = this.sprites.subscribeAssetLoad(() => {
       if (this.mounted && this.combat) {
         this.syncObstacles();
+        this.syncHeroes();
         this.syncUnits();
       }
     });
@@ -1026,8 +1060,13 @@ export class CombatCanvasController {
     });
     if (pts.length === 0) return;
 
+    const castingHeroView = this.heroViews.get(casterSide);
+    if (castingHeroView) {
+      castingHeroView.castTimer = 0.62;
+    }
+
     const origin =
-      casterSide === 'attacker' ? { x: 96, y: 240 } : { x: SCENE_W - 96, y: 240 };
+      casterSide === 'attacker' ? { x: 112, y: 268 } : { x: SCENE_W - 112, y: 268 };
 
     const flashAllTargets = (tint: number, shake: number) => {
       for (const h of targetHexes) this.triggerUnitHitFxAtHex(h, tint, shake);
@@ -1253,10 +1292,135 @@ export class CombatCanvasController {
 
     this.syncSiegeStructures();
     this.syncObstacles();
+    this.syncHeroes();
     this.syncUnits();
     this.redrawSpellTargetHighlights();
     this.redrawTacticalOverlays();
     this.redrawCursor();
+  }
+
+  private syncHeroes(): void {
+    const entries: Array<{ side: CombatSide; hero: HeroState | null }> = [
+      { side: 'attacker', hero: this.attackerHero },
+      { side: 'defender', hero: this.defenderHero },
+    ];
+    const shadowTex = this.sprites.getGroundShadowTexture();
+    const activeSides = new Set<CombatSide>();
+
+    for (const { side, hero } of entries) {
+      if (!hero) continue;
+      activeSides.add(side);
+      const isAtk = side === 'attacker';
+      const baseX = isAtk ? 78 : SCENE_W - 78;
+      const baseY = 398;
+      const accentColor = isAtk ? 0x3b82f6 : 0xef4444;
+      const idleRes = this.sprites.getHeroBattleSpriteTexture(hero.faction, 'idle');
+
+      let view = this.heroViews.get(side);
+      if (!view) {
+        const container = new Container();
+        container.eventMode = 'static';
+        container.cursor = 'pointer';
+
+        const shadow = new Sprite(shadowTex);
+        shadow.anchor.set(0.5);
+        shadow.scale.set(0.86, 0.42);
+        shadow.alpha = 0.58;
+        shadow.position.set(0, 6);
+
+        const aura = new Graphics();
+
+        const sprite = new Sprite(idleRes.texture);
+        sprite.anchor.set(0.5, 0.96);
+
+        const pillBg = new Graphics();
+        const pillText = new Text({
+          text: '',
+          style: new TextStyle({
+            fontFamily: 'Cinzel, Georgia, serif',
+            fontSize: 11,
+            fontWeight: 'bold',
+            fill: 0xfef3c7,
+          }),
+        });
+        pillText.anchor.set(0.5, 0.5);
+        pillText.position.set(0, 22);
+
+        container.addChild(shadow, aura, sprite, pillBg, pillText);
+        container.position.set(baseX, baseY);
+
+        container.on('pointerover', (e) => {
+          const v = this.heroViews.get(side);
+          if (!v) return;
+          v.hovered = true;
+          this.callbacks.onHeroHover?.(
+            side,
+            v.hero,
+            e.global?.x ?? 0,
+            e.global?.y ?? 0,
+          );
+        });
+        container.on('pointerout', () => {
+          const v = this.heroViews.get(side);
+          if (!v) return;
+          v.hovered = false;
+          this.callbacks.onHeroHover?.(side, null);
+        });
+        container.on('pointertap', () => {
+          const v = this.heroViews.get(side);
+          if (!v) return;
+          this.callbacks.onHeroClick?.(side, v.hero);
+        });
+
+        this.heroLayer.addChild(container);
+        view = {
+          side,
+          container,
+          shadow,
+          aura,
+          sprite,
+          pillBg,
+          pillText,
+          baseX,
+          baseY,
+          baseScale: 0.62,
+          castTimer: 0,
+          hovered: false,
+          hero,
+        };
+        this.heroViews.set(side, view);
+      }
+
+      view.hero = hero;
+      view.baseX = baseX;
+      view.baseY = baseY;
+      view.container.position.set(baseX, baseY);
+
+      const pose = view.castTimer > 0 ? 'cast' : 'idle';
+      const poseRes = this.sprites.getHeroBattleSpriteTexture(hero.faction, pose);
+      if (view.sprite.texture !== poseRes.texture) {
+        view.sprite.texture = poseRes.texture;
+      }
+      view.sprite.visible = poseRes.isIllustrated;
+
+      const label = `Lv.${hero.level} ${hero.name}`;
+      if (view.pillText.text !== label) {
+        view.pillText.text = label;
+      }
+      const pw = Math.min(134, Math.max(76, view.pillText.width + 14));
+      view.pillBg
+        .clear()
+        .roundRect(-pw / 2, 12, pw, 20, 6)
+        .fill({ color: isAtk ? 0x0f172a : 0x2a0a0a, alpha: 0.88 })
+        .stroke({ color: accentColor, width: 1.5, alpha: 0.9 });
+    }
+
+    for (const [side, view] of Array.from(this.heroViews.entries())) {
+      if (!activeSides.has(side)) {
+        view.container.destroy({ children: true });
+        this.heroViews.delete(side);
+      }
+    }
   }
 
   private syncSiegeStructures(): void {
@@ -2365,6 +2529,46 @@ export class CombatCanvasController {
             );
           }
         }
+      }
+    }
+
+    // Animate flanking battle heroes (idle breathing, hover glow, cast pose swap + lunge)
+    for (const [side, view] of this.heroViews.entries()) {
+      const isAtk = side === 'attacker';
+      const dir = isAtk ? 1 : -1;
+      const wasCasting = view.castTimer > 0;
+      if (wasCasting) {
+        view.castTimer = Math.max(0, view.castTimer - dt);
+      }
+      const isCasting = view.castTimer > 0;
+      const desiredPose = isCasting ? 'cast' : 'idle';
+      const texRes = this.sprites.getHeroBattleSpriteTexture(view.hero.faction, desiredPose);
+      if (texRes.isIllustrated && view.sprite.texture !== texRes.texture) {
+        view.sprite.texture = texRes.texture;
+      }
+      view.sprite.visible = texRes.isIllustrated;
+
+      const wave = Math.sin(this.animTime * 2.1 + (isAtk ? 0 : 1.7));
+      const castPop = isCasting ? 1 + Math.sin((view.castTimer / 0.62) * Math.PI) * 0.08 : 1;
+      const hoverPop = view.hovered ? 1.04 : 1;
+      const sx = dir * view.baseScale * (1 - wave * 0.01) * castPop * hoverPop;
+      const sy = view.baseScale * (1 + wave * 0.022) * castPop * hoverPop;
+      view.sprite.scale.set(sx, sy);
+
+      const lungeX = isCasting ? Math.sin((view.castTimer / 0.62) * Math.PI) * 14 * dir : 0;
+      view.container.position.set(view.baseX + lungeX, view.baseY);
+
+      view.aura.clear();
+      if (isCasting) {
+        const pulse = 0.4 + 0.35 * Math.sin(this.animTime * 16);
+        view.aura
+          .ellipse(0, 2, 54, 18)
+          .fill({ color: isAtk ? 0x60a5fa : 0xfbbf24, alpha: pulse * 0.45 })
+          .stroke({ color: 0xfef08a, width: 2.2, alpha: pulse });
+      } else if (view.hovered) {
+        view.aura
+          .ellipse(0, 2, 48, 16)
+          .stroke({ color: 0xf7dc84, width: 2, alpha: 0.85 });
       }
     }
 

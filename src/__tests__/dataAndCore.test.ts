@@ -324,7 +324,7 @@ describe('Core Constants & Static Data Integrity', () => {
 
   it('runs AudioEngine safely in headless Node/Vitest without AudioContext', () => {
     const engine = createAudioEngine({ autoAttachUnlockListeners: false });
-    expect(ALL_MUSIC_MOODS).toHaveLength(12);
+    expect(ALL_MUSIC_MOODS).toHaveLength(15);
     expect(ALL_SFX_NAMES).toHaveLength(30);
 
     for (const mood of ALL_MUSIC_MOODS) {

@@ -193,6 +193,13 @@ export function getHeroSeaMaxMovement(
  * Compute authentic HoMM III movement cost to step from `from` to adjacent `to`.
  * Returns `Infinity` if the step is impossible.
  */
+function heroCanFly(hero: HeroState, allowFlyOverride?: boolean): boolean {
+  if (allowFlyOverride !== undefined) return allowFlyOverride;
+  if (hero.temporaryBonuses?.flyActiveToday) return true;
+  if (hero.equipment.cape === 'angel_wings') return true;
+  return Object.values(hero.equipment).includes('angel_wings');
+}
+
 export function getTileMoveCost(
   map: AdventureMap,
   from: MapCoord | MapTile,
@@ -208,11 +215,7 @@ export function getTileMoveCost(
   const isDiag = from.x !== to.x && from.y !== to.y;
   const base = isDiag ? DIAG_BASE_COST : ORTHO_BASE_COST;
 
-  const effectiveAllowFly =
-    options?.allowFly !== undefined
-      ? options.allowFly
-      : hero.equipment.cape === 'angel_wings' ||
-        Boolean(hero.temporaryBonuses?.flyActiveToday);
+  const effectiveAllowFly = heroCanFly(hero, options?.allowFly);
 
   if (effectiveAllowFly) {
     return base;
@@ -671,7 +674,8 @@ export function findPath(
   }
 
   const goalTile = map.layers[goal.layer]?.[goal.y]?.[goal.x];
-  if (!goalTile || !goalTile.passable || goalTile.terrain === 'rock') {
+  const canFly = heroCanFly(hero, context?.allowFly);
+  if (!goalTile || (!canFly && (!goalTile.passable || goalTile.terrain === 'rock'))) {
     return emptyResult;
   }
 
@@ -834,11 +838,7 @@ function findPathInternal(
     context?.allowWaterWalk !== undefined
       ? context.allowWaterWalk
       : Boolean(hero.temporaryBonuses?.waterWalkActiveToday);
-  const allowFly =
-    context?.allowFly !== undefined
-      ? context.allowFly
-      : hero.equipment.cape === 'angel_wings' ||
-        Boolean(hero.temporaryBonuses?.flyActiveToday);
+  const allowFly = heroCanFly(hero, context?.allowFly);
   const moveOpts: MoveCostOptions = { allowWaterWalk, allowFly };
 
   // Minimum per-tile cost is 50 (cobblestone orthogonal). When portals exist,
@@ -1019,10 +1019,10 @@ function findPathInternal(
           // Land -> Land
           if (nextObj && !nextObj.consumed) {
             if (!isGoalTile) {
-              if (!isPassThroughObject(nextObj, hero, allyOwnerIds, visitedKeyColors)) {
+              if (!allowFly && !isPassThroughObject(nextObj, hero, allyOwnerIds, visitedKeyColors)) {
                 continue;
               }
-            } else if (!isTargetableObject(nextObj, false, hero)) {
+            } else if (!allowFly && !isTargetableObject(nextObj, false, hero)) {
               continue;
             }
           }

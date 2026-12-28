@@ -1144,6 +1144,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
           defenderLevelBefore?: number;
           defenderLevelAfter?: number;
           lootedResources?: PartialResourceBundle;
+          lootedCreatures?: ArmySlot;
         };
 
         // Compute surviving armies from live combat units if engine didn't populate explicitly
@@ -1524,9 +1525,10 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   </div>
                 )}
 
-                {/* Spoils & Rewards (Artifacts + Resources) */}
+                {/* Spoils & Rewards (Artifacts + Resources + Creatures) */}
                 {(outcome.artifactsCaptured.length > 0 ||
                   lootedResourceEntries.length > 0 ||
+                  Boolean(outcomeExt.lootedCreatures && outcomeExt.lootedCreatures.count > 0) ||
                   (outcome.ransomPaid && outcome.ransomPaid > 0)) && (
                   <div
                     style={{
@@ -1585,6 +1587,38 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                           </RichTooltip>
                         );
                       })}
+                      {outcomeExt.lootedCreatures && outcomeExt.lootedCreatures.count > 0 && (() => {
+                        const rc = outcomeExt.lootedCreatures;
+                        const cDef = creaturesById[rc.creatureId];
+                        return (
+                          <span
+                            className="pill-badge"
+                            style={{
+                              background: 'rgba(74, 222, 128, 0.16)',
+                              border: '1px solid rgba(74, 222, 128, 0.45)',
+                              color: '#86efac',
+                              padding: '3px 8px 3px 4px',
+                            }}
+                          >
+                            <SafePortraitImg
+                              src={assets?.getCreaturePortraitUrl?.(rc.creatureId)}
+                              fallbackSrc={assets?.getCreatureFallbackUrl?.(rc.creatureId)}
+                              alt={cDef?.name ?? rc.creatureId}
+                              size={22}
+                              accent="#4ade80"
+                              rounded={4}
+                            />
+                            <span>
+                              +{rc.count}{' '}
+                              {cDef
+                                ? rc.count === 1
+                                  ? cDef.name
+                                  : cDef.pluralName
+                                : humanizeId(rc.creatureId)}
+                            </span>
+                          </span>
+                        );
+                      })()}
                       {outcome.ransomPaid && outcome.ransomPaid > 0 && (
                         <span style={{ fontSize: '0.78rem', color: 'var(--gold-bright)' }}>
                           Surrender ransom paid: {formatNumber(outcome.ransomPaid)} Gold

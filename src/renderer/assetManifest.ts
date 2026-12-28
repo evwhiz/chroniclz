@@ -198,6 +198,19 @@ export const ILLUSTRATED_CREATURE_SPRITES: ReadonlySet<string> = new Set<string>
   'zombie',
 ]);
 
+export const ILLUSTRATED_HERO_BATTLE_SPRITES: ReadonlySet<string> = new Set<string>([
+  'castle_cast',
+  'castle_idle',
+  'inferno_cast',
+  'inferno_idle',
+  'necropolis_cast',
+  'necropolis_idle',
+  'rampart_cast',
+  'rampart_idle',
+  'tower_cast',
+  'tower_idle',
+]);
+
 export const ILLUSTRATED_TERRAIN_TEXTURES: ReadonlySet<string> = new Set<string>([
   'cursed',
   'dirt',
@@ -637,6 +650,7 @@ export const ASSET_MANIFEST = {
   heroPortraits: ILLUSTRATED_HERO_PORTRAITS,
   creaturePortraits: ILLUSTRATED_CREATURE_PORTRAITS,
   creatureSprites: ILLUSTRATED_CREATURE_SPRITES,
+  heroBattleSprites: ILLUSTRATED_HERO_BATTLE_SPRITES,
   terrainTextures: ILLUSTRATED_TERRAIN_TEXTURES,
   mapObjects: ILLUSTRATED_MAP_OBJECTS,
   townPanoramas: ILLUSTRATED_TOWN_PANORAMAS,
