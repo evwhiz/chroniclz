@@ -128,7 +128,9 @@ export class AdventureCanvasController {
   private readonly waterShimmerLayer = new Container();
   private readonly blendLayer = new Container();
   private readonly shoreLayer = new Container();
+  private readonly bridgeLayer = new Container();
   private readonly roadLayer = new Container();
+  private readonly decorLayer = new Container();
   private readonly gridGraphic = new Graphics();
   private readonly ridingFogLayer = new Container();
   private readonly guardZoneGraphic = new Graphics();
@@ -138,6 +140,7 @@ export class AdventureCanvasController {
   private readonly objectLayer = new Container();
   private readonly pathLayer = new Container();
   private readonly heroLayer = new Container();
+  private readonly ambientLifeLayer = new Container();
   private readonly exchangeGraphic = new Graphics();
   private readonly fogLayer = new Container();
   private readonly overlayLayer = new Container();
@@ -150,14 +153,29 @@ export class AdventureCanvasController {
     phase: number;
   }> = [];
 
+  private readonly ambientLifeSpecs: Array<{
+    sprite: Sprite;
+    baseX: number;
+    baseY: number;
+    driftX: number;
+    driftY: number;
+    phase: number;
+    speed: number;
+    baseAlpha: number;
+    mode: 'firefly' | 'snow' | 'ember' | 'spore';
+  }> = [];
+
   // Pooled sprites for zero-GC viewport culling
   private readonly terrainPool: Sprite[] = [];
   private readonly waterShimmerPool: Sprite[] = [];
   private readonly blendPool: Sprite[] = [];
   private readonly shorePool: Sprite[] = [];
+  private readonly bridgePool: Sprite[] = [];
   private readonly roadPool: Sprite[] = [];
+  private readonly decorPool: Sprite[] = [];
   private readonly obstacleShadowPool: Sprite[] = [];
   private readonly obstaclePool: Sprite[] = [];
+  private readonly ambientLifePool: Sprite[] = [];
   private readonly fogPool: Sprite[] = [];
   private readonly objectSprites = new Map<
     string,
@@ -315,7 +333,9 @@ export class AdventureCanvasController {
     this.worldContainer.addChild(this.waterShimmerLayer);
     this.worldContainer.addChild(this.blendLayer);
     this.worldContainer.addChild(this.shoreLayer);
+    this.worldContainer.addChild(this.bridgeLayer);
     this.worldContainer.addChild(this.roadLayer);
+    this.worldContainer.addChild(this.decorLayer);
     this.worldContainer.addChild(this.gridGraphic);
     this.worldContainer.addChild(this.ridingFogLayer);
     this.worldContainer.addChild(this.guardZoneGraphic);
@@ -325,6 +345,7 @@ export class AdventureCanvasController {
     this.worldContainer.addChild(this.objectLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.heroLayer);
+    this.worldContainer.addChild(this.ambientLifeLayer);
     this.worldContainer.addChild(this.exchangeGraphic);
     this.effects.attachTo(this.worldContainer, this.overlayLayer);
     this.worldContainer.addChild(this.fogLayer);
@@ -968,6 +989,23 @@ export class AdventureCanvasController {
       w.sprite.y = w.baseY + Math.cos(this.animTime * 1.3 + w.phase) * 2.8;
       w.sprite.alpha = w.baseAlpha * (0.78 + 0.22 * Math.sin(this.animTime * 2.1 + w.phase));
     }
+    for (const m of this.ambientLifeSpecs) {
+      const wave = Math.sin(this.animTime * m.speed + m.phase);
+      const t = (this.animTime * m.speed * 0.22 + m.phase * 0.31) % 1;
+      if (m.mode === 'snow') {
+        m.sprite.x = m.baseX + wave * 9 + t * m.driftX;
+        m.sprite.y = m.baseY + t * 28;
+        m.sprite.alpha = m.baseAlpha * (0.65 + 0.35 * Math.sin(t * Math.PI));
+      } else if (m.mode === 'ember') {
+        m.sprite.x = m.baseX + wave * 6;
+        m.sprite.y = m.baseY - t * 26;
+        m.sprite.alpha = m.baseAlpha * (1 - t * 0.72);
+      } else {
+        m.sprite.x = m.baseX + wave * m.driftX;
+        m.sprite.y = m.baseY + Math.cos(this.animTime * m.speed * 0.8 + m.phase) * m.driftY;
+        m.sprite.alpha = m.baseAlpha * (0.35 + 0.65 * Math.max(0, wave));
+      }
+    }
 
     this.updateDynamicLights();
     this.effects.update(dt);
@@ -1057,14 +1095,44 @@ export class AdventureCanvasController {
 
     const waterFrame = Math.max(0, this.lastWaterFrame);
     const shadowTex = this.sprites.getGroundShadowTexture();
+    const glowTex = this.sprites.getSoftGlowTexture('#ffffff');
+    const maxAmbient = Math.round(28 * getGraphicsQualityProfile(this.graphicsQuality).ambientMotesScale);
     let terrainCount = 0;
     let shimmerCount = 0;
     let blendCount = 0;
     let shoreCount = 0;
+    let bridgeCount = 0;
     let roadCount = 0;
+    let decorCount = 0;
     let obsShadowCount = 0;
     let obstacleCount = 0;
+    let ambientCount = 0;
     let fogCount = 0;
+    this.ambientLifeSpecs.length = 0;
+
+    const isWaterLike = (cx: number, cy: number): boolean => {
+      if (cx < 0 || cy < 0 || cx >= map.width || cy >= map.height) return false;
+      const nt = grid[cy]?.[cx];
+      return Boolean(nt && (nt.terrain === 'water' || nt.bridge));
+    };
+
+    const isBridgeOverLava = (cx: number, cy: number): boolean => {
+      let lavaN = 0;
+      let waterN = 0;
+      const dirs: Array<[number, number]> = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ];
+      for (const [dx, dy] of dirs) {
+        const nt = grid[cy + dy]?.[cx + dx];
+        if (!nt) continue;
+        if (nt.terrain === 'lava') lavaN++;
+        if (nt.terrain === 'water') waterN++;
+      }
+      return lavaN > 0 && waterN === 0;
+    };
 
     for (let y = minY; y <= maxY; y++) {
       const row = grid[y];
@@ -1093,16 +1161,23 @@ export class AdventureCanvasController {
           continue;
         }
 
+        const bridgeLava = tile.bridge ? isBridgeOverLava(x, y) : false;
+        const effectiveWater = tile.terrain === 'water' || Boolean(tile.bridge && !bridgeLava);
+
         // Seamless continuous 8x8 world-space painted terrain (ZERO checkerboard seams!)
-        const biomeKey = this.getTileBiomeKey(x, y);
+        const biomeKey = tile.bridge
+          ? bridgeLava
+            ? 'lava'
+            : 'water'
+          : this.getTileBiomeKey(x, y);
         const tsp = this.borrowSprite(this.terrainPool, this.terrainLayer, terrainCount++);
         tsp.texture = this.sprites.getWorldSpaceTerrainTexture(biomeKey, x, y);
         tsp.position.set(px, py);
         tsp.width = ADVENTURE_TILE_SIZE;
         tsp.height = ADVENTURE_TILE_SIZE;
 
-        // Animated living shimmer & organic rounded shoreline transitions for water
-        if (tile.terrain === 'water') {
+        // Animated living shimmer & organic rounded shoreline transitions for water & bridged rivers
+        if (effectiveWater) {
           const wsp = this.borrowSprite(
             this.waterShimmerPool,
             this.waterShimmerLayer,
@@ -1115,7 +1190,7 @@ export class AdventureCanvasController {
 
           let landMask = 0;
           const isLand = (cx: number, cy: number) =>
-            cx >= 0 && cy >= 0 && cx < map.width && cy < map.height && grid[cy]?.[cx]?.terrain !== 'water';
+            cx >= 0 && cy >= 0 && cx < map.width && cy < map.height && !isWaterLike(cx, cy);
           if (isLand(x, y - 1)) landMask |= 1;
           if (isLand(x + 1, y)) landMask |= 2;
           if (isLand(x, y + 1)) landMask |= 4;
@@ -1131,7 +1206,7 @@ export class AdventureCanvasController {
             ssp.width = ADVENTURE_TILE_SIZE;
             ssp.height = ADVENTURE_TILE_SIZE;
           }
-        } else {
+        } else if (!tile.bridge) {
           // Feathered painterly biome edge & diagonal corner blending (eliminates square seams!)
           const neighbors: Array<{
             nx: number;
@@ -1150,7 +1225,7 @@ export class AdventureCanvasController {
           for (const nb of neighbors) {
             if (nb.nx < 0 || nb.ny < 0 || nb.nx >= map.width || nb.ny >= map.height) continue;
             const nbTile = grid[nb.ny]?.[nb.nx];
-            if (!nbTile || nbTile.terrain === 'water') continue;
+            if (!nbTile || nbTile.terrain === 'water' || nbTile.bridge) continue;
             const nbKey = this.getTileBiomeKey(nb.nx, nb.ny);
             if (nbKey !== biomeKey && nbKey > biomeKey) {
               const bsp = this.borrowSprite(this.blendPool, this.blendLayer, blendCount++);
@@ -1162,13 +1237,26 @@ export class AdventureCanvasController {
           }
         }
 
-        // Organic feathered painted dirt & cobblestone roads
-        if (tile.road !== 'none') {
+        // Illustrated walkable river / magma bridge
+        if (tile.bridge) {
+          const brKey = this.sprites.getBridgeAssetKey(tile.bridge);
+          const resolvedBr = this.sprites.getIllustratedObjectTexture(brKey, () =>
+            this.sprites.getOrganicRoadTexture(tile.road === 'none' ? 'cobblestone' : tile.road, 15),
+          );
+          const brSp = this.borrowSprite(this.bridgePool, this.bridgeLayer, bridgeCount++);
+          brSp.texture = resolvedBr.texture;
+          brSp.anchor.set(0.5);
+          brSp.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE / 2);
+          brSp.width = 80;
+          brSp.height = 80;
+          brSp.alpha = fog === 1 ? 0.8 : 1;
+        } else if (tile.road !== 'none') {
+          // Organic feathered painted dirt & cobblestone roads
           let mask = 0;
-          if (y > 0 && grid[y - 1]?.[x]?.road !== 'none') mask |= 1;
-          if (x < map.width - 1 && row[x + 1]?.road !== 'none') mask |= 2;
-          if (y < map.height - 1 && grid[y + 1]?.[x]?.road !== 'none') mask |= 4;
-          if (x > 0 && row[x - 1]?.road !== 'none') mask |= 8;
+          if (y > 0 && (grid[y - 1]?.[x]?.road !== 'none' || grid[y - 1]?.[x]?.bridge)) mask |= 1;
+          if (x < map.width - 1 && (row[x + 1]?.road !== 'none' || row[x + 1]?.bridge)) mask |= 2;
+          if (y < map.height - 1 && (grid[y + 1]?.[x]?.road !== 'none' || grid[y + 1]?.[x]?.bridge)) mask |= 4;
+          if (x > 0 && (row[x - 1]?.road !== 'none' || row[x - 1]?.bridge)) mask |= 8;
 
           const rsp = this.borrowSprite(this.roadPool, this.roadLayer, roadCount++);
           rsp.texture = this.sprites.getOrganicRoadTexture(tile.road, mask);
@@ -1177,7 +1265,42 @@ export class AdventureCanvasController {
           rsp.height = ADVENTURE_TILE_SIZE;
         }
 
-        // Oversized 2.5D illustrated obstacles (trees, alpine/snow/volcanic/obsidian mountains, reefs, craters)
+        // Passable non-blocking biome micro-flora, snowdrifts, crystals, flagstones & wayside markers
+        if (
+          tile.decorKind &&
+          !tile.objectId &&
+          !tile.obstacleKind &&
+          tile.road === 'none' &&
+          !tile.bridge
+        ) {
+          const decHash = ((x * 2654435761) ^ (y * 1597334677)) >>> 0;
+          const decKey = this.sprites.getDecorAssetKey(tile.decorKind);
+          const resolvedDec = this.sprites.getIllustratedObjectTexture(decKey, () =>
+            this.sprites.getGroundShadowTexture(),
+          );
+          if (resolvedDec.isIllustrated) {
+            const dSp = this.borrowSprite(this.decorPool, this.decorLayer, decorCount++);
+            dSp.texture = resolvedDec.texture;
+            const isFlatGround =
+              tile.decorKind === 'ancient_stones' || tile.decorKind === 'snow_drift';
+            dSp.anchor.set(0.5, isFlatGround ? 0.64 : 0.78);
+            const dSz = (isFlatGround ? 48 : 42) + ((decHash & 0x0f) / 15) * 14;
+            const dJx = (((decHash >>> 4) & 0x0f) / 15 - 0.5) * 14;
+            const dJy = (((decHash >>> 8) & 0x0f) / 15 - 0.5) * 10;
+            dSp.position.set(
+              px + ADVENTURE_TILE_SIZE / 2 + dJx,
+              py + ADVENTURE_TILE_SIZE * (isFlatGround ? 0.64 : 0.76) + dJy,
+            );
+            dSp.width = dSz;
+            dSp.height = dSz;
+            if (((decHash >>> 12) & 1) === 1) {
+              dSp.scale.x = -Math.abs(dSp.scale.x);
+            }
+            dSp.alpha = fog === 1 ? 0.68 : 0.96;
+          }
+        }
+
+        // Oversized 2.5D illustrated obstacles (trees, mountains, waterfalls, ponds, ice arches, ruins, fungi)
         if (tile.obstacleKind) {
           const obsKey = this.sprites.getObstacleAssetKey(
             tile.obstacleKind,
@@ -1196,53 +1319,94 @@ export class AdventureCanvasController {
 
           const isMountain =
             tile.obstacleKind === 'mountain' || tile.obstacleKind === 'cavern_wall';
+          const isForest = tile.obstacleKind === 'forest';
+          const isGroundPond = tile.obstacleKind === 'scenic_pond';
+          const isTallLandmark =
+            tile.obstacleKind === 'waterfall_cliff' ||
+            tile.obstacleKind === 'ice_arch' ||
+            tile.obstacleKind === 'snow_ruins' ||
+            tile.obstacleKind === 'desert_mesa';
+          const isFocalProp =
+            isGroundPond ||
+            isTallLandmark ||
+            tile.obstacleKind === 'ruins' ||
+            tile.obstacleKind === 'standing_stones' ||
+            tile.obstacleKind === 'boulder' ||
+            tile.obstacleKind === 'cavern_fungi' ||
+            tile.obstacleKind === 'stalagmite' ||
+            tile.obstacleKind === 'bone_cairn' ||
+            tile.obstacleKind === 'fallen_log' ||
+            tile.obstacleKind === 'ancient_statue' ||
+            tile.obstacleKind === 'ruined_wall';
           const obsHash = ((x * 73856093) ^ (y * 19349663) ^ 0x5f3759df) >>> 0;
           const rand01 = (shift: number) => ((obsHash >>> shift) & 0xff) / 255;
 
-          // Interior mountain peaks rise taller than outer foothills for dramatic alpine silhouettes
-          let peakBoost = 1;
-          if (isMountain) {
-            let mNeighbors = 0;
-            if (grid[y - 1]?.[x]?.obstacleKind === tile.obstacleKind) mNeighbors++;
-            if (grid[y + 1]?.[x]?.obstacleKind === tile.obstacleKind) mNeighbors++;
-            if (row[x - 1]?.obstacleKind === tile.obstacleKind) mNeighbors++;
-            if (row[x + 1]?.obstacleKind === tile.obstacleKind) mNeighbors++;
-            if (mNeighbors >= 3) peakBoost = 1.12;
-            else if (mNeighbors === 2) peakBoost = 1.05;
+          // Interior mountain peaks rise taller & interior forest canopies overlap lushly
+          let clusterBoost = 1;
+          if (isMountain || isForest) {
+            let nSame = 0;
+            if (grid[y - 1]?.[x]?.obstacleKind === tile.obstacleKind) nSame++;
+            if (grid[y + 1]?.[x]?.obstacleKind === tile.obstacleKind) nSame++;
+            if (row[x - 1]?.obstacleKind === tile.obstacleKind) nSame++;
+            if (row[x + 1]?.obstacleKind === tile.obstacleKind) nSame++;
+            if (nSame >= 3) clusterBoost = isMountain ? 1.13 : 1.14;
+            else if (nSame === 2) clusterBoost = isMountain ? 1.05 : 1.07;
           }
 
-          const baseSz = isMountain ? 108 : 96;
+          const baseSz = isMountain
+            ? 110
+            : isForest
+              ? 100
+              : tile.obstacleKind === 'waterfall_cliff'
+                ? 122
+                : isTallLandmark
+                  ? 108
+                  : isGroundPond
+                    ? 94
+                    : isFocalProp
+                      ? tile.obstacleKind === 'ruins' || tile.obstacleKind === 'ruined_wall'
+                        ? 100
+                        : tile.obstacleKind === 'boulder'
+                          ? 80
+                          : tile.obstacleKind === 'fallen_log'
+                            ? 92
+                            : 94
+                      : 92;
           const scaleVar = isMountain
             ? 0.90 + rand01(0) * 0.24
-            : 0.86 + rand01(0) * 0.28;
-          const sz = Math.round(baseSz * scaleVar * peakBoost);
-          const jitterX = (rand01(8) - 0.5) * 10;
-          const jitterY = (rand01(16) - 0.5) * 8;
-          const flipX = ((obsHash >>> 24) & 1) === 1;
+            : isForest
+              ? 0.88 + rand01(0) * 0.26
+              : 0.92 + rand01(0) * 0.16;
+          const sz = Math.round(baseSz * scaleVar * clusterBoost);
+          const jitterX = (rand01(8) - 0.5) * (isFocalProp ? 6 : 10);
+          const jitterY = (rand01(16) - 0.5) * (isFocalProp ? 5 : 8);
+          const flipX = !isGroundPond && ((obsHash >>> 24) & 1) === 1;
           const tintPalette = [0xffffff, 0xf7f3ea, 0xeef3f7, 0xf2ede2];
           const obsTint = tintPalette[(obsHash >>> 25) & 3];
 
-          const sh = this.borrowSprite(
-            this.obstacleShadowPool,
-            this.shadowLayer,
-            obsShadowCount++,
-          );
-          sh.texture = shadowTex;
-          sh.anchor.set(0.5);
-          sh.position.set(
-            px + ADVENTURE_TILE_SIZE / 2 + jitterX,
-            py + ADVENTURE_TILE_SIZE * 0.84 + jitterY,
-          );
-          sh.width = sz * 0.72;
-          sh.height = sz * 0.28;
-          sh.alpha = fog === 1 ? 0.35 : 0.58;
+          if (!isGroundPond) {
+            const sh = this.borrowSprite(
+              this.obstacleShadowPool,
+              this.shadowLayer,
+              obsShadowCount++,
+            );
+            sh.texture = shadowTex;
+            sh.anchor.set(0.5);
+            sh.position.set(
+              px + ADVENTURE_TILE_SIZE / 2 + jitterX,
+              py + ADVENTURE_TILE_SIZE * 0.84 + jitterY,
+            );
+            sh.width = sz * 0.72;
+            sh.height = sz * 0.28;
+            sh.alpha = fog === 1 ? 0.35 : 0.58;
+          }
 
           const osp = this.borrowSprite(this.obstaclePool, this.obstacleLayer, obstacleCount++);
           osp.texture = resolved.texture;
-          osp.anchor.set(0.5, 0.88);
+          osp.anchor.set(0.5, isGroundPond ? 0.68 : 0.88);
           osp.position.set(
             px + ADVENTURE_TILE_SIZE / 2 + jitterX,
-            py + ADVENTURE_TILE_SIZE * 0.94 + jitterY,
+            py + ADVENTURE_TILE_SIZE * (isGroundPond ? 0.68 : 0.94) + jitterY,
           );
           osp.width = sz;
           osp.height = sz;
@@ -1250,8 +1414,80 @@ export class AdventureCanvasController {
             osp.scale.x = -Math.abs(osp.scale.x);
           }
           osp.tint = obsTint;
-          osp.zIndex = y * 100 + Math.round(jitterY) + (isMountain ? 25 : 20);
+          osp.zIndex =
+            y * 100 +
+            Math.round(jitterY) +
+            (isGroundPond ? 8 : isMountain || isTallLandmark ? 25 : isForest ? 22 : 20);
           osp.alpha = fog === 1 ? 0.75 : 1;
+        }
+
+        // Crisp world-space biome ambient life specks (fireflies, snow flurries, waterfall mist, lava embers, cavern spores)
+        if (maxAmbient > 0 && ambientCount < maxAmbient && fog === 2) {
+          const aHash = ((x * 48611) ^ (y * 97813) ^ 0x9e3779b9) >>> 0;
+          const isWaterOrIceFeat =
+            tile.obstacleKind === 'waterfall_cliff' || tile.obstacleKind === 'ice_arch';
+          if (isWaterOrIceFeat || (aHash & 0x1f) === 0) {
+            let mode: 'firefly' | 'snow' | 'ember' | 'spore' | null = null;
+            let tint = 0xfef08a;
+            if (isWaterOrIceFeat) {
+              mode = 'snow';
+              tint = tile.obstacleKind === 'waterfall_cliff' ? 0xbae6fd : 0x7dd3fc;
+            } else if (
+              this.activeLayer === 1 &&
+              (tile.obstacleKind === 'cavern_fungi' ||
+                tile.decorKind === 'crystal_outcrop' ||
+                tile.terrain === 'lava' ||
+                (aHash & 0x20) !== 0)
+            ) {
+              mode = tile.terrain === 'lava' ? 'ember' : 'spore';
+              tint = tile.terrain === 'lava' ? 0xfb923c : 0x5eead4;
+            } else if (tile.terrain === 'snow' || tile.decorKind === 'crystal_outcrop') {
+              mode = 'snow';
+              tint = tile.decorKind === 'crystal_outcrop' ? 0x7dd3fc : 0xe0f2fe;
+            } else if (tile.terrain === 'lava') {
+              mode = 'ember';
+              tint = 0xf97316;
+            } else if (
+              tile.obstacleKind === 'forest' ||
+              tile.obstacleKind === 'scenic_pond' ||
+              tile.terrain === 'swamp' ||
+              tile.terrain === 'grass'
+            ) {
+              mode = 'firefly';
+              tint = tile.terrain === 'swamp' ? 0xa3e635 : 0xfde68a;
+            }
+
+            if (mode) {
+              const mSp = this.borrowSprite(
+                this.ambientLifePool,
+                this.ambientLifeLayer,
+                ambientCount++,
+              );
+              mSp.texture = glowTex;
+              mSp.anchor.set(0.5);
+              mSp.blendMode = 'add';
+              mSp.tint = tint;
+              const mSz = mode === 'snow' ? 3.2 : 3.8 + (aHash & 3) * 0.6;
+              mSp.width = mSz * 2.2;
+              mSp.height = mSz * 2.2;
+              const bx = px + ADVENTURE_TILE_SIZE * (0.2 + ((aHash >>> 6) & 0xf) / 25);
+              const by = py + ADVENTURE_TILE_SIZE * (0.15 + ((aHash >>> 10) & 0xf) / 25);
+              mSp.position.set(bx, by);
+              const baseAlpha = mode === 'snow' ? 0.58 : 0.68;
+              mSp.alpha = baseAlpha;
+              this.ambientLifeSpecs.push({
+                sprite: mSp,
+                baseX: bx,
+                baseY: by,
+                driftX: mode === 'snow' ? 12 : 6 + (aHash & 5),
+                driftY: mode === 'firefly' ? 5 : 4,
+                phase: ((aHash >>> 14) & 0xff) * 0.025,
+                speed: mode === 'snow' ? 1.0 : 1.3 + ((aHash >>> 22) & 7) * 0.14,
+                baseAlpha,
+                mode,
+              });
+            }
+          }
         }
 
         // Explored (dimmed) fog overlay
@@ -1270,9 +1506,12 @@ export class AdventureCanvasController {
     this.activeWaterShimmerCount = shimmerCount;
     this.hideUnused(this.blendPool, blendCount);
     this.hideUnused(this.shorePool, shoreCount);
+    this.hideUnused(this.bridgePool, bridgeCount);
     this.hideUnused(this.roadPool, roadCount);
+    this.hideUnused(this.decorPool, decorCount);
     this.hideUnused(this.obstacleShadowPool, obsShadowCount);
     this.hideUnused(this.obstaclePool, obstacleCount);
+    this.hideUnused(this.ambientLifePool, ambientCount);
     this.hideUnused(this.fogPool, fogCount);
 
     // Toggleable subtle gilded map grid (off by default; toggled via G hotkey)
@@ -2224,9 +2463,13 @@ export class AdventureCanvasController {
     this.activeWaterShimmerCount = 0;
     this.blendPool.length = 0;
     this.shorePool.length = 0;
+    this.bridgePool.length = 0;
     this.roadPool.length = 0;
+    this.decorPool.length = 0;
     this.obstacleShadowPool.length = 0;
     this.obstaclePool.length = 0;
+    this.ambientLifePool.length = 0;
+    this.ambientLifeSpecs.length = 0;
     this.fogPool.length = 0;
     this.objectSprites.clear();
     this.heroSprites.clear();

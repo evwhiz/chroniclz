@@ -55,17 +55,29 @@ import {
   SafePortraitImg,
   computePlayerDailyIncome,
   formatNumber,
+  getCreatureAccentHex,
+  getHeroEffectiveStats,
   getMonsterQuantityTier,
   getTownTierSummary,
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
 import {
+  AbilityBadgesRow,
   GuardedByWarningBadge,
+  MoveCostBadge,
+  StatBaseModValue,
+  ThreatBadge,
   VisitStatusBadge,
   type GuardedByInfo,
   type ObjectVisitStatusInfo,
 } from './RichTooltip';
+import {
+  computeEnemyStackDamageRange,
+  computeHeroArmyDamageRange,
+  type MoveCostPreview,
+  type ThreatAssessment,
+} from './hudLogic';
 import {
   GRAPHICS_QUALITY_DESCRIPTIONS,
   GRAPHICS_QUALITY_LABELS,
@@ -94,6 +106,7 @@ export interface PauseMenuModalProps {
 
 const HOTKEY_REFERENCE: Array<[string, string]> = [
   ['E', 'End Turn'],
+  ['N', 'Next Action (Unmoved Hero / Unbuilt Town)'],
   ['H', 'Next Hero'],
   ['T', 'Next Town'],
   ['M', 'Move Hero Along Path'],
@@ -1668,6 +1681,9 @@ export interface InspectTooltipData {
   owner?: PlayerState | null;
   visitStatus?: ObjectVisitStatusInfo | null;
   guardedBy?: GuardedByInfo | null;
+  threat?: ThreatAssessment | null;
+  moveCost?: MoveCostPreview | null;
+  isEnemyHero?: boolean;
   fogState: 0 | 1 | 2;
 }
 
@@ -1675,6 +1691,7 @@ export interface RightClickInspectTooltipProps {
   data: InspectTooltipData;
   creaturesById: Record<CreatureId, CreatureDefinition>;
   artifactsById: Record<ArtifactId, ArtifactDefinition>;
+  assets?: UiAssetResolver;
   onDismiss: () => void;
 }
 
@@ -1682,11 +1699,12 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
   data,
   creaturesById,
   artifactsById,
+  assets,
   onDismiss,
 }) => {
-  // Clamp position inside viewport
-  const left = Math.min(window.innerWidth - 300, Math.max(12, data.screenX + 12));
-  const top = Math.min(window.innerHeight - 220, Math.max(12, data.screenY + 12));
+  // Clamp position inside viewport (accounts for 312px popover width)
+  const left = Math.min(window.innerWidth - 324, Math.max(12, data.screenX + 12));
+  const top = Math.min(window.innerHeight - 250, Math.max(50, data.screenY + 12));
 
   return (
     <div
@@ -1706,54 +1724,150 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           <div style={{ marginTop: 4 }}>Send a hero nearby to lift the shroud.</div>
         </div>
       ) : data.hero ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-              {data.hero.name}
-            </strong>
-            <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-              Lv.{data.hero.level} {humanizeId(data.hero.heroClass)}
-            </span>
-          </div>
-          {data.owner && (
-            <div style={{ fontSize: '0.74rem', color: PLAYER_COLOR_HEX[data.owner.color].light }}>
-              {data.owner.name} ({FACTION_META[data.owner.faction].name})
-            </div>
-          )}
-          <div style={{ fontSize: '0.74rem', color: 'var(--text-primary)' }}>
-            Attack {data.hero.stats.attack} · Defense {data.hero.stats.defense} · Power{' '}
-            {data.hero.stats.power} · Knowledge {data.hero.stats.knowledge}
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
-            {data.hero.army.map((slot, idx) => {
-              if (!slot) return null;
-              const cr = creaturesById[slot.creatureId];
-              const tier = getMonsterQuantityTier(slot.count);
-              return (
-                <span
-                  key={idx}
-                  className="pill-badge"
-                  style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-parchment)' }}
+        (() => {
+          const hero = data.hero;
+          if (!hero) return null;
+          const effective = getHeroEffectiveStats(hero, artifactsById);
+          const dmgRange = computeHeroArmyDamageRange(hero.army, creaturesById);
+          const accent = FACTION_META[hero.faction].accentHex;
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <SafePortraitImg
+                  src={assets?.getHeroPortraitUrl?.(hero.templateId, hero.faction)}
+                  fallbackSrc={assets?.getHeroFallbackUrl?.(hero.templateId, hero.faction)}
+                  alt={hero.name}
+                  size={44}
+                  accent={accent}
+                  rounded={7}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <strong className="font-display" style={{ color: 'var(--gold-bright)', fontSize: '0.88rem' }}>
+                      {hero.name}
+                    </strong>
+                    <span style={{ fontSize: '0.7rem', color: accent, fontWeight: 700 }}>
+                      Lv.{hero.level}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
+                    {humanizeId(hero.heroClass)}
+                    {data.owner && (
+                      <>
+                        {' · '}
+                        <span style={{ color: PLAYER_COLOR_HEX[data.owner.color].light }}>
+                          {data.owner.name}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {(data.isEnemyHero || data.threat || data.moveCost || dmgRange.totalMax > 0) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 4,
+                    padding: '5px 7px',
+                    borderRadius: 6,
+                    background: 'rgba(5, 8, 16, 0.76)',
+                    border: '1px solid rgba(217, 178, 76, 0.24)',
+                  }}
                 >
-                  {tier.label} {cr?.pluralName ?? slot.creatureId}
-                </span>
-              );
-            })}
-          </div>
-        </div>
+                  {data.threat && <ThreatBadge threat={data.threat} />}
+                  {data.moveCost && <MoveCostBadge moveCost={data.moveCost} />}
+                  {dmgRange.totalMax > 0 && (
+                    <span
+                      className="pill-badge"
+                      style={{
+                        background: 'rgba(217, 178, 76, 0.14)',
+                        border: '1px solid rgba(217, 178, 76, 0.36)',
+                        color: '#fde68a',
+                        fontSize: '0.67rem',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      Dmg {formatNumber(dmgRange.totalMin)}–{formatNumber(dmgRange.totalMax)}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 4,
+                  fontSize: '0.71rem',
+                  textAlign: 'center',
+                }}
+              >
+                {(
+                  [
+                    ['ATK', hero.stats.attack, effective.total.attack],
+                    ['DEF', hero.stats.defense, effective.total.defense],
+                    ['POW', hero.stats.power, effective.total.power],
+                    ['KNW', hero.stats.knowledge, effective.total.knowledge],
+                  ] as const
+                ).map(([label, base, mod]) => (
+                  <div
+                    key={label}
+                    style={{
+                      padding: '3px 4px',
+                      borderRadius: 5,
+                      background: 'rgba(5, 8, 16, 0.7)',
+                      border: '1px solid rgba(217, 178, 76, 0.2)',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.57rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                      {label}
+                    </div>
+                    <StatBaseModValue base={base} mod={mod} />
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {hero.army.map((slot, idx) => {
+                  if (!slot) return null;
+                  const cr = creaturesById[slot.creatureId];
+                  const tier = getMonsterQuantityTier(slot.count);
+                  return (
+                    <span
+                      key={idx}
+                      className="pill-badge"
+                      style={{
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(217, 178, 76, 0.22)',
+                        color: 'var(--text-parchment)',
+                        fontSize: '0.67rem',
+                      }}
+                    >
+                      {tier.label} {cr?.pluralName ?? slot.creatureId}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()
       ) : data.town ? (
         (() => {
-          const tier = getTownTierSummary(data.town);
+          const town = data.town;
+          if (!town) return null;
+          const tier = getTownTierSummary(town);
           return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <FactionCrestSvg faction={data.town.faction} size={22} />
+                <FactionCrestSvg faction={town.faction} size={24} />
                 <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-                  {data.town.name}
+                  {town.name}
                 </strong>
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                {FACTION_META[data.town.faction].name} Town · Owner:{' '}
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                {FACTION_META[town.faction].name} Town · Owner:{' '}
                 <strong style={{ color: data.owner ? PLAYER_COLOR_HEX[data.owner.color].light : '#cbd5e1' }}>
                   {data.owner?.name ?? 'Neutral'}
                 </strong>
@@ -1784,41 +1898,133 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
                   </span>
                 )}
               </div>
+              {(data.threat || data.moveCost) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {data.threat && <ThreatBadge threat={data.threat} />}
+                  {data.moveCost && <MoveCostBadge moveCost={data.moveCost} />}
+                </div>
+              )}
             </div>
           );
         })()
       ) : data.object ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-            {data.object.name || humanizeId(data.object.type)}
-          </strong>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {data.object.type !== 'neutral_stack' && (
+            <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
+              {data.object.name || humanizeId(data.object.type)}
+            </strong>
+          )}
           {data.visitStatus && <VisitStatusBadge info={data.visitStatus} />}
           {data.guardedBy && (
-            <GuardedByWarningBadge guard={data.guardedBy} creaturesById={creaturesById} />
+            <GuardedByWarningBadge
+              guard={data.guardedBy}
+              creaturesById={creaturesById}
+              threat={data.threat}
+              moveCost={data.moveCost}
+              assets={assets}
+            />
+          )}
+          {!data.guardedBy && data.object.type !== 'neutral_stack' && (data.threat || data.moveCost) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {data.threat && <ThreatBadge threat={data.threat} />}
+              {data.moveCost && <MoveCostBadge moveCost={data.moveCost} />}
+            </div>
           )}
 
           {data.object.type === 'neutral_stack' && data.object.data.creatureId && (
             <>
               {(() => {
-                const cr = creaturesById[data.object.data.creatureId];
-                const cnt = data.object.data.stackCount ?? 1;
+                const obj = data.object;
+                const creatureId = obj?.data.creatureId;
+                if (!obj || !creatureId) return null;
+                const cr = creaturesById[creatureId];
+                const cnt = obj.data.stackCount ?? 1;
                 const tier = getMonsterQuantityTier(cnt);
+                const dmg = cr ? computeEnemyStackDamageRange(cr, cnt) : null;
                 return (
-                  <>
-                    <div style={{ fontSize: '0.82rem', color: '#fde68a', fontWeight: 600 }}>
-                      {tier.label} ({tier.range}) {cr?.pluralName ?? data.object.data.creatureId}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <SafePortraitImg
+                        src={assets?.getCreaturePortraitUrl?.(creatureId)}
+                        fallbackSrc={assets?.getCreatureFallbackUrl?.(creatureId)}
+                        alt={cr?.name ?? creatureId}
+                        size={44}
+                        accent={cr ? getCreatureAccentHex(cr.faction) : '#fde68a'}
+                        rounded={7}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong className="font-display" style={{ color: '#fde68a', fontSize: '0.86rem' }}>
+                          {tier.label} {cr?.pluralName ?? humanizeId(creatureId)}
+                        </strong>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          Est. {tier.range} · Tier {cr?.tier ?? '?'}
+                          {cr ? ` · ${humanizeId(cr.faction)}` : ''}
+                        </div>
+                        {obj.data.disposition && (
+                          <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                            Disposition: {humanizeId(obj.data.disposition)}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    {cr && (
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                        Tier {cr.tier} · A:{cr.attack} D:{cr.defense} HP:{cr.hp} Spd:{cr.speed}
+
+                    {(data.threat || data.moveCost) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 4,
+                          padding: '5px 7px',
+                          borderRadius: 6,
+                          background: 'rgba(5, 8, 16, 0.76)',
+                          border: '1px solid rgba(217, 178, 76, 0.24)',
+                        }}
+                      >
+                        {data.threat && <ThreatBadge threat={data.threat} />}
+                        {data.moveCost && <MoveCostBadge moveCost={data.moveCost} />}
                       </div>
                     )}
-                    {data.object.data.disposition && (
-                      <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
-                        Disposition: {humanizeId(data.object.data.disposition)}
+
+                    {cr && dmg && (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(3, 1fr)',
+                          gap: 4,
+                          padding: '5px 7px',
+                          borderRadius: 6,
+                          background: 'rgba(255,255,255,0.04)',
+                          border: '1px solid rgba(217, 178, 76, 0.2)',
+                          fontSize: '0.69rem',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Atk</span> <strong>{cr.attack}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Def</span> <strong>{cr.defense}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>HP</span> <strong>{cr.hp}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Spd</span> <strong>{cr.speed}</strong>
+                        </div>
+                        <div style={{ gridColumn: 'span 2' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Dmg</span>{' '}
+                          <strong style={{ color: '#fde68a' }}>
+                            {dmg.unitMin}–{dmg.unitMax}
+                          </strong>{' '}
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.64rem' }}>
+                            (stack {formatNumber(dmg.stackMin)}–{formatNumber(dmg.stackMax)})
+                          </span>
+                        </div>
                       </div>
                     )}
-                  </>
+
+                    {cr && cr.abilities.length > 0 && <AbilityBadgesRow abilities={cr.abilities} />}
+                  </div>
                 );
               })()}
             </>
@@ -1864,10 +2070,14 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
             )}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-              {humanizeId(data.tile.terrain)}
+              {data.tile.bridge
+                ? data.tile.bridge.startsWith('stone')
+                  ? 'Stone Bridge'
+                  : 'Wooden Bridge'
+                : humanizeId(data.tile.terrain)}
             </strong>
             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
               ({data.tile.x}, {data.tile.y})
@@ -1875,15 +2085,30 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           </div>
           <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
             {data.tile.passable ? 'Passable terrain' : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
-            {data.tile.road !== 'none' ? ` · ${humanizeId(data.tile.road)} Road` : ''}
+            {data.tile.bridge
+              ? ` · ${data.tile.bridge.startsWith('stone') ? 'Stone Bridge' : 'Wooden Bridge'}`
+              : data.tile.road !== 'none'
+                ? ` · ${humanizeId(data.tile.road)} Road`
+                : ''}
           </div>
           {data.tile.dug && (
             <div style={{ fontSize: '0.71rem', color: '#f59e0b' }}>
               Already excavated for the Grail.
             </div>
           )}
+          {data.tile.passable && data.moveCost && !data.guardedBy && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <MoveCostBadge moveCost={data.moveCost} />
+            </div>
+          )}
           {data.guardedBy && (
-            <GuardedByWarningBadge guard={data.guardedBy} creaturesById={creaturesById} />
+            <GuardedByWarningBadge
+              guard={data.guardedBy}
+              creaturesById={creaturesById}
+              threat={data.threat}
+              moveCost={data.moveCost}
+              assets={assets}
+            />
           )}
         </div>
       )}

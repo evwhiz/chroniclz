@@ -487,6 +487,9 @@ export const RMG_ARCHETYPE_ORDER: readonly RmgArchetypeId[] = [
   'archipelago',
   'twin_valleys',
   'open_plains',
+  'riverlands',
+  'volcanic_caldera',
+  'frontier_marsh',
 ] as const;
 
 export const RMG_ARCHETYPE_META: Record<
@@ -522,6 +525,24 @@ export const RMG_ARCHETYPE_META: Record<
     label: 'Open Plains',
     shortLabel: 'Plains',
     description: 'Wide sweeping plains with fast road networks, groves, and scenic inland lakes.',
+  },
+  riverlands: {
+    id: 'riverlands',
+    label: 'Riverlands',
+    shortLabel: 'Rivers',
+    description: 'Braided winding rivers crossed by stone and timber bridges, water wheels, and wooded vales.',
+  },
+  volcanic_caldera: {
+    id: 'volcanic_caldera',
+    label: 'Volcanic Caldera',
+    shortLabel: 'Caldera',
+    description: 'Obsidian rim peaks and scorched magma ravines framing an ash-strewn relic basin.',
+  },
+  frontier_marsh: {
+    id: 'frontier_marsh',
+    label: 'Frontier Marsh',
+    shortLabel: 'Marsh',
+    description: 'Misty reed-lined wetlands, overgrown ruins, timber causeways, and sunken witch covens.',
   },
 };
 
@@ -960,3 +981,46 @@ export const DEFAULT_AUDIO_SETTINGS: Readonly<AudioSettings> = {
   sfxVolume: 0.85,
   muted: false,
 };
+
+// -----------------------------------------------------------------------------
+// RMG Map Elements & Scenery Density Slider
+// -----------------------------------------------------------------------------
+
+export const MAP_ELEMENT_DENSITY_MIN = 0.5;
+export const MAP_ELEMENT_DENSITY_MAX = 1.5;
+export const MAP_ELEMENT_DENSITY_DEFAULT = 1.0;
+export const MAP_ELEMENT_DENSITY_STEP = 0.1;
+
+export function getMapElementDensityMeta(value: number): {
+  label: string;
+  description: string;
+} {
+  if (value <= 0.65) {
+    return {
+      label: 'Sparse',
+      description: 'Open sightlines with lighter groves, landmarks, and optional side stops.',
+    };
+  }
+  if (value <= 0.85) {
+    return {
+      label: 'Balanced',
+      description: 'Moderate scenery, winding valleys, and curated exploration pockets.',
+    };
+  }
+  if (value <= 1.15) {
+    return {
+      label: 'Lush (Default)',
+      description: 'Storybook groves, framed citadels, waterfalls, flora, and fair frontier sites.',
+    };
+  }
+  if (value <= 1.35) {
+    return {
+      label: 'Storybook',
+      description: 'Abundant ruins, ponds, scenic ridges, flora beds, and bonus points of interest.',
+    };
+  }
+  return {
+    label: 'Packed',
+    description: 'Maximum fantasy diorama density with extra frontier vignettes and lush valleys.',
+  };
+}

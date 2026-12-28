@@ -252,11 +252,11 @@ describe('Iteration 8 Bug Fixes & Major Features', () => {
     expect(aiRes.prompt).toBeUndefined();
   });
 
-  it('Bug 3 & Feature: all 12 curated preset scenarios (3 per S/M/L/XL) are valid with zero unreachable objects', () => {
+  it('Bug 3 & Feature: all 20 curated preset scenarios (5 per S/M/L/XL) are valid with zero unreachable objects', () => {
     const sizes: MapSizeId[] = ['small', 'medium', 'large', 'xlarge'];
-    expect(PRESET_SCENARIOS.length).toBe(12);
+    expect(PRESET_SCENARIOS.length).toBe(20);
     for (const s of sizes) {
-      expect(getScenariosForSize(s).length).toBe(3);
+      expect(getScenariosForSize(s).length).toBe(5);
     }
 
     const colors = ['red', 'blue', 'tan', 'green', 'orange', 'purple', 'teal', 'pink'] as const;

@@ -4,6 +4,7 @@ export interface HotkeyHandlers {
   enabled: boolean;
   mode: 'menu' | 'adventure' | 'town' | 'combat' | 'modal';
   onEndTurn?: () => void;
+  onNextAction?: () => void;
   onNextHero?: () => void;
   onPrevTown?: () => void;
   onNextTown?: () => void;
@@ -33,7 +34,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 /**
  * Authentic HoMM III keyboard shortcuts:
- * E: End Turn | H: Next Hero | T: Next Town | M: Move Hero
+ * E: End Turn | N: Next Action | H: Next Hero | T: Next Town | M: Move Hero
  * W: Wait (Combat) | D: Defend (Combat) / Dig Grail (Adventure)
  * C: Spellbook | U: Surface/Underground | G: Map Grid | K: Kingdom Overview
  * V: Puzzle Map | Q: Auto-Combat | P: Pause | Space: Revisit/Confirm | Esc: Close/Pause
@@ -44,6 +45,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     enabled,
     mode,
     onEndTurn,
+    onNextAction,
     onNextHero,
     onPrevTown,
     onNextTown,
@@ -146,6 +148,10 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
           e.preventDefault();
           onEndTurn?.();
           break;
+        case 'n':
+          e.preventDefault();
+          onNextAction?.();
+          break;
         case 'h':
           e.preventDefault();
           onNextHero?.();
@@ -220,6 +226,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
     enabled,
     mode,
     onEndTurn,
+    onNextAction,
     onNextHero,
     onPrevTown,
     onNextTown,

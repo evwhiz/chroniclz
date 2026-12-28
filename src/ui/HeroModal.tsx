@@ -599,6 +599,8 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                             creature={creature}
                             count={slot.count}
                             assets={assets}
+                            ownerHero={hero}
+                            artifactsById={artifactsById}
                           />
                         ) : null
                       }
@@ -662,6 +664,8 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                       creature={creaturesById[hero.army[selectedArmySlot]!.creatureId]}
                       count={hero.army[selectedArmySlot]!.count}
                       assets={assets}
+                      ownerHero={hero}
+                      artifactsById={artifactsById}
                     />
                   </div>
                 )}

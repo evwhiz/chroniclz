@@ -23,9 +23,11 @@ import type {
   CreatureTier,
   DifficultyId,
   FactionId,
+  MapBridgeKind,
   MapCoord,
   MapLayer,
   MapObjectType,
+  MapObstacleKind,
   MapTile,
   NeutralDisposition,
   ResourceType,
@@ -48,7 +50,7 @@ export function createLayerGrid(
   layer: MapLayer,
   terrain: TerrainType,
   passable = true,
-  obstacleKind?: MapTile['obstacleKind'],
+  obstacleKind?: MapObstacleKind,
 ): MapTile[][] {
   const rows: MapTile[][] = new Array(height);
   for (let y = 0; y < height; y++) {
@@ -454,15 +456,19 @@ export class MapBuilder {
     layer: MapLayer,
     terrain: TerrainType,
     passable = terrain !== 'rock',
-    obstacleKind?: MapTile['obstacleKind'],
+    obstacleKind?: MapObstacleKind,
   ): void {
     const t = this.tile(x, y, layer);
     if (!t) return;
     t.terrain = terrain;
     t.passable = passable;
     t.obstacleKind = obstacleKind;
+    if (!passable || terrain === 'water' || terrain === 'rock') {
+      t.decorKind = undefined;
+    }
     if (!passable) {
       t.road = 'none';
+      t.bridge = undefined;
     }
   }
 
@@ -491,6 +497,7 @@ export class MapBuilder {
           t.terrain = terrain;
           t.passable = true;
           t.obstacleKind = undefined;
+          t.decorKind = undefined;
           if (zoneId !== undefined) t.zoneId = zoneId;
         }
       }
@@ -537,6 +544,7 @@ export class MapBuilder {
             t.terrain = terrain;
             t.passable = true;
             t.obstacleKind = undefined;
+            t.decorKind = undefined;
           }
         }
       }
@@ -547,6 +555,7 @@ export class MapBuilder {
         if (centerTile.terrain !== 'water' && centerTile.terrain !== 'rock') {
           centerTile.passable = true;
           centerTile.obstacleKind = undefined;
+          centerTile.decorKind = undefined;
           if (centerTile.road === 'none' || road === 'cobblestone') {
             centerTile.road = road;
           }
@@ -581,6 +590,104 @@ export class MapBuilder {
   }
 
   /**
+   * Carve a sinuous 4-connected winding river across a layer without overwriting
+   * towns, portals, shipyards, or already-placed key objects.
+   */
+  carveRiver(
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    layer: MapLayer,
+    options?: {
+      halfWidth?: number;
+      bankTerrain?: TerrainType;
+      bowAmp?: number;
+      waveFreq?: number;
+      channelTerrain?: 'water' | 'lava';
+    },
+  ): MapCoord[] {
+    const dxTotal = to.x - from.x;
+    const dyTotal = to.y - from.y;
+    const d = Math.hypot(dxTotal, dyTotal);
+    if (d < 2) return [];
+    const steps = Math.max(Math.abs(dxTotal), Math.abs(dyTotal), 1) * 2;
+    const perpX = -dyTotal / d;
+    const perpY = dxTotal / d;
+    const halfWidth = options?.halfWidth ?? 0;
+    const bankTerrain = options?.bankTerrain;
+    const channelTerrain = options?.channelTerrain ?? 'water';
+    const seedSign = ((from.x * 17 + from.y * 11 + to.x * 7 + to.y * 13) & 1) === 0 ? 1 : -1;
+    const bowAmp = options?.bowAmp ?? Math.min(3.5, d * 0.16) * seedSign;
+    const waveFreq = options?.waveFreq ?? 2;
+    const carved: MapCoord[] = [];
+
+    const stampWater = (tx: number, ty: number) => {
+      for (let dy = -halfWidth; dy <= halfWidth; dy++) {
+        for (let dx = -halfWidth; dx <= halfWidth; dx++) {
+          if (halfWidth > 0 && Math.abs(dx) + Math.abs(dy) > halfWidth + 1) continue;
+          const nx = tx + dx;
+          const ny = ty + dy;
+          if (nx < 2 || ny < 2 || nx >= this.width - 2 || ny >= this.height - 2) continue;
+          const t = this.map.layers[layer][ny][nx];
+          if (t.objectId) continue;
+          if (t.road !== 'none') {
+            // Preserve road crossings so stampRiverBridges can turn them into scenic bridges
+            continue;
+          }
+          t.terrain = channelTerrain;
+          t.passable = true;
+          t.obstacleKind = undefined;
+          t.decorKind = undefined;
+          carved.push({ x: nx, y: ny, layer });
+        }
+      }
+      if (bankTerrain) {
+        const bankR = halfWidth + 1;
+        for (let dy = -bankR; dy <= bankR; dy++) {
+          for (let dx = -bankR; dx <= bankR; dx++) {
+            const nx = tx + dx;
+            const ny = ty + dy;
+            if (nx < 2 || ny < 2 || nx >= this.width - 2 || ny >= this.height - 2) continue;
+            const nt = this.map.layers[layer][ny][nx];
+            if (
+              nt.terrain !== channelTerrain &&
+              nt.terrain !== 'water' &&
+              nt.terrain !== 'rock' &&
+              nt.passable &&
+              !nt.obstacleKind &&
+              !nt.objectId &&
+              nt.road === 'none'
+            ) {
+              nt.terrain = bankTerrain;
+            }
+          }
+        }
+      }
+    };
+
+    let prevX = clamp(Math.round(from.x), 2, this.width - 3);
+    let prevY = clamp(Math.round(from.y), 2, this.height - 3);
+    stampWater(prevX, prevY);
+
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps;
+      const sway =
+        Math.sin(f * Math.PI) * bowAmp +
+        Math.sin(f * Math.PI * waveFreq) * Math.min(1.6, Math.abs(bowAmp) * 0.45);
+      const px = clamp(Math.round(from.x + dxTotal * f + perpX * sway), 2, this.width - 3);
+      const py = clamp(Math.round(from.y + dyTotal * f + perpY * sway), 2, this.height - 3);
+      if (px === prevX && py === prevY) continue;
+      if (px !== prevX && py !== prevY) {
+        if ((i & 1) === 0) stampWater(px, prevY);
+        else stampWater(prevX, py);
+      }
+      stampWater(px, py);
+      prevX = px;
+      prevY = py;
+    }
+    return carved;
+  }
+
+  /**
    * Lay a clean road connecting `from` to `to` while avoiding objects & water
    * when possible (builds bridges over water only if `allowBridge` is true).
    */
@@ -605,6 +712,7 @@ export class MapBuilder {
           t.terrain = fallbackTerrain;
           t.passable = true;
           t.obstacleKind = undefined;
+          t.decorKind = undefined;
           t.road = road;
         }
       } else {
@@ -612,9 +720,11 @@ export class MapBuilder {
           t.terrain = fallbackTerrain;
           t.passable = true;
           t.obstacleKind = undefined;
+          t.decorKind = undefined;
         }
         if (t.road === 'none' || road === 'cobblestone') {
           t.road = road;
+          t.decorKind = undefined;
         }
       }
 
@@ -650,6 +760,242 @@ export class MapBuilder {
       x = bestX;
       y = bestY;
     }
+  }
+
+  /**
+   * Lay a crisp single-tile 4-connected organic road using bounded A* that strongly
+   * reuses existing roads, curves around forests/mountains, avoids parallel 1-tile
+   * road lanes & 2×2 road quads, and skirts occupied objects.
+   */
+  laySmartRoad(
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    layer: MapLayer,
+    road: RoadType,
+    fallbackTerrain: TerrainType,
+    options?: {
+      allowWaterCrossing?: boolean;
+      allowCarveObstacles?: boolean;
+    },
+  ): MapCoord[] {
+    const sx = clamp(Math.round(from.x), 1, this.width - 2);
+    const sy = clamp(Math.round(from.y), 1, this.height - 2);
+    const tx = clamp(Math.round(to.x), 1, this.width - 2);
+    const ty = clamp(Math.round(to.y), 1, this.height - 2);
+
+    const allowWater = Boolean(options?.allowWaterCrossing);
+    const allowCarve = options?.allowCarveObstacles !== false;
+    const grid = this.map.layers[layer];
+
+    const stampOne = (px: number, py: number) => {
+      const t = grid[py]?.[px];
+      if (!t) return;
+      if (t.terrain === 'water') {
+        if (!allowWater) return;
+        t.terrain = fallbackTerrain;
+        t.passable = true;
+        t.obstacleKind = undefined;
+        t.decorKind = undefined;
+      } else if (t.terrain === 'rock' || !t.passable) {
+        if (!allowCarve) return;
+        t.terrain = fallbackTerrain;
+        t.passable = true;
+        t.obstacleKind = undefined;
+        t.decorKind = undefined;
+      }
+      t.decorKind = undefined;
+      if (road !== 'none' && (t.road === 'none' || road === 'cobblestone')) {
+        t.road = road;
+      }
+    };
+
+    if (sx === tx && sy === ty) {
+      stampOne(sx, sy);
+      return [{ x: sx, y: sy, layer }];
+    }
+
+    const pad = 10;
+    const minX = Math.max(1, Math.min(sx, tx) - pad);
+    const maxX = Math.min(this.width - 2, Math.max(sx, tx) + pad);
+    const minY = Math.max(1, Math.min(sy, ty) - pad);
+    const maxY = Math.min(this.height - 2, Math.max(sy, ty) + pad);
+    const boxW = maxX - minX + 1;
+    const boxH = maxY - minY + 1;
+    const total = boxW * boxH;
+
+    const idxOf = (x: number, y: number) => (y - minY) * boxW + (x - minX);
+    const startIdx = idxOf(sx, sy);
+    const goalIdx = idxOf(tx, ty);
+
+    const gScore = new Float32Array(total);
+    gScore.fill(1e9);
+    const parent = new Int32Array(total);
+    parent.fill(-1);
+    const closed = new Uint8Array(total);
+
+    // Compact binary min-heap on (f, nodeIdx)
+    const heapF: number[] = [];
+    const heapN: number[] = [];
+    const heapPush = (f: number, n: number) => {
+      let i = heapF.length;
+      heapF.push(f);
+      heapN.push(n);
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heapF[p] <= f) break;
+        heapF[i] = heapF[p];
+        heapN[i] = heapN[p];
+        i = p;
+      }
+      heapF[i] = f;
+      heapN[i] = n;
+    };
+    const heapPop = (): number => {
+      const top = heapN[0];
+      const lastF = heapF.pop()!;
+      const lastN = heapN.pop()!;
+      const len = heapF.length;
+      if (len > 0) {
+        let i = 0;
+        while (true) {
+          const l = (i << 1) + 1;
+          if (l >= len) break;
+          const r = l + 1;
+          const c = r < len && heapF[r] < heapF[l] ? r : l;
+          if (heapF[c] >= lastF) break;
+          heapF[i] = heapF[c];
+          heapN[i] = heapN[c];
+          i = c;
+        }
+        heapF[i] = lastF;
+        heapN[i] = lastN;
+      }
+      return top;
+    };
+
+    const isRoadLike = (x: number, y: number): boolean => {
+      const t = grid[y]?.[x];
+      return Boolean(t && (t.road !== 'none' || t.bridge));
+    };
+
+    const wouldMakeQuad = (x: number, y: number, cx: number, cy: number): boolean => {
+      const r = (qx: number, qy: number) =>
+        (qx === x && qy === y) || (qx === cx && qy === cy) || isRoadLike(qx, qy);
+      return (
+        (r(x - 1, y) && r(x, y - 1) && r(x - 1, y - 1)) ||
+        (r(x + 1, y) && r(x, y - 1) && r(x + 1, y - 1)) ||
+        (r(x - 1, y) && r(x, y + 1) && r(x - 1, y + 1)) ||
+        (r(x + 1, y) && r(x, y + 1) && r(x + 1, y + 1))
+      );
+    };
+
+    const dirs: ReadonlyArray<[number, number]> = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ];
+
+    gScore[startIdx] = 0;
+    heapPush((Math.abs(tx - sx) + Math.abs(ty - sy)) * 0.35, startIdx);
+
+    let found = false;
+    while (heapN.length > 0) {
+      const cur = heapPop();
+      if (closed[cur]) continue;
+      if (cur === goalIdx) {
+        found = true;
+        break;
+      }
+      closed[cur] = 1;
+
+      const curLocalY = Math.floor(cur / boxW);
+      const cx = minX + (cur - curLocalY * boxW);
+      const cy = minY + curLocalY;
+      const curG = gScore[cur];
+
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + dirs[d][0];
+        const ny = cy + dirs[d][1];
+        if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+        const ni = idxOf(nx, ny);
+        if (closed[ni]) continue;
+
+        const nt = grid[ny][nx];
+        const isGoal = nx === tx && ny === ty;
+        let stepCost = 1.0;
+
+        if (nt.terrain === 'water') {
+          if (!allowWater) continue;
+          stepCost = 4.8;
+        } else if (nt.terrain === 'lava' && fallbackTerrain !== 'lava') {
+          if (!allowWater) continue;
+          stepCost = 4.8;
+        } else if (nt.road !== 'none' || nt.bridge) {
+          stepCost = 0.35;
+        } else if (!nt.passable || nt.terrain === 'rock') {
+          if (!allowCarve && !isGoal) continue;
+          stepCost = isGoal ? 1.0 : 3.8;
+        } else {
+          // Subtle deterministic meander so open-plain roads bend gracefully
+          const hash = ((nx * 374761393 + ny * 668265263) >>> 16) % 7;
+          stepCost = 1.0 + hash * 0.06;
+        }
+
+        if (nt.objectId && !isGoal) {
+          stepCost += 5.5;
+        }
+
+        // Strongly penalize running parallel to an existing road or forming a 2×2 road quad
+        if (!isGoal && nt.road === 'none' && !nt.bridge) {
+          let adjOtherRoads = 0;
+          for (let k = 0; k < 4; k++) {
+            const ax = nx + dirs[k][0];
+            const ay = ny + dirs[k][1];
+            if (ax === cx && ay === cy) continue;
+            if (isRoadLike(ax, ay)) adjOtherRoads++;
+          }
+          if (adjOtherRoads >= 1) {
+            stepCost += 2.4;
+          }
+          if (wouldMakeQuad(nx, ny, cx, cy)) {
+            stepCost += 4.0;
+          }
+        }
+
+        const candG = curG + stepCost;
+        if (candG < gScore[ni]) {
+          gScore[ni] = candG;
+          parent[ni] = cur;
+          const h = (Math.abs(tx - nx) + Math.abs(ty - ny)) * 0.35;
+          heapPush(candG + h, ni);
+        }
+      }
+    }
+
+    if (!found) {
+      this.carveCorridor(from, to, layer, fallbackTerrain, 0, road, allowWater);
+      return [
+        { x: sx, y: sy, layer },
+        { x: tx, y: ty, layer },
+      ];
+    }
+
+    const path: MapCoord[] = [];
+    let p = goalIdx;
+    while (p !== -1) {
+      const pyLocal = Math.floor(p / boxW);
+      const px = minX + (p - pyLocal * boxW);
+      const py = minY + pyLocal;
+      path.push({ x: px, y: py, layer });
+      p = parent[p];
+    }
+    path.reverse();
+
+    for (const c of path) {
+      stampOne(c.x, c.y);
+    }
+    return path;
   }
 
   /** Find nearest free passable land tile without an object. */
@@ -748,10 +1094,14 @@ export class MapBuilder {
       t.terrain = 'water';
       t.passable = true;
       t.obstacleKind = undefined;
+      t.decorKind = undefined;
     } else if (!t.passable || t.terrain === 'rock' || t.terrain === 'water') {
       t.terrain = params.fallbackTerrain ?? (coord.layer === 1 ? 'subterranean' : 'grass');
       t.passable = true;
       t.obstacleKind = undefined;
+      t.decorKind = undefined;
+    } else {
+      t.decorKind = undefined;
     }
 
     // If an object was already on this tile, remove stale reference.
@@ -1925,6 +2275,8 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
 
   // Pass 4: Final visual cohesion sweep after reachability carving —
   // prune any newly orphaned 0-cardinal-neighbor road stubs or isolated 1-tile forest/mountain speckles.
+  // Intentional focal props (ruins, standing_stones, boulder, cavern_fungi, stalagmite, bone_cairn)
+  // and walkable bridge tiles are preserved.
   const cardinalDirs: Array<[number, number]> = [
     [0, -1],
     [1, 0],
@@ -1938,11 +2290,11 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const tile = grid[y][x];
-        if (tile.road !== 'none') {
+        if (tile.road !== 'none' && !tile.bridge) {
           let cRoads = 0;
           for (const [dx, dy] of cardinalDirs) {
             const nt = grid[y + dy]?.[x + dx];
-            if (nt && nt.road !== 'none') cRoads++;
+            if (nt && (nt.road !== 'none' || nt.bridge)) cRoads++;
           }
           if (cRoads === 0) tile.road = 'none';
         }
@@ -1956,6 +2308,9 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
             }
           }
           if (obsNeighbors === 0) clearObs.push([x, y]);
+        }
+        if (tile.decorKind && (!tile.passable || tile.objectId || tile.road !== 'none' || tile.terrain === 'water' || tile.terrain === 'rock')) {
+          tile.decorKind = undefined;
         }
       }
     }
@@ -1971,4 +2326,340 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
   ).length;
 
   return { repaired, relocated, removed };
+}
+
+/**
+ * Converts narrow road crossings over water (or lava ravines) into walkable,
+ * visually cohesive stone or wooden bridges with clean bridgehead approaches.
+ */
+export function stampRiverBridges(
+  map: AdventureMap,
+  preferredStyle: 'stone' | 'wood' = 'stone',
+): number {
+  const { width, height } = map;
+  const grid = map.layers[0];
+  let bridgesPlaced = 0;
+
+  const isWater = (t: MapTile | undefined): boolean =>
+    Boolean(t && t.terrain === 'water' && !t.bridge);
+
+  const isLava = (t: MapTile | undefined): boolean =>
+    Boolean(t && t.terrain === 'lava' && !t.bridge);
+
+  const isChannel = (t: MapTile | undefined): boolean => isWater(t) || isLava(t);
+
+  const isLandRoad = (t: MapTile | undefined): boolean =>
+    Boolean(t && t.passable && t.road !== 'none' && !t.bridge && t.terrain !== 'water');
+
+  const isNonLavaLandRoad = (t: MapTile | undefined): boolean =>
+    Boolean(isLandRoad(t) && t!.terrain !== 'lava');
+
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      const tile = grid[y][x];
+      if (tile.objectId) continue;
+      if (tile.road === 'none' && !isChannel(tile)) continue;
+
+      const n = grid[y - 1]?.[x];
+      const s = grid[y + 1]?.[x];
+      const w = grid[y]?.[x - 1];
+      const e = grid[y]?.[x + 1];
+
+      const lavaCrossing =
+        isLava(tile) &&
+        ((isNonLavaLandRoad(w) && isNonLavaLandRoad(e) && isLava(n) && isLava(s)) ||
+          (isNonLavaLandRoad(n) && isNonLavaLandRoad(s) && isLava(w) && isLava(e)));
+
+      // Case A: Road crosses North-South water channel (East-West bridge)
+      const roadRunsEW = (isLandRoad(w) || isLandRoad(e)) && !(isLandRoad(n) && isLandRoad(s));
+      const waterRunsNS =
+        (isWater(n) || isWater(grid[y - 2]?.[x])) &&
+        (isWater(s) || isWater(grid[y + 2]?.[x]));
+      // Case B: Road crosses East-West water channel (North-South bridge)
+      const roadRunsNS = (isLandRoad(n) || isLandRoad(s)) && !(isLandRoad(w) && isLandRoad(e));
+      const waterRunsEW =
+        (isWater(w) || isWater(grid[y]?.[x - 2])) &&
+        (isWater(e) || isWater(grid[y]?.[x + 2]));
+
+      const bridgeFromWater =
+        isWater(tile) && ((isLandRoad(w) && isLandRoad(e)) || (isLandRoad(n) && isLandRoad(s)));
+      const bridgeOnRoad = tile.road !== 'none' && ((roadRunsEW && waterRunsNS) || (roadRunsNS && waterRunsEW));
+
+      if (!bridgeFromWater && !bridgeOnRoad && !lavaCrossing) continue;
+
+      let horizontal = false;
+      if (lavaCrossing) {
+        horizontal = isNonLavaLandRoad(w) && isNonLavaLandRoad(e);
+      } else if (bridgeFromWater) {
+        horizontal = isLandRoad(w) && isLandRoad(e);
+      } else {
+        horizontal = roadRunsEW && waterRunsNS;
+      }
+
+      // Avoid double-widening bridges into blobs next to an existing parallel bridge
+      const parallelAdj = horizontal
+        ? Boolean(n?.bridge || s?.bridge)
+        : Boolean(w?.bridge || e?.bridge);
+      if (parallelAdj) continue;
+
+      // Ensure narrow crossing (not an open ocean tile)
+      const spanOk = horizontal
+        ? (isLandRoad(w) || Boolean(w?.bridge)) || (isLandRoad(e) || Boolean(e?.bridge))
+        : (isLandRoad(n) || Boolean(n?.bridge)) || (isLandRoad(s) || Boolean(s?.bridge));
+      if (!spanOk) continue;
+
+      const style: 'stone' | 'wood' =
+        tile.road === 'cobblestone' ? 'stone' : preferredStyle;
+      const bridgeKind: MapBridgeKind = horizontal
+        ? style === 'stone'
+          ? 'stone_h'
+          : 'wood_h'
+        : style === 'stone'
+          ? 'stone_v'
+          : 'wood_v';
+
+      tile.terrain = 'dirt';
+      tile.passable = true;
+      tile.obstacleKind = undefined;
+      tile.decorKind = undefined;
+      tile.road = tile.road === 'none' ? (style === 'stone' ? 'cobblestone' : 'dirt') : tile.road;
+      tile.bridge = bridgeKind;
+      bridgesPlaced++;
+
+      // Clear any blocking prop right on the bridgehead approach tiles
+      const heads = horizontal
+        ? [w, e]
+        : [n, s];
+      for (const h of heads) {
+        if (h && !h.objectId && h.terrain !== 'water' && h.terrain !== 'rock') {
+          h.passable = true;
+          h.obstacleKind = undefined;
+          h.decorKind = undefined;
+        }
+      }
+    }
+  }
+
+  return bridgesPlaced;
+}
+
+/**
+ * Eliminates ugly 2×2 solid road blobs and tight 1-tile hollow road donuts while
+ * preserving 4-connected continuity across junctions, towns, objects, and bridges.
+ */
+export function cleanRoadClumps(map: AdventureMap): number {
+  const { width, height } = map;
+  const activeLayers = map.hasUnderground ? 2 : 1;
+  const dirs4: ReadonlyArray<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+  let removed = 0;
+
+  for (let l = 0; l < activeLayers; l++) {
+    const grid = map.layers[l];
+
+    const isRoadTile = (x: number, y: number): boolean => {
+      const t = grid[y]?.[x];
+      return Boolean(t && (t.road !== 'none' || t.bridge));
+    };
+
+    const isBridgeAxisApproach = (x: number, y: number): boolean => {
+      const wB = grid[y]?.[x - 1]?.bridge;
+      const eB = grid[y]?.[x + 1]?.bridge;
+      if ((wB && wB.endsWith('_h')) || (eB && eB.endsWith('_h'))) return true;
+      const nB = grid[y - 1]?.[x]?.bridge;
+      const sB = grid[y + 1]?.[x]?.bridge;
+      if ((nB && nB.endsWith('_v')) || (sB && sB.endsWith('_v'))) return true;
+      return false;
+    };
+
+    const canSafelyRemove = (
+      x: number,
+      y: number,
+      allowNonTownObject = false,
+      allowBridgeApproach = false,
+    ): boolean => {
+      const t = grid[y]?.[x];
+      if (!t || t.road === 'none' || t.bridge) return false;
+      if (!allowBridgeApproach && isBridgeAxisApproach(x, y)) return false;
+      if (t.objectId) {
+        if (!allowNonTownObject) return false;
+        const obj = map.objects[t.objectId];
+        if (
+          obj &&
+          (obj.type === 'town' ||
+            obj.type === 'subterranean_gate' ||
+            obj.type === 'monolith_two_way' ||
+            obj.type === 'monolith_one_way_in' ||
+            obj.type === 'monolith_one_way_out')
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const localConnected = (
+      cx: number,
+      cy: number,
+      skipX: number,
+      skipY: number,
+      halfWin: number,
+      targets?: Array<[number, number]>,
+    ): boolean => {
+      const x0 = Math.max(0, cx - halfWin);
+      const x1 = Math.min(width - 1, cx + halfWin);
+      const y0 = Math.max(0, cy - halfWin);
+      const y1 = Math.min(height - 1, cy + halfWin);
+      const seeds: Array<[number, number]> = [];
+      if (targets && targets.length > 0) {
+        for (const [tx, ty] of targets) {
+          if (tx === skipX && ty === skipY) continue;
+          if (isRoadTile(tx, ty)) seeds.push([tx, ty]);
+        }
+      } else {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            if (x === skipX && y === skipY) continue;
+            if (isRoadTile(x, y)) seeds.push([x, y]);
+          }
+        }
+      }
+      if (seeds.length <= 1) return true;
+
+      const winW = x1 - x0 + 1;
+      const winH = y1 - y0 + 1;
+      const seen = new Uint8Array(winW * winH);
+      const qx: number[] = [seeds[0][0]];
+      const qy: number[] = [seeds[0][1]];
+      seen[(seeds[0][1] - y0) * winW + (seeds[0][0] - x0)] = 1;
+      let head = 0;
+
+      while (head < qx.length) {
+        const px = qx[head];
+        const py = qy[head];
+        head++;
+        for (const [dx, dy] of dirs4) {
+          const nx = px + dx;
+          const ny = py + dy;
+          if (nx < x0 || nx > x1 || ny < y0 || ny > y1) continue;
+          if (nx === skipX && ny === skipY) continue;
+          if (!isRoadTile(nx, ny)) continue;
+          const si = (ny - y0) * winW + (nx - x0);
+          if (seen[si]) continue;
+          seen[si] = 1;
+          qx.push(nx);
+          qy.push(ny);
+        }
+      }
+
+      for (const [tx, ty] of seeds) {
+        if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
+        if (!seen[(ty - y0) * winW + (tx - x0)]) return false;
+      }
+      return true;
+    };
+
+    const scoreCandidate = (x: number, y: number): number => {
+      const t = grid[y][x];
+      let s = t.road === 'cobblestone' ? 10 : 0;
+      if (t.objectId) s += 3;
+      let adj = 0;
+      for (const [dx, dy] of dirs4) {
+        if (isRoadTile(x + dx, y + dy)) adj++;
+      }
+      s += adj;
+      return s;
+    };
+
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = 0;
+
+      // 1. Break every 2×2 solid road quad while preserving local 4-connectivity
+      for (let y = 1; y < height - 2; y++) {
+        for (let x = 1; x < width - 2; x++) {
+          if (
+            !isRoadTile(x, y) ||
+            !isRoadTile(x + 1, y) ||
+            !isRoadTile(x, y + 1) ||
+            !isRoadTile(x + 1, y + 1)
+          ) {
+            continue;
+          }
+          const quad: Array<[number, number]> = [
+            [x, y],
+            [x + 1, y],
+            [x, y + 1],
+            [x + 1, y + 1],
+          ];
+          const cands = quad
+            .filter(([cx, cy]) => canSafelyRemove(cx, cy, true))
+            .sort((a, b) => scoreCandidate(a[0], a[1]) - scoreCandidate(b[0], b[1]));
+
+          let broke = false;
+          for (const [cx, cy] of cands) {
+            const targets: Array<[number, number]> = [...quad];
+            for (const [dx, dy] of dirs4) {
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (isRoadTile(nx, ny)) targets.push([nx, ny]);
+            }
+            if (localConnected(cx, cy, cx, cy, 3, targets)) {
+              grid[cy][cx].road = 'none';
+              removed++;
+              changed++;
+              broke = true;
+              break;
+            }
+          }
+          // Fallback: if every cardinal neighbor couldn't be preserved simultaneously, still dissolve the blob
+          // as long as the other 3 quad tiles stay connected (preserving corner integrity).
+          if (!broke && cands.length > 0) {
+            for (const [cx, cy] of cands) {
+              if (localConnected(cx, cy, cx, cy, 3, quad)) {
+                grid[cy][cx].road = 'none';
+                removed++;
+                changed++;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Collapse tight 1-tile hollow donut loops (non-road tile ringed on all 4 cardinal sides)
+      for (let y = 2; y < height - 2; y++) {
+        for (let x = 2; x < width - 2; x++) {
+          if (isRoadTile(x, y)) continue;
+          const ring: Array<[number, number]> = [
+            [x, y - 1],
+            [x + 1, y],
+            [x, y + 1],
+            [x - 1, y],
+          ];
+          if (!ring.every(([rx, ry]) => isRoadTile(rx, ry))) continue;
+
+          const cands = ring
+            .filter(([rx, ry]) => canSafelyRemove(rx, ry))
+            .sort((a, b) => scoreCandidate(a[0], a[1]) - scoreCandidate(b[0], b[1]));
+
+          for (const [rx, ry] of cands) {
+            if (localConnected(x, y, rx, ry, 3, ring)) {
+              grid[ry][rx].road = 'none';
+              removed++;
+              changed++;
+              break;
+            }
+          }
+        }
+      }
+
+      if (changed === 0) break;
+    }
+  }
+
+  return removed;
 }

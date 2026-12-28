@@ -19,7 +19,10 @@ import type {
   CreatureId,
   FactionId,
   HeroClassId,
+  MapBridgeKind,
+  MapDecorKind,
   MapObjectType,
+  MapObstacleKind,
   PlayerColor,
   ResourceType,
   RoadType,
@@ -759,7 +762,7 @@ function renderShorelineTile(landMask: number): HTMLCanvasElement {
 // -----------------------------------------------------------------------------
 
 function renderObstacle(
-  kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
+  kind: MapObstacleKind,
   variant: number,
   terrain: TerrainType = 'grass',
 ): HTMLCanvasElement {
@@ -1014,6 +1017,143 @@ function renderObstacle(
     ctx.fill();
     ctx.strokeStyle = '#0b101c';
     ctx.lineWidth = 1.8;
+    ctx.stroke();
+  } else if (kind === 'ruins') {
+    drawGroundShadow(ctx, 42, 68, 28, 9, 0.48);
+    ctx.strokeStyle = '#9ca3af';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(24, 66);
+    ctx.lineTo(24, 34);
+    ctx.arc(42, 34, 18, Math.PI, 0);
+    ctx.lineTo(60, 66);
+    ctx.stroke();
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  } else if (kind === 'standing_stones') {
+    drawGroundShadow(ctx, 42, 68, 26, 8, 0.46);
+    for (const st of [
+      { x: 26, h: 32 },
+      { x: 42, h: 42 },
+      { x: 58, h: 28 },
+    ]) {
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(st.x - 6, 66 - st.h, 12, st.h);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(st.x - 6, 66 - st.h, 12, st.h);
+      ctx.fillStyle = '#2dd4bf';
+      ctx.fillRect(st.x - 1, 66 - st.h * 0.65, 2, st.h * 0.3);
+    }
+  } else if (kind === 'boulder' || kind === 'bone_cairn') {
+    drawGroundShadow(ctx, 42, 67, 27, 9, 0.5);
+    ctx.fillStyle = kind === 'bone_cairn' ? '#57534e' : '#4b5563';
+    ctx.beginPath();
+    ctx.moveTo(16, 66);
+    ctx.lineTo(26, 36);
+    ctx.lineTo(46, 26);
+    ctx.lineTo(66, 44);
+    ctx.lineTo(68, 66);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  } else if (kind === 'cavern_fungi') {
+    drawGroundShadow(ctx, 42, 68, 24, 8, 0.45);
+    for (const m of [
+      { x: 30, y: 46, r: 10 },
+      { x: 52, y: 48, r: 9 },
+      { x: 42, y: 34, r: 14 },
+    ]) {
+      ctx.fillStyle = '#5eead4';
+      ctx.fillRect(m.x - 3, m.y, 6, 66 - m.y);
+      ctx.fillStyle = '#14b8a6';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  } else if (kind === 'stalagmite') {
+    drawGroundShadow(ctx, 42, 68, 26, 8, 0.5);
+    for (const sp of [
+      { x: 26, h: 34, w: 9 },
+      { x: 42, h: 48, w: 12 },
+      { x: 58, h: 30, w: 8 },
+    ]) {
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(sp.x - sp.w, 66);
+      ctx.lineTo(sp.x, 66 - sp.h);
+      ctx.lineTo(sp.x + sp.w, 66);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+  } else if (kind === 'waterfall_cliff') {
+    drawGroundShadow(ctx, 42, 70, 32, 10, 0.5);
+    ctx.fillStyle = '#4b5563';
+    ctx.beginPath();
+    ctx.moveTo(14, 68);
+    ctx.lineTo(24, 16);
+    ctx.lineTo(60, 16);
+    ctx.lineTo(70, 68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(34, 18, 16, 48);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.ellipse(42, 66, 18, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'ice_arch' || kind === 'snow_ruins') {
+    drawGroundShadow(ctx, 42, 68, 28, 9, 0.4);
+    ctx.strokeStyle = kind === 'ice_arch' ? '#7dd3fc' : '#e2e8f0';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(22, 66);
+    ctx.lineTo(22, 34);
+    ctx.arc(42, 34, 20, Math.PI, 0);
+    ctx.lineTo(62, 66);
+    ctx.stroke();
+  } else if (kind === 'scenic_pond') {
+    ctx.fillStyle = '#0ea5e9';
+    ctx.beginPath();
+    ctx.ellipse(42, 50, 30, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#57534e';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  } else if (kind === 'fallen_log') {
+    drawGroundShadow(ctx, 42, 64, 30, 8, 0.42);
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath();
+    ctx.ellipse(42, 52, 28, 10, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4d7c0f';
+    ctx.fillRect(22, 42, 32, 6);
+  } else if (kind === 'ancient_statue' || kind === 'ruined_wall') {
+    drawGroundShadow(ctx, 42, 68, 26, 8, 0.45);
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillRect(kind === 'ruined_wall' ? 18 : 30, kind === 'ruined_wall' ? 30 : 20, kind === 'ruined_wall' ? 48 : 24, kind === 'ruined_wall' ? 38 : 48);
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(kind === 'ruined_wall' ? 18 : 30, kind === 'ruined_wall' ? 30 : 20, kind === 'ruined_wall' ? 48 : 24, kind === 'ruined_wall' ? 38 : 48);
+  } else if (kind === 'desert_mesa') {
+    drawGroundShadow(ctx, 42, 68, 30, 9, 0.45);
+    ctx.strokeStyle = '#c2410c';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(20, 66);
+    ctx.lineTo(28, 30);
+    ctx.lineTo(56, 30);
+    ctx.lineTo(64, 66);
     ctx.stroke();
   } else {
     ctx.fillStyle = 'rgba(18, 13, 16, 0.78)';
@@ -5083,11 +5223,25 @@ export class SpriteFactory {
   }
 
   public getObstacleAssetKey(
-    kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
+    kind: MapObstacleKind,
     terrain: TerrainType,
     variationSeed = 0,
   ): string {
     const seed = Math.abs(variationSeed);
+    if (kind === 'ruins') return 'prop_ruins_arch';
+    if (kind === 'standing_stones') return 'prop_standing_stones';
+    if (kind === 'boulder') return 'prop_boulder_mossy';
+    if (kind === 'cavern_fungi') return 'prop_cavern_fungi';
+    if (kind === 'stalagmite') return 'prop_cavern_stalagmite';
+    if (kind === 'bone_cairn') return 'prop_bone_cairn';
+    if (kind === 'waterfall_cliff') return 'prop_waterfall_cliff';
+    if (kind === 'ice_arch') return 'prop_ice_arch';
+    if (kind === 'snow_ruins') return 'prop_snow_ruins';
+    if (kind === 'scenic_pond') return 'prop_scenic_pond';
+    if (kind === 'fallen_log') return 'prop_fallen_log';
+    if (kind === 'ancient_statue') return 'prop_ancient_statue';
+    if (kind === 'ruined_wall') return 'prop_ruined_wall';
+    if (kind === 'desert_mesa') return 'prop_desert_mesa';
     if (kind === 'forest') {
       if (terrain === 'snow') return 'tree_snow_pine';
       if (terrain === 'lava') return 'tree_charred';
@@ -5112,6 +5266,52 @@ export class SpriteFactory {
     return terrain === 'subterranean' || terrain === 'dirt' || terrain === 'rock'
       ? 'mountain_obsidian'
       : 'mountain_alpine';
+  }
+
+  public getDecorAssetKey(kind: MapDecorKind): string {
+    switch (kind) {
+      case 'meadow_flora':
+        return 'prop_flora_meadow';
+      case 'swamp_reeds':
+        return 'prop_flora_swamp';
+      case 'snow_scrub':
+        return 'prop_flora_snow';
+      case 'lava_vent':
+        return 'prop_flora_lava';
+      case 'sand_scrub':
+        return 'prop_flora_sand';
+      case 'roadside_marker':
+        return 'prop_roadside_shrine';
+      case 'flowers_bed':
+        return 'prop_flowers_bed';
+      case 'hedge_shrub':
+        return 'prop_hedge_shrub';
+      case 'snow_drift':
+        return 'prop_snow_drift';
+      case 'crystal_outcrop':
+        return 'prop_crystal_outcrop';
+      case 'ancient_stones':
+        return 'prop_ancient_stones';
+      case 'dead_stump':
+        return 'prop_dead_stump';
+      case 'battle_relic':
+        return 'prop_battle_relic';
+      case 'pine_sapling':
+        return 'prop_pine_sapling';
+    }
+  }
+
+  public getBridgeAssetKey(kind: MapBridgeKind): string {
+    switch (kind) {
+      case 'stone_h':
+        return 'prop_bridge_stone_h';
+      case 'stone_v':
+        return 'prop_bridge_stone_v';
+      case 'wood_h':
+        return 'prop_bridge_wood_h';
+      case 'wood_v':
+        return 'prop_bridge_wood_v';
+    }
   }
 
   public getHeroAssetKey(
@@ -5268,7 +5468,7 @@ export class SpriteFactory {
   }
 
   public getObstacleTexture(
-    kind: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef',
+    kind: MapObstacleKind,
     variant = 0,
     terrain: TerrainType = 'grass',
   ): Texture {

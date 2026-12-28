@@ -766,6 +766,110 @@ const SHEETS = [
         'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO drop shadows, and ZERO text.',
     }),
   },
+
+  // ---------------------------------------------------------------------------
+  // I. OPT-IN V8 WORLD SCENERY PROP SHEETS (16 additive sprites; use --only=)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'v8_world_scenery_1',
+    optInOnly: true,
+    aspectRatio: '16:9',
+    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
+    prompt: buildGridPrompt({
+      cols: 4,
+      rows: 2,
+      subjectIntro:
+        '3/4 top-down isometric medieval dark-fantasy adventure map scenery & bridge sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
+      cells: [
+        'Ancient Ruined Archway: moss-draped crumbling medieval limestone archway and broken fluted stone pillar with small ivy vines, weathered stonework',
+        'Rune Standing Stones: trio of weathered grey granite standing stones arranged in a compact cluster etched with faint glowing turquoise Celtic runes',
+        'Mossy Highland Boulders: compact cluster of weathered dark-grey granite boulders and jagged rock outcrops dusted with subtle olive moss',
+        'Horizontal Stone Bridge (distinct arched bridge structure, NOT rocks): straight horizontal medieval limestone arched river bridge running left-to-right with low stone parapets, cobbled deck, and central rounded arch opening',
+        'Vertical Stone Bridge (distinct arched bridge structure, NOT rocks): straight vertical medieval limestone arched river bridge running top-to-bottom seen almost overhead with low stone parapets and cobbled deck',
+        'Bioluminescent Cavern Fungi: compact cluster of giant subterranean glowing teal-and-violet capped mushrooms rising from dark slate rock',
+        'Crystal Cavern Stalagmites: jagged cluster of subterranean dark limestone stalagmite spires threaded with glowing warm amber crystal veins',
+        'Grim Bone Cairn: weathered dark-fantasy stone cairn mound adorned with ancient rusted shields, bent spear shafts, and bleached skulls',
+      ],
+      extraRules:
+        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO water puddles, ZERO drop shadows, and ZERO text.',
+    }),
+  },
+  {
+    id: 'v8_world_scenery_2',
+    optInOnly: true,
+    aspectRatio: '16:9',
+    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
+    prompt: buildGridPrompt({
+      cols: 4,
+      rows: 2,
+      subjectIntro:
+        '3/4 top-down isometric medieval dark-fantasy adventure map ground flora, rustic bridges, and wayside marker sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
+      cells: [
+        'Horizontal Wooden Bridge: rustic straight horizontal medieval timber plank-and-rope river bridge spanning cleanly left-to-right with weathered wooden posts and side rails',
+        'Vertical Wooden Bridge: rustic straight vertical medieval timber plank-and-rope river bridge spanning cleanly top-to-bottom with weathered wooden posts and side rails',
+        'Meadow Woodland Flora: low lush painterly cluster of woodland ferns, mossy leaves, and golden-white wildflowers with clean dark-ink contour',
+        'Swamp Cattail Reeds: compact tangled marsh clump of tall cattail reeds, gnarled mossy cypress roots, and small pale lily pads',
+        'Alpine Snow Scrub: compact snow-dusted evergreen juniper scrub bush beside a small frosted pale-blue icicle rock tuft',
+        'Volcanic Magma Vent: low cracked blackened obsidian volcanic vent rock glowing softly inside with molten amber-orange fissures',
+        'Desert Oasis Scrub: sunlit arid desert palm-fern tuft nestled beside weathered ochre sandstone rocks and a cracked terracotta amphora',
+        'Wayside Lantern Marker: small weathered medieval wooden roadside lantern post glowing warmly beside a carved mossy stone milestone marker',
+      ],
+      extraRules:
+        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text.',
+    }),
+  },
+
+  // ---------------------------------------------------------------------------
+  // J. OPT-IN V9 STORYTELLING SCENERY SHEETS (16 additive sprites; use --only=)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'v9_story_scenery_1',
+    optInOnly: true,
+    aspectRatio: '16:9',
+    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
+    prompt: buildGridPrompt({
+      cols: 4,
+      rows: 2,
+      subjectIntro:
+        '3/4 top-down isometric medieval dark-fantasy adventure map pure-storytelling landmarks matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
+      cells: [
+        'Waterfall Cliff: dramatic craggy alpine granite and mossy mountain cliff face with a sparkling turquoise-white waterfall cascading down into frothy mist spray at its base',
+        'Glacial Ice Arch: sculpted translucent glacial sapphire-blue natural ice archway flanked by small frost-covered crystal obelisks and snow tufts',
+        'Snow-Covered Ruins: frost-encrusted ancient white-marble watchtower ruin and broken arched colonnade draped in sharp icicles and sculpted snowdrifts',
+        'Scenic Woodland Pond: enchanting compact woodland fairy spring pond ringed with mossy boulders, green cattail reeds, floating water lilies, and shimmering clear azure water (irregular organic shoreline silhouette, NOT a square tile)',
+        'Fallen Mossy Log: massive ancient moss-and-fern-covered fallen giant oak trunk sprouting layered shelf mushrooms and tiny golden wildflowers',
+        'Ancient Knight Statue: weathered moss-draped limestone statue of an ancient winged knight resting a greatsword on a carved medieval stone pedestal',
+        'Ruined Castle Wall: crumbling ivy-draped medieval stone curtain wall section ending in a broken crenellated round watch-turret corner',
+        'Desert Sandstone Mesa: sun-baked sculpted ochre-and-terracotta sandstone desert rock arch framed cleanly by two graceful arid oasis palm trees',
+      ],
+      extraRules:
+        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text.',
+    }),
+  },
+  {
+    id: 'v9_story_scenery_2',
+    optInOnly: true,
+    aspectRatio: '16:9',
+    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
+    prompt: buildGridPrompt({
+      cols: 4,
+      rows: 2,
+      subjectIntro:
+        '3/4 top-down isometric medieval dark-fantasy adventure map passable ground storytelling micro-props matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
+      cells: [
+        'Wildflower Meadow Bed: vibrant low painterly cluster of purple, golden-yellow, and crimson meadow wildflowers nestled in lush green leaves',
+        'Woodland Hedge Shrub: compact lush green woodland fern and wild berry bramble thicket dotted with delicate white blossoms',
+        'Alpine Snow Drift: sculpted wind-carved pale-blue-and-white alpine snowdrift ridge with sparkling frost crystals, frosted pebbles, and small snow-dusted pine twigs',
+        'Crystal Outcrop: low shimmering cluster of natural frost-cyan and pale-sapphire arcane crystal shards jutting from frosty dark-slate pebbles',
+        'Ancient Carved Stones: weathered low cluster of sunken carved limestone flagstones and mossy rune pebbles peeking naturally from earth',
+        'Deadwood Tree Stump: gnarled weathered old mossy hollow tree stump with twisting surface roots, tiny orange toadstools, and fallen autumn leaves',
+        'Forgotten Battle Relic: half-buried weathered ancient knight shield, cracked steel helm, and tilted tattered crimson-and-gold war pennant',
+        'Alpine Pine Saplings: compact cluster of two young snow-flecked evergreen alpine pine saplings nestled beside tiny mossy rocks',
+      ],
+      extraRules:
+        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground plates, ZERO wide dirt mats, ZERO drop shadows, and ZERO text.',
+    }),
+  },
 ];
 
 // =============================================================================

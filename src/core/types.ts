@@ -143,9 +143,51 @@ export type RmgArchetypeId =
   | 'inner_sea'
   | 'archipelago'
   | 'twin_valleys'
-  | 'open_plains';
+  | 'open_plains'
+  | 'riverlands'
+  | 'volcanic_caldera'
+  | 'frontier_marsh';
 
 export type RmgArchetypeSelection = RmgArchetypeId | 'random';
+
+export type MapObstacleKind =
+  | 'mountain'
+  | 'forest'
+  | 'crater'
+  | 'cavern_wall'
+  | 'reef'
+  | 'ruins'
+  | 'standing_stones'
+  | 'boulder'
+  | 'cavern_fungi'
+  | 'stalagmite'
+  | 'bone_cairn'
+  | 'waterfall_cliff'
+  | 'ice_arch'
+  | 'snow_ruins'
+  | 'scenic_pond'
+  | 'fallen_log'
+  | 'ancient_statue'
+  | 'ruined_wall'
+  | 'desert_mesa';
+
+export type MapDecorKind =
+  | 'meadow_flora'
+  | 'swamp_reeds'
+  | 'snow_scrub'
+  | 'lava_vent'
+  | 'sand_scrub'
+  | 'roadside_marker'
+  | 'flowers_bed'
+  | 'hedge_shrub'
+  | 'snow_drift'
+  | 'crystal_outcrop'
+  | 'ancient_stones'
+  | 'dead_stump'
+  | 'battle_relic'
+  | 'pine_sapling';
+
+export type MapBridgeKind = 'stone_h' | 'stone_v' | 'wood_h' | 'wood_v';
 
 export type MapObjectType =
   | 'town'
@@ -216,8 +258,12 @@ export interface MapTile {
   terrain: TerrainType;
   road: RoadType;
   passable: boolean;
-  /** Decorative impassable obstacle variant (trees, mountains, cliffs) if any. */
-  obstacleKind?: 'mountain' | 'forest' | 'crater' | 'cavern_wall' | 'reef';
+  /** Decorative impassable obstacle variant (trees, mountains, cliffs, ruins) if any. */
+  obstacleKind?: MapObstacleKind;
+  /** Optional passable ground prop / biome flora rendered without blocking movement. */
+  decorKind?: MapDecorKind;
+  /** Optional walkable bridge spanning a river/channel beneath this road tile. */
+  bridge?: MapBridgeKind;
   /** Reference to an AdventureObject.id anchored or occupying this tile. */
   objectId?: string;
   /** True if a hero has already dug for the Grail on this tile. */
@@ -1296,6 +1342,8 @@ export interface NewGameConfig {
   seed: number;
   difficulty: DifficultyId;
   resourceScarcity: ResourceScarcityId;
+  /** Optional RMG world richness & scenery slider (0.5..1.5, default 1.0). */
+  mapElementDensity?: number;
   grailVictoryEnabled: boolean;
   /** Optional per-turn timer in seconds (0 or undefined = unlimited). */
   turnTimerSeconds?: number;
@@ -1562,6 +1610,7 @@ export interface OnlineLobbyState {
   seed: number;
   difficulty: DifficultyId;
   resourceScarcity: ResourceScarcityId;
+  mapElementDensity?: number;
   grailVictoryEnabled: boolean;
   turnTimerSeconds: number;
   slots: OnlineLobbySlot[];
