@@ -164,17 +164,26 @@ import {
   TownPortalModal,
   TreasureChestModal,
   VictoryDefeatModal,
+  buildTurnChecklist,
+  computeArmyPower,
+  computeThreatAssessment,
   getSpellMasteryForHero,
+  pickNextTurnAction,
+  resolveHumanSeatPlayer,
+  summarizePathMoveCost,
   useHotkeys,
   useTouchInspect,
   type AiTurnBannerStatus,
   type CombatHoverPreviewState,
   type GuardedByInfo,
   type InspectTooltipData,
+  type MoveCostPreview,
   type ObjectVisitStatusInfo,
   type OvernightReportData,
   type OvernightReportItem,
+  type ThreatAssessment,
   type TownTabId,
+  type TurnChecklistItem,
   type UiAssetResolver,
 } from './ui';
 
@@ -232,6 +241,85 @@ interface AdventureHoverState {
   visitStatus: ObjectVisitStatusInfo | null;
   guardedBy: GuardedByInfo | null;
   exchangeHint: string | null;
+  threat: ThreatAssessment | null;
+  moveCost: MoveCostPreview | null;
+  isEnemyHero: boolean;
+}
+
+function arePlayersAllied(
+  state: GameState,
+  playerAId: string | null,
+  playerBId: string | null,
+): boolean {
+  if (!playerAId || !playerBId) return false;
+  if (playerAId === playerBId) return true;
+  const a = state.players.find((p) => p.id === playerAId);
+  const b = state.players.find((p) => p.id === playerBId);
+  return Boolean(a && b && typeof a.team === 'number' && a.team === b.team);
+}
+
+function computeTileTacticalIntel(
+  state: GameState,
+  viewerPlayerId: string,
+  activeHero: HeroState | null,
+  coord: MapCoord,
+  tile: MapTile,
+  obj: AdventureObject | null,
+  heroOnTile: HeroState | null,
+  townOnTile: TownState | null,
+  guardObj: AdventureObject | null,
+): { threat: ThreatAssessment | null; moveCost: MoveCostPreview | null; isEnemyHero: boolean } {
+  const ownActiveHero =
+    activeHero && activeHero.alive && activeHero.ownerId === viewerPlayerId ? activeHero : null;
+  const isEnemyHero = Boolean(
+    heroOnTile && !arePlayersAllied(state, viewerPlayerId, heroOnTile.ownerId),
+  );
+  let enemyPower = 0;
+
+  if (isEnemyHero && heroOnTile) {
+    enemyPower = computeArmyPower(heroOnTile.army, CREATURES, heroOnTile, ARTIFACTS);
+  } else if (obj?.type === 'neutral_stack' && !obj.consumed && obj.data.creatureId) {
+    const def = CREATURES[obj.data.creatureId];
+    if (def) {
+      enemyPower = def.aiValue * Math.max(1, obj.data.stackCount ?? 1);
+    }
+  } else if (guardObj?.data.creatureId && obj?.id !== guardObj.id) {
+    const def = CREATURES[guardObj.data.creatureId];
+    if (def) {
+      enemyPower = def.aiValue * Math.max(1, guardObj.data.stackCount ?? 1);
+    }
+  } else if (townOnTile && !arePlayersAllied(state, viewerPlayerId, townOnTile.ownerId)) {
+    const defHero =
+      (townOnTile.garrisonHeroId ? state.heroes[townOnTile.garrisonHeroId] ?? null : null) ??
+      (townOnTile.visitingHeroId ? state.heroes[townOnTile.visitingHeroId] ?? null : null);
+    if (defHero && defHero.alive) {
+      enemyPower = computeArmyPower(defHero.army, CREATURES, defHero, ARTIFACTS);
+    } else {
+      enemyPower = computeArmyPower(townOnTile.garrisonArmy, CREATURES, null, ARTIFACTS);
+    }
+  }
+
+  const threat =
+    enemyPower > 0
+      ? computeThreatAssessment(ownActiveHero, enemyPower, CREATURES, ARTIFACTS)
+      : null;
+
+  let moveCost: MoveCostPreview | null = null;
+  if (
+    ownActiveHero &&
+    !ownActiveHero.garrisonedTownId &&
+    tile.passable &&
+    !(
+      ownActiveHero.coord.layer === coord.layer &&
+      ownActiveHero.coord.x === coord.x &&
+      ownActiveHero.coord.y === coord.y
+    )
+  ) {
+    const path = findPath(state, ownActiveHero, coord);
+    moveCost = summarizePathMoveCost(path, ownActiveHero.movement);
+  }
+
+  return { threat, moveCost, isEnemyHero };
 }
 
 const MAP_GRID_STORAGE_KEY = 'chroniclz_map_grid';
@@ -394,6 +482,8 @@ export function App(): React.ReactElement {
 
   // Pointer position tracking (used for right-click inspect popover placement)
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: 300, y: 200 });
+  const lastHumanPlayerIdRef = useRef<string | null>(null);
+  const nextActionCursorIdRef = useRef<string | null>(null);
 
   // Canvas Hosts (callback-ref state guarantees mount effects always fire) & PixiJS Controllers
   const [adventureHostEl, setAdventureHostEl] = useState<HTMLDivElement | null>(null);
@@ -522,6 +612,38 @@ export function App(): React.ReactElement {
       ? game.players.find((p) => p.id === onlineLocalPlayerId) ?? currentPlayer
       : currentPlayer
     : null;
+  useEffect(() => {
+    if (!game) {
+      lastHumanPlayerIdRef.current = null;
+      return;
+    }
+    if (
+      lastHumanPlayerIdRef.current &&
+      !game.players.some((p) => p.id === lastHumanPlayerIdRef.current)
+    ) {
+      lastHumanPlayerIdRef.current = null;
+    }
+    if (currentPlayer && currentPlayer.type === 'human' && !currentPlayer.eliminated) {
+      lastHumanPlayerIdRef.current = currentPlayer.id;
+    }
+  }, [game, currentPlayer?.id, currentPlayer?.type, currentPlayer?.eliminated]);
+  useEffect(() => {
+    nextActionCursorIdRef.current = null;
+  }, [game, game?.currentPlayerIndex, game?.date.month, game?.date.week, game?.date.day]);
+  const seatPlayer = game
+    ? resolveHumanSeatPlayer(game, {
+        isOnlineMode,
+        onlineLocalPlayerId,
+        lastHumanPlayerId: lastHumanPlayerIdRef.current,
+      })
+    : null;
+  const seatFaction = seatPlayer?.faction ?? 'castle';
+  const turnChecklist: TurnChecklistItem[] =
+    game && viewerPlayer ? buildTurnChecklist(game, viewerPlayer.id) : [];
+  const nextActionItem: TurnChecklistItem | null = pickNextTurnAction(
+    turnChecklist,
+    nextActionCursorIdRef.current,
+  );
   const isLocalPlayerTurn = !game
     ? false
     : isOnlineMode
@@ -550,6 +672,13 @@ export function App(): React.ReactElement {
   const activeHero =
     game && game.activeHeroId ? game.heroes[game.activeHeroId] ?? null : null;
   const openTown = game && openTownId ? game.towns[openTownId] ?? null : null;
+  const activeThemeFaction = openTown?.faction ?? seatFaction;
+  useEffect(() => {
+    document.documentElement.dataset.faction = activeThemeFaction;
+    return () => {
+      delete document.documentElement.dataset.faction;
+    };
+  }, [activeThemeFaction]);
   const openHero = game && openHeroId ? game.heroes[openHeroId] ?? null : null;
   const rawCombat = game?.combat ?? null;
   const combat =
@@ -1233,6 +1362,18 @@ export function App(): React.ReactElement {
         : null;
 
     adventureHoverTimerRef.current = window.setTimeout(() => {
+      if (gameRef.current !== state || isMovingHeroRef.current) return;
+      const intel = computeTileTacticalIntel(
+        state,
+        cp.id,
+        activeH,
+        coord,
+        tile,
+        obj,
+        heroOnTile,
+        townOnTile,
+        guardObj,
+      );
       setAdventureHover({
         screenX,
         screenY,
@@ -1244,6 +1385,9 @@ export function App(): React.ReactElement {
         visitStatus,
         guardedBy,
         exchangeHint,
+        threat: intel.threat,
+        moveCost: intel.moveCost,
+        isEnemyHero: intel.isEnemyHero,
       });
     }, 220);
   };
@@ -1299,6 +1443,20 @@ export function App(): React.ReactElement {
         obj && obj.type !== 'neutral_stack' && obj.type !== 'town'
           ? getMapObjectVisitStatus(state, obj, activeH)
           : null;
+      const intel =
+        fogState > 0
+          ? computeTileTacticalIntel(
+              state,
+              cp.id,
+              activeH,
+              coord,
+              tile,
+              obj,
+              heroOnTile,
+              townOnTile,
+              guardObj,
+            )
+          : { threat: null, moveCost: null, isEnemyHero: false };
 
       setInspectTooltip({
         screenX: pointerPosRef.current.x,
@@ -1310,6 +1468,9 @@ export function App(): React.ReactElement {
         owner,
         visitStatus,
         guardedBy,
+        threat: intel.threat,
+        moveCost: intel.moveCost,
+        isEnemyHero: intel.isEnemyHero,
         fogState,
       });
       return;
@@ -2430,6 +2591,35 @@ export function App(): React.ReactElement {
     [bump, currentLayer],
   );
 
+  const handleSelectChecklistItem = useCallback(
+    (item: TurnChecklistItem) => {
+      nextActionCursorIdRef.current = item.id;
+      if (item.kind === 'hero') {
+        handleSelectHero(item.targetId);
+        return;
+      }
+      handleSelectTown(item.targetId);
+      if (isLocalPlayerTurn) {
+        clearAdventureHover();
+        setOpenTownId(item.targetId);
+        setTownTab('build');
+      }
+    },
+    [clearAdventureHover, handleSelectHero, handleSelectTown, isLocalPlayerTurn],
+  );
+
+  const handleNextAction = useCallback(() => {
+    if (!isLocalPlayerTurn) return;
+    const state = gameRef.current;
+    if (!state) return;
+    const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
+    if (!cp) return;
+    const fresh = buildTurnChecklist(state, cp.id);
+    const next = pickNextTurnAction(fresh, nextActionCursorIdRef.current);
+    if (!next) return;
+    handleSelectChecklistItem(next);
+  }, [handleSelectChecklistItem, isLocalPlayerTurn, viewerPlayer]);
+
   const handleSwitchTown = useCallback(
     (townId: string) => {
       const state = gameRef.current;
@@ -2778,6 +2968,7 @@ export function App(): React.ReactElement {
     enabled: true,
     mode: hotkeyMode,
     onEndTurn: handleEndTurn,
+    onNextAction: handleNextAction,
     onNextHero: handleNextHero,
     onPrevTown: handlePrevTown,
     onNextTown: handleNextTown,
@@ -2977,7 +3168,7 @@ export function App(): React.ReactElement {
     />
     <div
       className="homm-app-root"
-      data-faction={openTown?.faction ?? viewerPlayer?.faction ?? 'castle'}
+      data-faction={activeThemeFaction}
       onContextMenu={(e) => {
         if (game) e.preventDefault();
       }}
@@ -3175,6 +3366,11 @@ export function App(): React.ReactElement {
               onSkipAiTurn={handleSkipAiTurn}
               overnightReport={overnightReport}
               onDismissOvernightReport={dismissOvernightReport}
+              seatFaction={seatFaction}
+              turnChecklist={turnChecklist}
+              nextActionItem={nextActionItem}
+              onNextAction={handleNextAction}
+              onSelectChecklistItem={handleSelectChecklistItem}
             />
           )}
 
@@ -3191,9 +3387,9 @@ export function App(): React.ReactElement {
               y={adventureHover.screenY}
               bounds={{
                 minX: 12,
-                maxX: window.innerWidth - (railOpen ? 296 : 20),
-                minY: 62,
-                maxY: window.innerHeight - 118,
+                maxX: window.innerWidth - (railOpen ? 302 : 14),
+                minY: 50,
+                maxY: window.innerHeight - 12,
               }}
             >
               <AdventureHoverTooltipBody
@@ -3205,6 +3401,10 @@ export function App(): React.ReactElement {
                 visitStatus={adventureHover.visitStatus}
                 guardedBy={adventureHover.guardedBy}
                 exchangeHint={adventureHover.exchangeHint}
+                threat={adventureHover.threat}
+                moveCost={adventureHover.moveCost}
+                isEnemyHero={adventureHover.isEnemyHero}
+                viewerPlayerId={viewerPlayer?.id}
                 creaturesById={CREATURES}
                 artifactsById={ARTIFACTS}
                 assets={assets}
@@ -4278,6 +4478,7 @@ export function App(): React.ReactElement {
               data={inspectTooltip}
               creaturesById={CREATURES}
               artifactsById={ARTIFACTS}
+              assets={assets}
               onDismiss={() => setInspectTooltip(null)}
             />
           )}

@@ -117,3 +117,20 @@ export {
   SafePortraitImg,
   type UiAssetResolver,
 } from './uiHelpers';
+export {
+  formatAbilityShortLabel,
+  resolveHumanSeatPlayer,
+  computeUnitEffectiveStats,
+  computeArmyPower,
+  computeEnemyStackDamageRange,
+  computeHeroArmyDamageRange,
+  computeThreatAssessment,
+  summarizePathMoveCost,
+  buildTurnChecklist,
+  pickNextTurnAction,
+  type ThreatLevel,
+  type ThreatAssessment,
+  type MoveCostPreview,
+  type UnitEffectiveStats,
+  type TurnChecklistItem,
+} from './hudLogic';
