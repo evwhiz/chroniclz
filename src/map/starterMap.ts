@@ -29,6 +29,8 @@ import {
   MapBuilder,
   ValueNoise2D,
   buildCreatureBankData,
+  clamp,
+  cleanRoadClumps,
   computeGuardCount,
   createLayerGrid,
   dist,
@@ -43,6 +45,11 @@ import {
 } from './mapHelpers';
 import { generateRandomMap } from './rmg';
 import { SeededRng } from './rng';
+import {
+  decorateBiomeMicroFlora,
+  frameTownWithScenicBackdrop,
+  sculptStorybookScenery,
+} from './vignettes';
 
 export const STARTER_MAP_NAME = 'Shattered Crown';
 export const STARTER_MAP_SIZE = 56;
@@ -215,7 +222,6 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
       const nearVertBorder = Math.abs(dx) < 1.65 && r > 15.0;
       const nearHorizBorder = Math.abs(dy) < 1.65 && r > 15.0;
       if (nearVertBorder || nearHorizBorder) {
-        tile.terrain = 'rock';
         tile.passable = false;
         tile.obstacleKind = 'mountain';
       } else if (!isCoast && nVal > 0.72 && r > 16.5) {
@@ -235,38 +241,38 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
   const swTown: MapCoord = mirror(47, 8, 0); // (8, 47)
   const centerCoord: MapCoord = { x: 28, y: 28, layer: 0 };
 
-  // Clear spacious town pads
-  b.carveCircle(nwTown.x, nwTown.y, 4.5, 0, p0Biome, 1, true);
-  b.carveCircle(seTown.x, seTown.y, 4.5, 0, p1Biome, 2, true);
-  b.carveCircle(neTown.x, neTown.y, 4.0, 0, neBiome, 3, true);
-  b.carveCircle(swTown.x, swTown.y, 4.0, 0, swBiome, 4, true);
-  b.carveCircle(27, 27, 4.2, 0, 'grass', 0, false);
+  // Clear compact town plazas so mountains & groves frame starting cities like HoMM3
+  b.carveCircle(nwTown.x, nwTown.y, 2.5, 0, p0Biome, 1, true);
+  b.carveCircle(seTown.x, seTown.y, 2.5, 0, p1Biome, 2, true);
+  b.carveCircle(neTown.x, neTown.y, 2.3, 0, neBiome, 3, true);
+  b.carveCircle(swTown.x, swTown.y, 2.3, 0, swBiome, 4, true);
+  b.carveCircle(27, 27, 3.8, 0, 'grass', 0, false);
 
-  // Carve Cobblestone highways from NW & SE towns across the Crown Bridges to Center
-  b.carveCorridor(nwTown, { x: 20, y: 20 }, 0, p0Biome, 1, 'cobblestone', false);
-  b.carveCorridor({ x: 20, y: 20 }, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
-  b.carveCorridor(seTown, { x: 35, y: 35 }, 0, p1Biome, 1, 'cobblestone', false);
-  b.carveCorridor({ x: 35, y: 35 }, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
+  // Route single-tile cobblestone highways from NW & SE towns across the Crown Bridges to Center
+  b.laySmartRoad(nwTown, { x: 20, y: 20 }, 0, 'cobblestone', p0Biome);
+  b.laySmartRoad({ x: 20, y: 20 }, centerCoord, 0, 'cobblestone', 'dirt', { allowWaterCrossing: true });
+  b.laySmartRoad(seTown, { x: 35, y: 35 }, 0, 'cobblestone', p1Biome);
+  b.laySmartRoad({ x: 35, y: 35 }, centerCoord, 0, 'cobblestone', 'dirt', { allowWaterCrossing: true });
   if (fourWayPlayers) {
-    b.carveCorridor(neTown, { x: 35, y: 20 }, 0, neBiome, 1, 'cobblestone', false);
-    b.carveCorridor({ x: 35, y: 20 }, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
-    b.carveCorridor(swTown, { x: 20, y: 35 }, 0, swBiome, 1, 'cobblestone', false);
-    b.carveCorridor({ x: 20, y: 35 }, centerCoord, 0, 'dirt', 1, 'cobblestone', true);
+    b.laySmartRoad(neTown, { x: 35, y: 20 }, 0, 'cobblestone', neBiome);
+    b.laySmartRoad({ x: 35, y: 20 }, centerCoord, 0, 'cobblestone', 'dirt', { allowWaterCrossing: true });
+    b.laySmartRoad(swTown, { x: 20, y: 35 }, 0, 'cobblestone', swBiome);
+    b.laySmartRoad({ x: 20, y: 35 }, centerCoord, 0, 'cobblestone', 'dirt', { allowWaterCrossing: true });
   }
 
-  // Carve guarded mountain choke points between the 4 outer quadrants!
+  // Route guarded mountain passes between the 4 outer quadrants!
   // North pass: (27, 10) linking NW <-> NE
-  b.carveCorridor(nwTown, { x: 27, y: 10 }, 0, p0Biome, 1, 'cobblestone', false);
-  b.carveCorridor({ x: 27, y: 10 }, neTown, 0, neBiome, 1, 'cobblestone', false);
+  b.laySmartRoad(nwTown, { x: 27, y: 10 }, 0, 'cobblestone', p0Biome);
+  b.laySmartRoad({ x: 27, y: 10 }, neTown, 0, 'cobblestone', neBiome);
   // South pass (mirror): (28, 45) linking SE <-> SW
-  b.carveCorridor(seTown, { x: 28, y: 45 }, 0, p1Biome, 1, 'cobblestone', false);
-  b.carveCorridor({ x: 28, y: 45 }, swTown, 0, swBiome, 1, 'cobblestone', false);
+  b.laySmartRoad(seTown, { x: 28, y: 45 }, 0, 'cobblestone', p1Biome);
+  b.laySmartRoad({ x: 28, y: 45 }, swTown, 0, 'cobblestone', swBiome);
   // West pass: (10, 27) linking NW <-> SW
-  b.carveCorridor(nwTown, { x: 10, y: 27 }, 0, p0Biome, 1, 'dirt', false);
-  b.carveCorridor({ x: 10, y: 27 }, swTown, 0, swBiome, 1, 'dirt', false);
+  b.laySmartRoad(nwTown, { x: 10, y: 27 }, 0, 'dirt', p0Biome);
+  b.laySmartRoad({ x: 10, y: 27 }, swTown, 0, 'dirt', swBiome);
   // East pass (mirror): (45, 28) linking SE <-> NE
-  b.carveCorridor(seTown, { x: 45, y: 28 }, 0, p1Biome, 1, 'dirt', false);
-  b.carveCorridor({ x: 45, y: 28 }, neTown, 0, neBiome, 1, 'dirt', false);
+  b.laySmartRoad(seTown, { x: 45, y: 28 }, 0, 'dirt', p1Biome);
+  b.laySmartRoad({ x: 45, y: 28 }, neTown, 0, 'dirt', neBiome);
 
   // ---------------------------------------------------------------------------
   // 3. Sculpt Symmetric Underground Cavern Layer ("The Hollow Crown")
@@ -395,15 +401,15 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
   placeHomePair(6, 10, (c) =>
     b.placeNeutralStack(c, 'pikeman', computeGuardCount('pikeman', 400, difficulty)),
   );
-  b.layRoad(nwTown, { x: 5, y: 11 }, 0, 'dirt', p0Biome);
-  b.layRoad(seTown, mirror(5, 11, 0), 0, 'dirt', p1Biome);
+  b.laySmartRoad(nwTown, { x: 5, y: 11 }, 0, 'dirt', p0Biome);
+  b.laySmartRoad(seTown, mirror(5, 11, 0), 0, 'dirt', p1Biome);
 
   placeHomePair(12, 5, (c, _s, biome) => b.placeMine(c, 'ore', null, biome));
   placeHomePair(11, 6, (c) =>
     b.placeNeutralStack(c, 'skeleton', computeGuardCount('skeleton', 400, difficulty)),
   );
-  b.layRoad(nwTown, { x: 12, y: 5 }, 0, 'dirt', p0Biome);
-  b.layRoad(seTown, mirror(12, 5, 0), 0, 'dirt', p1Biome);
+  b.laySmartRoad(nwTown, { x: 12, y: 5 }, 0, 'dirt', p0Biome);
+  b.laySmartRoad(seTown, mirror(12, 5, 0), 0, 'dirt', p1Biome);
 
   // 5b. All 4 Precious Mines (Mercury, Sulfur, Crystal, Gems) + Balanced T2-3 Guards
   const preciousSpecs: Array<{
@@ -865,16 +871,16 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
   if (hasUnderground) {
     b.placeSubterraneanGatePair(nwGate.x, nwGate.y, p0Biome);
     b.placeSubterraneanGatePair(seGate.x, seGate.y, p1Biome);
-    b.layRoad(nwTown, nwGate, 0, 'dirt', p0Biome);
-    b.layRoad(seTown, seGate, 0, 'dirt', p1Biome);
+    b.laySmartRoad(nwTown, nwGate, 0, 'dirt', p0Biome);
+    b.laySmartRoad(seTown, seGate, 0, 'dirt', p1Biome);
 
     if (playerCount >= 3) {
       b.placeSubterraneanGatePair(neGate.x, neGate.y, neBiome);
-      b.layRoad(neTown, neGate, 0, 'dirt', neBiome);
+      b.laySmartRoad(neTown, neGate, 0, 'dirt', neBiome);
     }
     if (playerCount >= 4) {
       b.placeSubterraneanGatePair(swGate.x, swGate.y, swBiome);
-      b.layRoad(swTown, swGate, 0, 'dirt', swBiome);
+      b.laySmartRoad(swTown, swGate, 0, 'dirt', swBiome);
     }
 
     // Mirrored Underground Chamber Loot (NW & SE in 2P; all 4 quadrants in 3P/4P)
@@ -972,21 +978,33 @@ export function createStarterMap(config: NewGameConfig): AdventureMap {
   // Final connectivity sanity check (auto-heals if anything ever blocked a pass).
   const report = verifyMapFairness(map, playerCount);
   if (!report.valid) {
-    b.carveCorridor(nwTown, centerCoord, 0, p0Biome, 1, 'dirt', true);
-    b.carveCorridor(seTown, centerCoord, 0, p1Biome, 1, 'dirt', true);
-    if (playerCount >= 3) b.carveCorridor(neTown, centerCoord, 0, neBiome, 1, 'dirt', true);
-    if (playerCount >= 4) b.carveCorridor(swTown, centerCoord, 0, swBiome, 1, 'dirt', true);
+    b.laySmartRoad(nwTown, centerCoord, 0, 'dirt', p0Biome, { allowWaterCrossing: true });
+    b.laySmartRoad(seTown, centerCoord, 0, 'dirt', p1Biome, { allowWaterCrossing: true });
+    if (playerCount >= 3) {
+      b.laySmartRoad(neTown, centerCoord, 0, 'dirt', neBiome, { allowWaterCrossing: true });
+    }
+    if (playerCount >= 4) {
+      b.laySmartRoad(swTown, centerCoord, 0, 'dirt', swBiome, { allowWaterCrossing: true });
+    }
   }
+
+  const starterDensity = clamp(config.mapElementDensity ?? 1.0, 0.5, 1.5);
+  frameTownWithScenicBackdrop(b, rng, nwTown, centerCoord, p0Biome, starterDensity);
+  frameTownWithScenicBackdrop(b, rng, seTown, centerCoord, p1Biome, starterDensity);
+  frameTownWithScenicBackdrop(b, rng, neTown, centerCoord, neBiome, starterDensity * 0.9);
+  frameTownWithScenicBackdrop(b, rng, swTown, centerCoord, swBiome, starterDensity * 0.9);
+  sculptStorybookScenery(b, rng, clamp(0.85 * starterDensity, 0.5, 1.35));
 
   polishMapBiomeAndRoads(map);
   ensureAllObjectsReachable(map);
+  decorateBiomeMicroFlora(map, rng, clamp(0.26 * starterDensity, 0.14, 0.44));
   return map;
 }
 
 /**
  * Adds natural biome-contextual scenery (water ponds beside Water Wheels,
  * forest groves beside Sawmills/Wood piles, rocky outcrops beside Ore Pits/piles)
- * without breaking connectivity, and prunes orphaned 1-tile road stubs.
+ * without breaking connectivity, cleans clumped road blobs, and prunes orphaned 1-tile road stubs.
  */
 export function polishMapBiomeAndRoads(map: AdventureMap): void {
   const { width, height, hasUnderground } = map;
@@ -996,7 +1014,7 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
     const tiles = map.layers[layer];
     const t = tiles?.[y]?.[x];
     if (!t || !t.passable || t.terrain === 'water' || t.terrain === 'rock') return false;
-    if (t.objectId || t.road !== 'none') return false;
+    if (t.objectId || t.road !== 'none' || t.bridge) return false;
     if (
       map.grail.coord.layer === layer &&
       map.grail.coord.x === x &&
@@ -1052,17 +1070,32 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
     if (!tiles) continue;
 
     if (obj.type === 'water_wheel') {
-      let placed = 0;
-      for (const [dx, dy] of ringOffsets) {
-        if (placed >= 2) break;
-        const nx = obj.coord.x + dx;
-        const ny = obj.coord.y + dy;
-        if (!isSafeDecorTile(layer, nx, ny)) continue;
-        const nt = tiles[ny][nx];
-        nt.terrain = 'water';
-        nt.passable = true;
-        nt.obstacleKind = undefined;
-        placed++;
+      let adjWater = false;
+      for (const [dx, dy] of [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ] as const) {
+        if (tiles[obj.coord.y + dy]?.[obj.coord.x + dx]?.terrain === 'water') {
+          adjWater = true;
+          break;
+        }
+      }
+      if (!adjWater) {
+        let placed = 0;
+        for (const [dx, dy] of ringOffsets) {
+          if (placed >= 2) break;
+          const nx = obj.coord.x + dx;
+          const ny = obj.coord.y + dy;
+          if (!isSafeDecorTile(layer, nx, ny)) continue;
+          const nt = tiles[ny][nx];
+          nt.terrain = 'water';
+          nt.passable = true;
+          nt.obstacleKind = undefined;
+          nt.decorKind = undefined;
+          placed++;
+        }
       }
     } else if (
       layer === 0 &&
@@ -1074,7 +1107,7 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
         const ny = obj.coord.y + dy;
         if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
         const nt = tiles[ny][nx];
-        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind) {
+        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind && !nt.bridge) {
           nt.terrain = 'grass';
         }
       }
@@ -1085,16 +1118,17 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
         const ny = obj.coord.y + dy;
         if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
         const nt = tiles[ny][nx];
-        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind) {
+        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind && !nt.bridge) {
           nt.terrain = 'rough';
         }
       }
     }
   }
 
-  // 2. Prune orphaned 1-tile road stubs (0 cardinal road neighbors)
-  // Roads connect cardinally (N/E/S/W), so a tile with 0 cardinal road neighbors
-  // is an isolated stub that would otherwise appear as a stray dot on open ground.
+  // 1b. Eliminate ugly 2×2 solid road quads & tight 1-tile hollow road donuts
+  cleanRoadClumps(map);
+
+  // 2. Prune orphaned 1-tile road stubs (0 cardinal road neighbors; keep bridge tiles intact)
   const cardinalOffsets: Array<[number, number]> = [
     [0, -1],
     [1, 0],
@@ -1107,11 +1141,11 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const tile = tiles[y][x];
-        if (tile.road === 'none') continue;
+        if (tile.road === 'none' || tile.bridge) continue;
         let roadNeighbors = 0;
         for (const [dx, dy] of cardinalOffsets) {
           const nt = tiles[y + dy]?.[x + dx];
-          if (nt && nt.road !== 'none') roadNeighbors++;
+          if (nt && (nt.road !== 'none' || nt.bridge)) roadNeighbors++;
         }
         if (roadNeighbors === 0) {
           tile.road = 'none';
@@ -1120,8 +1154,7 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
     }
   }
 
-  // 3. Prune isolated 1-tile obstacle speckles (single stray shrubs/trees/spikes
-  // with 0 neighboring obstacle tiles) so forests and mountains read as cohesive clusters.
+  // 3. Prune isolated 1-tile obstacle speckles (forest/mountain only; keep intentional focal props)
   for (let l = 0; l < layerCount; l++) {
     const tiles = map.layers[l];
     const toClear: Array<[number, number]> = [];

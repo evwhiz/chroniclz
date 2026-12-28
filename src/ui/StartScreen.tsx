@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconChronicleBook,
   IconCompassRose,
@@ -22,6 +22,10 @@ import {
   DIFFICULTY_ORDER,
   FACTIONS,
   FACTION_META,
+  MAP_ELEMENT_DENSITY_DEFAULT,
+  MAP_ELEMENT_DENSITY_MAX,
+  MAP_ELEMENT_DENSITY_MIN,
+  MAP_ELEMENT_DENSITY_STEP,
   MAP_SIZE_CONFIGS,
   MAP_SIZE_ORDER,
   PLAYER_COLORS,
@@ -30,12 +34,15 @@ import {
   RESOURCE_SCARCITY_ORDER,
   RMG_ARCHETYPE_META,
   RMG_ARCHETYPE_ORDER,
+  getMapElementDensityMeta,
+  type AdventureMap,
   type AudioSettings,
   type CreatureDefinition,
   type CreatureId,
   type DifficultyId,
   type FactionId,
   type HeroTemplate,
+  type MapLayer,
   type MapSizeId,
   type MapTemplateId,
   type NewGameConfig,
@@ -47,6 +54,7 @@ import {
   type SecondarySkillId,
   type SpellDefinition,
   type SpellId,
+  type TerrainType,
 } from '../core';
 import {
   CREATURES,
@@ -55,7 +63,13 @@ import {
   SPELLS,
   getFactionHeroes,
 } from '../data';
-import { getScenarioById, getScenariosForSize } from '../map';
+import {
+  createScenarioMap,
+  createStarterMap,
+  generateRandomMap,
+  getScenarioById,
+  getScenariosForSize,
+} from '../map';
 import {
   FactionCrestSvg,
   ResourceSvgIcon,
@@ -64,8 +78,25 @@ import {
   humanizeId,
   type UiAssetResolver,
 } from './uiHelpers';
-import { getChroniclzCrestUrl, getHomeScreenBackdropUrl } from '../renderer';
+import {
+  getChroniclzCrestUrl,
+  getHomeScreenBackdropUrl,
+  renderMapPreview,
+} from '../renderer';
 import { CreatureTooltipBody, RichTooltip, SpellTooltipBody } from './RichTooltip';
+
+const PREVIEW_BIOME_HEX: Record<TerrainType, string> = {
+  grass: '#4a8a3e',
+  dirt: '#7c5c3e',
+  sand: '#d4a34a',
+  snow: '#dbeafe',
+  swamp: '#475c32',
+  rough: '#8c7658',
+  lava: '#c2410c',
+  subterranean: '#5b4b75',
+  water: '#226c9a',
+  rock: '#334155',
+};
 
 export interface StartScreenProps {
   onStartGame: (config: NewGameConfig) => void;
@@ -598,6 +629,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const [hasUnderground, setHasUnderground] = useState(true);
   const [difficulty, setDifficulty] = useState<DifficultyId>('intermediate');
   const [resourceScarcity, setResourceScarcity] = useState<ResourceScarcityId>('ample');
+  const [mapElementDensity, setMapElementDensity] = useState<number>(MAP_ELEMENT_DENSITY_DEFAULT);
   const [grailVictoryEnabled, setGrailVictoryEnabled] = useState(true);
   const [turnTimerSeconds, setTurnTimerSeconds] = useState<number>(0);
   const [seed, setSeed] = useState<number>(() => randomSeed());
@@ -611,6 +643,129 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     () => (rmgMapTemplate === 'preset_scenario' ? getScenarioById(selectedScenarioId ?? undefined) : undefined),
     [rmgMapTemplate, selectedScenarioId],
   );
+
+  const [previewLayer, setPreviewLayer] = useState<MapLayer>(0);
+  const [previewStats, setPreviewStats] = useState<{
+    towns: number;
+    bridges: number;
+    landmarks: number;
+    scenicPct: number;
+    hasUnderground: boolean;
+  } | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewCacheRef = useRef<Map<string, AdventureMap>>(new Map());
+
+  const previewFactionSig = players.map((p) => p.faction).join(',');
+  const previewColorSig = players.map((p) => p.color).join(',');
+  const previewEffectiveUnderground =
+    rmgMapTemplate === 'starter_balanced' ? true : hasUnderground;
+
+  useEffect(() => {
+    if (view !== 'rmg') return;
+    const effectiveScenario =
+      rmgMapTemplate === 'preset_scenario'
+        ? (activeScenario ?? scenariosForSize[0])
+        : undefined;
+    const cacheKey = [
+      rmgMapTemplate,
+      mapSize,
+      effectiveScenario?.id ?? '-',
+      rmgArchetype,
+      rmgMapTemplate === 'preset_scenario' ? effectiveScenario?.fixedSeed ?? seed : seed,
+      previewEffectiveUnderground ? 1 : 0,
+      playerCount,
+      previewFactionSig,
+      mapElementDensity.toFixed(1),
+    ].join('|');
+
+    const drawMap = (map: AdventureMap) => {
+      const targetLayer: MapLayer =
+        previewLayer === 1 && map.hasUnderground ? 1 : 0;
+      if (previewLayer === 1 && !map.hasUnderground) {
+        setPreviewLayer(0);
+      }
+      if (previewCanvasRef.current) {
+        renderMapPreview(previewCanvasRef.current, map, {
+          layer: targetLayer,
+          playerColors: players.map((p) => p.color),
+        });
+      }
+      let towns = 0;
+      let landmarks = 0;
+      let bridges = 0;
+      let scenicTiles = 0;
+      for (const obj of Object.values(map.objects)) {
+        if (obj.consumed) continue;
+        if (obj.type === 'town') towns++;
+        else landmarks++;
+      }
+      const grid = map.layers[0];
+      for (let y = 0; y < map.height; y++) {
+        const row = grid[y];
+        for (let x = 0; x < map.width; x++) {
+          const tile = row[x];
+          if (tile?.bridge) bridges++;
+          if (tile?.obstacleKind || tile?.decorKind) scenicTiles++;
+        }
+      }
+      const scenicPct = Math.round((scenicTiles / Math.max(1, map.width * map.height)) * 100);
+      setPreviewStats({
+        towns,
+        bridges,
+        landmarks,
+        scenicPct,
+        hasUnderground: map.hasUnderground,
+      });
+    };
+
+    const timer = window.setTimeout(() => {
+      let map = previewCacheRef.current.get(cacheKey);
+      if (!map) {
+        const cfg: NewGameConfig = {
+          mapTemplate: rmgMapTemplate,
+          mapSize,
+          scenarioId: effectiveScenario?.id,
+          rmgArchetype: rmgMapTemplate === 'random_generated' ? rmgArchetype : undefined,
+          seed: effectiveScenario?.fixedSeed ?? seed,
+          hasUnderground: previewEffectiveUnderground,
+          difficulty,
+          resourceScarcity,
+          mapElementDensity,
+          grailVictoryEnabled,
+          players: players.slice(0, playerCount),
+        };
+        map =
+          rmgMapTemplate === 'preset_scenario' && effectiveScenario
+            ? createScenarioMap(cfg)
+            : rmgMapTemplate === 'starter_balanced'
+              ? createStarterMap(cfg)
+              : generateRandomMap(cfg);
+        if (previewCacheRef.current.size >= 16) {
+          const oldest = previewCacheRef.current.keys().next().value;
+          if (oldest) previewCacheRef.current.delete(oldest);
+        }
+        previewCacheRef.current.set(cacheKey, map);
+      }
+      drawMap(map);
+    }, 50);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    view,
+    rmgMapTemplate,
+    mapSize,
+    activeScenario?.id,
+    scenariosForSize,
+    rmgArchetype,
+    seed,
+    previewEffectiveUnderground,
+    playerCount,
+    previewFactionSig,
+    previewColorSig,
+    previewLayer,
+    mapElementDensity,
+  ]);
 
   const activeDifficultyInfo = DIFFICULTY_CONFIGS[hoveredDifficulty ?? difficulty];
   const activeScarcityInfo = RESOURCE_SCARCITY_CONFIGS[resourceScarcity];
@@ -807,6 +962,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               : randomSeed(),
       difficulty,
       resourceScarcity,
+      mapElementDensity,
       grailVictoryEnabled: rmgMapTemplate === 'starter_balanced' ? true : grailVictoryEnabled,
       turnTimerSeconds: turnTimerSeconds || undefined,
       players: sanitizedPlayers,
@@ -1381,7 +1537,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               >
                 {/* Left Column: World, Difficulty, Scarcity, Timer */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-                  {/* Map Size (always visible first to filter the 3 curated scenarios per size) */}
+                  {/* Map Size (always visible first to filter the 5 curated scenarios per size) */}
                   <div>
                     <div className="hud-section-header">
                       <span>Map Size</span>
@@ -1419,6 +1575,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               } else if (rmgMapTemplate === 'starter_balanced') {
                                 setRmgMapTemplate('random_generated');
                                 setSelectedScenarioId(null);
+                              } else if (id === 'small' && playerCount > 4) {
+                                handlePlayerCountChange(4);
+                              } else if (id === 'medium' && playerCount > 6) {
+                                handlePlayerCountChange(6);
                               }
                             }}
                             className={`hud-icon-btn ${active ? 'active' : ''}`}
@@ -1444,15 +1604,24 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Map Selection: Random Map + 3 Curated Scenarios for the Selected Size */}
+                  {/* Map Selection: Random Map + 5 Curated Scenarios for the Selected Size */}
                   <div>
                     <div className="hud-section-header">
                       <span>Select Realm</span>
                       <span style={{ color: 'var(--text-secondary)' }}>
-                        {MAP_SIZE_CONFIGS[mapSize].label}
+                        5 curated · {MAP_SIZE_CONFIGS[mapSize].label}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                        maxHeight: 270,
+                        overflowY: 'auto',
+                        paddingRight: 2,
+                      }}
+                    >
                       <button
                         type="button"
                         className={`hud-icon-btn ${rmgMapTemplate === 'random_generated' ? 'active' : ''}`}
@@ -1474,10 +1643,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           <IconCompassRose size={14} />
                           <div>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                              Random Map (2–8P)
+                              Random Map (2–{mapSize === 'small' ? 4 : mapSize === 'medium' ? 6 : 8}P)
                             </div>
                             <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
-                              Fresh castle orientations & biome layout every seed
+                              Cohesive organic geography, bridges &amp; vignettes per seed
                             </div>
                           </div>
                         </div>
@@ -1512,7 +1681,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               alignItems: 'stretch',
                               padding: '7px 10px',
                               textAlign: 'left',
-                              gap: 2,
+                              gap: 3,
                             }}
                             onClick={() => {
                               onPlayClick?.();
@@ -1540,12 +1709,28 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 6,
-                                  fontSize: '0.79rem',
+                                  fontSize: '0.78rem',
                                   fontWeight: 700,
                                 }}
                               >
-                                <IconCrown size={13} />
+                                <IconCrown size={12} />
                                 {sc.name}
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                                  {sc.accentBiomes.map((bId) => (
+                                    <span
+                                      key={bId}
+                                      title={humanizeId(bId)}
+                                      style={{
+                                        width: 7,
+                                        height: 7,
+                                        borderRadius: '50%',
+                                        background: PREVIEW_BIOME_HEX[bId],
+                                        border: '1px solid rgba(255,255,255,0.45)',
+                                        display: 'inline-block',
+                                      }}
+                                    />
+                                  ))}
+                                </span>
                               </span>
                               <span
                                 style={{
@@ -1557,6 +1742,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                   whiteSpace: 'nowrap',
                                 }}
                               >
+                                {sc.hasUnderground && (
+                                  <span title="Includes Underground caverns" style={{ opacity: 0.85 }}>
+                                    <IconLayers size={10} />
+                                  </span>
+                                )}
                                 <span
                                   style={{
                                     padding: '1px 5px',
@@ -1571,12 +1761,130 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                                 {sc.minPlayers}–{sc.maxPlayers}P
                               </span>
                             </div>
-                            <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                            <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)' }}>
                               {sc.tagline}
                             </div>
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Live Minimap Preview Card */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '132px minmax(0, 1fr)',
+                      gap: 10,
+                      padding: 9,
+                      borderRadius: 9,
+                      background: 'rgba(10, 14, 24, 0.72)',
+                      border: '1px solid rgba(212, 175, 55, 0.28)',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <div style={{ position: 'relative', width: 132, height: 132 }}>
+                      <canvas
+                        ref={previewCanvasRef}
+                        width={132}
+                        height={132}
+                        style={{
+                          width: 132,
+                          height: 132,
+                          borderRadius: 6,
+                          border: '1px solid rgba(212, 175, 55, 0.45)',
+                          background: '#090d16',
+                          display: 'block',
+                        }}
+                      />
+                      {previewEffectiveUnderground && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayClick?.();
+                            setPreviewLayer((l) => (l === 0 ? 1 : 0));
+                          }}
+                          className="hud-icon-btn active"
+                          style={{
+                            position: 'absolute',
+                            bottom: 4,
+                            right: 4,
+                            height: 20,
+                            padding: '0 6px',
+                            fontSize: '0.6rem',
+                            gap: 3,
+                            background: 'rgba(9, 13, 22, 0.88)',
+                          }}
+                        >
+                          <IconLayers size={10} />
+                          {previewLayer === 0 ? 'Surface' : 'Caverns'}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span className="font-display" style={{ fontSize: '0.8rem', color: 'var(--gold-bright)', fontWeight: 700 }}>
+                          {rmgMapTemplate === 'starter_balanced'
+                            ? 'Shattered Crown'
+                            : activeScenario
+                              ? activeScenario.name
+                              : `Random ${MAP_SIZE_CONFIGS[mapSize].shortLabel} Realm`}
+                        </span>
+                        <span style={{ fontSize: '0.63rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          {previewLayer === 0 ? 'Surface' : 'Underground'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                        {activeScenario
+                          ? activeScenario.loreBlurb
+                          : rmgMapTemplate === 'starter_balanced'
+                            ? 'Classic mirrored duel between Castle and Necropolis around the Inner Crown Sea.'
+                            : rmgArchetype === 'random'
+                              ? 'Seed rolls one of 8 cohesive fantasy geographies with rivers, bridges, ruins, and vignettes.'
+                              : RMG_ARCHETYPE_META[rmgArchetype].description}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.64rem', color: 'var(--text-primary)' }}>
+                        {previewStats && (
+                          <>
+                            <span style={{ padding: '1px 6px', borderRadius: 99, background: 'rgba(255,255,255,0.06)' }}>
+                              {previewStats.towns} Towns
+                            </span>
+                            <span style={{ padding: '1px 6px', borderRadius: 99, background: 'rgba(212,175,55,0.14)', color: '#f7dc84' }}>
+                              {previewStats.landmarks} Sites
+                            </span>
+                            <span style={{ padding: '1px 6px', borderRadius: 99, background: 'rgba(34,197,94,0.14)', color: '#bbf7d0' }}>
+                              {previewStats.scenicPct}% Scenery
+                            </span>
+                            {previewStats.bridges > 0 && (
+                              <span style={{ padding: '1px 6px', borderRadius: 99, background: 'rgba(56,189,248,0.14)', color: '#bae6fd' }}>
+                                {previewStats.bridges} Bridges
+                              </span>
+                            )}
+                            <span style={{ padding: '1px 6px', borderRadius: 99, background: 'rgba(255,255,255,0.06)' }}>
+                              {previewStats.hasUnderground ? 'Surface + Caverns' : 'Surface Only'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        {players.slice(0, playerCount).map((p, idx) => (
+                          <span
+                            key={idx}
+                            title={`P${idx + 1}: ${p.name}`}
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 2,
+                              background: PLAYER_COLOR_HEX[p.color].primary,
+                              border: '1px solid #fef9c3',
+                              display: 'inline-block',
+                            }}
+                          />
+                        ))}
+                        <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginLeft: 2 }}>
+                          Starts ({playerCount}P) · Gold = Utopia
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -1587,7 +1895,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         <span>World Style</span>
                         <span style={{ color: 'var(--text-secondary)', fontSize: '0.68rem' }}>
                           {rmgArchetype === 'random'
-                            ? 'Randomly selects one of 5 archetypes per seed'
+                            ? 'Randomly selects one of 8 archetypes per seed'
                             : RMG_ARCHETYPE_META[rmgArchetype].description}
                         </span>
                       </div>
@@ -1626,6 +1934,84 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Map Elements & Scenery Density Slider (RMG & Curated Scenarios) */}
+                  {rmgMapTemplate !== 'starter_balanced' && (() => {
+                    const densityMeta = getMapElementDensityMeta(mapElementDensity);
+                    const isDefault = Math.abs(mapElementDensity - MAP_ELEMENT_DENSITY_DEFAULT) < 0.01;
+                    return (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: 'rgba(212, 175, 55, 0.06)',
+                          border: '1px solid rgba(212, 175, 55, 0.24)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                        }}
+                      >
+                        <div className="hud-section-header" style={{ marginBottom: 0 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <IconSliders size={12} />
+                            Map Elements &amp; Scenery
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              className="pill-badge"
+                              style={{
+                                background: 'rgba(212, 175, 55, 0.16)',
+                                border: '1px solid rgba(212, 175, 55, 0.36)',
+                                color: 'var(--gold-bright)',
+                                fontSize: '0.64rem',
+                              }}
+                            >
+                              {densityMeta.label} · {Math.round(mapElementDensity * 100)}%
+                            </span>
+                            {!isDefault && (
+                              <button
+                                type="button"
+                                className="hud-icon-btn"
+                                style={{ height: 20, padding: '0 6px', fontSize: '0.62rem' }}
+                                onClick={() => {
+                                  onPlayClick?.();
+                                  setMapElementDensity(MAP_ELEMENT_DENSITY_DEFAULT);
+                                }}
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Map Elements and Scenery"
+                          min={MAP_ELEMENT_DENSITY_MIN}
+                          max={MAP_ELEMENT_DENSITY_MAX}
+                          step={MAP_ELEMENT_DENSITY_STEP}
+                          value={mapElementDensity}
+                          onChange={(e) => setMapElementDensity(Number(e.target.value))}
+                          style={{ width: '100%', accentColor: '#d4af37', cursor: 'pointer' }}
+                        />
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            fontSize: '0.63rem',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          <span>Sparse (50%)</span>
+                          <span>Lush Default (100%)</span>
+                          <span>Packed (150%)</span>
+                        </div>
+                        <div style={{ fontSize: '0.67rem', color: 'var(--text-secondary)', lineHeight: 1.3 }}>
+                          {densityMeta.description}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Legacy Shattered Crown 2P quick toggle */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -1951,10 +2337,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       {(rmgMapTemplate === 'starter_balanced'
                         ? [2]
-                        : [2, 3, 4, 6, 8].filter((cnt) =>
+                        : [2, 3, 4, 5, 6, 7, 8].filter((cnt) =>
                             activeScenario
                               ? cnt >= activeScenario.minPlayers && cnt <= activeScenario.maxPlayers
-                              : true,
+                              : mapSize === 'small'
+                                ? cnt <= 4
+                                : mapSize === 'medium'
+                                  ? cnt <= 6
+                                  : true,
                           )
                       ).map((cnt) => (
                         <button

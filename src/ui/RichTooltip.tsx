@@ -1250,12 +1250,57 @@ export const AdventureHoverTooltipBody: React.FC<{
     );
   }
 
+  const SCENIC_OBSTACLE_LABELS: Record<string, string> = {
+    waterfall_cliff: 'Cascading Waterfall Cliff',
+    ice_arch: 'Glacial Ice Arch',
+    snow_ruins: 'Frostbound Ruins',
+    scenic_pond: 'Woodland Spring Pond',
+    fallen_log: 'Mossy Fallen Giant Log',
+    ancient_statue: 'Ancient Knight Statue',
+    ruined_wall: 'Ruined Keep Wall',
+    desert_mesa: 'Sandstone Oasis Arch',
+    ruins: 'Ancient Ruined Archway',
+    standing_stones: 'Rune Standing Stones',
+    boulder: 'Mossy Highland Boulders',
+    cavern_fungi: 'Bioluminescent Cavern Fungi',
+    stalagmite: 'Crystal Cavern Stalagmites',
+    bone_cairn: 'Grim Bone Cairn',
+  };
+
+  const DECOR_FLORA_LABELS: Record<string, string> = {
+    meadow_flora: 'Woodland Ferns & Wildflowers',
+    swamp_reeds: 'Marsh Cattails & Lily Pads',
+    snow_scrub: 'Frosted Alpine Juniper',
+    lava_vent: 'Smoking Magma Vent',
+    sand_scrub: 'Desert Oasis Scrub',
+    roadside_marker: 'Wayside Lantern Milestone',
+    flowers_bed: 'Wildflower Glade',
+    hedge_shrub: 'Berry & Blossom Thicket',
+    snow_drift: 'Wind-Carved Snowdrift',
+    crystal_outcrop: 'Arcane Crystal Outcrop',
+    ancient_stones: 'Ancient Carved Flagstones',
+    dead_stump: 'Mossy Hollow Stump',
+    battle_relic: 'Forgotten Battle Relic',
+    pine_sapling: 'Alpine Pine Saplings',
+  };
+
+  const bridgeLabel = tile.bridge
+    ? tile.bridge.startsWith('stone')
+      ? 'Stone Bridge'
+      : 'Wooden Bridge'
+    : null;
+  const obstacleLabel = tile.obstacleKind
+    ? SCENIC_OBSTACLE_LABELS[tile.obstacleKind] ?? humanizeId(tile.obstacleKind)
+    : null;
+  const decorLabel = tile.decorKind
+    ? DECOR_FLORA_LABELS[tile.decorKind] ?? humanizeId(tile.decorKind)
+    : null;
   const moveCost = TERRAIN_MOVEMENT_COST[tile.terrain];
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 175 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
         <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-          {humanizeId(tile.terrain)}
+          {bridgeLabel ?? (!tile.passable && obstacleLabel ? obstacleLabel : decorLabel ?? humanizeId(tile.terrain))}
         </strong>
         <span style={{ fontSize: '0.69rem', color: 'var(--text-muted)' }}>
           ({tile.x}, {tile.y})
@@ -1263,8 +1308,8 @@ export const AdventureHoverTooltipBody: React.FC<{
       </div>
       <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
         {tile.passable
-          ? `Move cost: ${Number.isFinite(moveCost) ? moveCost : '—'}${tile.road !== 'none' ? ` · ${humanizeId(tile.road)} Road` : ''}`
-          : `Impassable (${humanizeId(tile.obstacleKind ?? 'terrain')})`}
+          ? `Move cost: ${Number.isFinite(moveCost) ? moveCost : '—'}${bridgeLabel ? ` · ${bridgeLabel}` : tile.road !== 'none' ? ` · ${humanizeId(tile.road)} Road` : decorLabel ? ` · ${humanizeId(tile.terrain)}` : ''}`
+          : `Impassable (${obstacleLabel ?? 'terrain'})`}
       </div>
       {guardedBy && <GuardedByWarningBadge guard={guardedBy} creaturesById={creaturesById} />}
     </div>

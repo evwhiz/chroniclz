@@ -16,7 +16,13 @@ export {
 } from './scenarios';
 export type { PresetScenarioMeta } from './scenarios';
 
-export { verifyMapFairness, ensureAllObjectsReachable } from './mapHelpers';
+export {
+  verifyMapFairness,
+  ensureAllObjectsReachable,
+  stampRiverBridges,
+  cleanRoadClumps,
+} from './mapHelpers';
+export { decorateBiomeMicroFlora } from './vignettes';
 export type {
   MapFairnessReport,
   PlayerZoneMetrics,

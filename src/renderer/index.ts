@@ -81,6 +81,7 @@ export {
 
 export {
   renderMinimap,
+  renderMapPreview,
   minimapClientToTile,
   attachMinimapNavigation,
   type MinimapRenderOptions,

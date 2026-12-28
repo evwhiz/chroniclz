@@ -1867,7 +1867,11 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <strong className="font-display" style={{ color: 'var(--gold-bright)' }}>
-              {humanizeId(data.tile.terrain)}
+              {data.tile.bridge
+                ? data.tile.bridge.startsWith('stone')
+                  ? 'Stone Bridge'
+                  : 'Wooden Bridge'
+                : humanizeId(data.tile.terrain)}
             </strong>
             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
               ({data.tile.x}, {data.tile.y})
@@ -1875,7 +1879,11 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           </div>
           <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
             {data.tile.passable ? 'Passable terrain' : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
-            {data.tile.road !== 'none' ? ` · ${humanizeId(data.tile.road)} Road` : ''}
+            {data.tile.bridge
+              ? ` · ${data.tile.bridge.startsWith('stone') ? 'Stone Bridge' : 'Wooden Bridge'}`
+              : data.tile.road !== 'none'
+                ? ` · ${humanizeId(data.tile.road)} Road`
+                : ''}
           </div>
           {data.tile.dug && (
             <div style={{ fontSize: '0.71rem', color: '#f59e0b' }}>

@@ -170,6 +170,7 @@ export interface CreateRoomOptions {
   hasUnderground?: boolean;
   difficulty?: DifficultyId;
   resourceScarcity?: ResourceScarcityId;
+  mapElementDensity?: number;
   grailVictoryEnabled?: boolean;
   turnTimerSeconds?: number;
   seed?: number;
@@ -317,6 +318,7 @@ export class OnlineSessionController {
         seed: options.seed ?? Math.floor(100000 + Math.random() * 899999),
         difficulty: options.difficulty ?? 'intermediate',
         resourceScarcity: options.resourceScarcity ?? 'ample',
+        mapElementDensity: options.mapElementDensity ?? 1.0,
         grailVictoryEnabled: options.grailVictoryEnabled ?? true,
         turnTimerSeconds: options.turnTimerSeconds ?? 0,
         status: 'lobby',
@@ -405,6 +407,7 @@ export class OnlineSessionController {
       seed: cloned.config.seed,
       difficulty: cloned.config.difficulty,
       resourceScarcity: cloned.config.resourceScarcity,
+      mapElementDensity: cloned.config.mapElementDensity,
       grailVictoryEnabled: cloned.config.grailVictoryEnabled,
       turnTimerSeconds: cloned.config.turnTimerSeconds ?? 0,
       slots,
@@ -613,6 +616,7 @@ export class OnlineSessionController {
         seed: this.lobby.seed,
         difficulty: this.lobby.difficulty,
         resourceScarcity: this.lobby.resourceScarcity,
+        mapElementDensity: this.lobby.mapElementDensity,
         grailVictoryEnabled: this.lobby.grailVictoryEnabled,
         turnTimerSeconds: this.lobby.turnTimerSeconds || undefined,
         players: this.lobby.slots.map((s) => ({

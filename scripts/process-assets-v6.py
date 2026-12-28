@@ -406,6 +406,62 @@ SHEETS = [
             "shrine_1", "shrine_2", "shrine_3", "resource_crystal",
         ],
     },
+
+    # I. Opt-In v8 World Scenery Prop Sheets (16 additive sprites; use --only=)
+    {
+        "id": "v8_world_scenery_1",
+        "opt_in_only": True,
+        "kind": "sprite",
+        "cols": 4,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "objects",
+        "ids": [
+            "prop_ruins_arch", "prop_standing_stones", "prop_boulder_mossy", "prop_bridge_stone_h",
+            "prop_bridge_stone_v", "prop_cavern_fungi", "prop_cavern_stalagmite", "prop_bone_cairn",
+        ],
+    },
+    {
+        "id": "v8_world_scenery_2",
+        "opt_in_only": True,
+        "kind": "sprite",
+        "cols": 4,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "objects",
+        "ids": [
+            "prop_bridge_wood_h", "prop_bridge_wood_v", "prop_flora_meadow", "prop_flora_swamp",
+            "prop_flora_snow", "prop_flora_lava", "prop_flora_sand", "prop_roadside_shrine",
+        ],
+    },
+
+    # J. Opt-In v9 Storytelling Scenery Sheets (16 additive sprites; use --only=)
+    {
+        "id": "v9_story_scenery_1",
+        "opt_in_only": True,
+        "kind": "sprite",
+        "cols": 4,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "objects",
+        "ids": [
+            "prop_waterfall_cliff", "prop_ice_arch", "prop_snow_ruins", "prop_scenic_pond",
+            "prop_fallen_log", "prop_ancient_statue", "prop_ruined_wall", "prop_desert_mesa",
+        ],
+    },
+    {
+        "id": "v9_story_scenery_2",
+        "opt_in_only": True,
+        "kind": "sprite",
+        "cols": 4,
+        "rows": 2,
+        "size": 256,
+        "out_dir": "objects",
+        "ids": [
+            "prop_flowers_bed", "prop_hedge_shrub", "prop_snow_drift", "prop_crystal_outcrop",
+            "prop_ancient_stones", "prop_dead_stump", "prop_battle_relic", "prop_pine_sapling",
+        ],
+    },
 ]
 
 

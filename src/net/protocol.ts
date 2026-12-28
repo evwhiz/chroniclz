@@ -210,6 +210,7 @@ export interface HostLobbySettingsPatch {
   seed?: number;
   difficulty?: DifficultyId;
   resourceScarcity?: ResourceScarcityId;
+  mapElementDensity?: number;
   grailVictoryEnabled?: boolean;
   turnTimerSeconds?: number;
 }
