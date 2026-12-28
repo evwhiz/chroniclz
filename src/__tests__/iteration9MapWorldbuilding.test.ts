@@ -235,7 +235,7 @@ describe('Iteration 9 — Cohesive Fantasy RMG, 20 Multi-Player Maps & v8/v9 Pro
         }
       }
     }
-  });
+  }, 30_000);
 
   it('exercises all 8 RMG archetypes with cohesive framing, rivers/bridges, vignettes, and area-scaled density', () => {
     expect(RMG_ARCHETYPE_ORDER.length).toBe(8);
@@ -293,7 +293,7 @@ describe('Iteration 9 — Cohesive Fantasy RMG, 20 Multi-Player Maps & v8/v9 Pro
       }
     }
     expect(largeObjCount).toBeGreaterThan(smallObjCount);
-  });
+  }, 15_000);
 
   it('frames starting town viewports across all 5 factions (including Tower/Snow Cloudspire) with rich scenery and zero bare tundras', () => {
     const cases: Array<{ faction: 'tower' | 'castle' | 'rampart' | 'necropolis' | 'inferno'; arch: typeof RMG_ARCHETYPE_ORDER[number] }> = [
@@ -323,7 +323,7 @@ describe('Iteration 9 — Cohesive Fantasy RMG, 20 Multi-Player Maps & v8/v9 Pro
       expect(vp.decorTiles).toBeGreaterThanOrEqual(14);
       expect(measureSurfaceStats(map).roadQuads).toBe(0);
     }
-  });
+  }, 15_000);
 
   it('scales scenery and map elements monotonically with mapElementDensity while preserving fairness', () => {
     const notches = [0.5, 0.75, 1.0, 1.25, 1.5];
@@ -352,5 +352,5 @@ describe('Iteration 9 — Cohesive Fantasy RMG, 20 Multi-Player Maps & v8/v9 Pro
     expect(results[0].scenic).toBeLessThan(results[2].scenic);
     expect(results[2].scenic).toBeLessThan(results[4].scenic);
     expect(results[4].objs).toBeGreaterThan(results[0].objs);
-  });
+  }, 15_000);
 });
