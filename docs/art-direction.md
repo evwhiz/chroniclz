@@ -30,11 +30,11 @@ Never overwrite these files. Always attach them as `inlineData` style reference 
 - **Lighting:** Warm top-left directional sunlight with cool slate-violet shadows and subtle rim highlights.
 - **Baseline & Framing:** Transparent `256×256` RGBA PNGs anchored at `0.90` (`4–5%` bottom padding).
 - **Clean Cutouts:** Zero baked-in grass/terrain skirts on collectible artifacts or resource piles. Zero baked-in text, letters, numbers, UI frames, or labels.
-- **Measured Restored Terrain Averages (for `BIOME_PALETTE` & road fallbacks):**
-  - `grass`: `#737235` | `dirt`: `#846546` | `cursed`: `#2d2e2f` | `sand`: `#daa35d`
+- **Measured Terrain Averages (for `BIOME_PALETTE` & road fallbacks):**
+  - `grass`: `#737235` | `dirt`: `#846546` | `cursed`: `#53564a` | `sand`: `#daa35d`
   - `snow`: `#e5e6df` | `swamp`: `#4b4a2e` | `rough`: `#ab8058` | `lava`: `#342e29`
-  - `subterranean`: `#6d6557` | `water`: `#2b6d7f` | `rock`: `#1e2831`
-  - `road_cobble`: `#827e69` | `road_dirt`: `#d3a35a`
+  - `subterranean`: `#6d6557` | `water`: `#2b6d7f` | `rock`: `#352f27`
+  - `road_cobble`: `#88714d` | `road_dirt`: `#8c6941`
 
 ## Quota & Regression Guardrails
 1. **Batch Every API Call:** Generate 4×2 (8-up) or 2×2 (4-up) sheets via `scripts/generate-assets-v6.mjs` using your own `GEMINI_API_KEY` (`x-goog-api-key` header) instead of 1-sprite-per-call on built-in `generate_image`.
@@ -44,16 +44,11 @@ Never overwrite these files. Always attach them as `inlineData` style reference 
 
 ## Current Asset Status Queue
 
-### Fixed (Zero Quota)
+### Fixed
 - Swapped `public/assets/objects/resource_gold.png` ↔ `public/assets/objects/resource_wood.png` so filenames match artwork (gold bullion/coins/chalices vs. bound cut pine logs).
 - Swapped `public/assets/objects/garrison.png` ↔ `public/assets/objects/tavern.png` so filenames match artwork (twin-turret stone gatehouse vs. half-timbered Tudor inn).
 - Neutralized trapped `#FF00FF` chroma-key magenta bleed inside the upper clear glass neck/shoulders of `public/assets/objects/resource_mercury.png` while preserving cork, ink outlines, and bottom cyan mercury liquid.
-
-### Pending Vertical Slice #1 — `v7_terrains_fix` (1 API call, opt-in)
-- `cursed.png` — current tile has a dark grid/vignette border seam.
-- `rock.png` — current tile has a mirrored dark-cavern seam pattern.
-- `road_cobble.png` — current tile shows a harsh brick grid.
-- `road_dirt.png` — current tile shows mirrored vertical stripes.
+- **Vertical Slice #1 (`v7_terrains_fix` — 1 API call, approved):** Replaced `cursed.png`, `rock.png`, `road_cobble.png`, and `road_dirt.png` with style-anchored painterly tiles processed through toroidal seamless crossfading.
 
 ### Pending Vertical Slice #2 — `v7_objects_slice` (1 API call, opt-in)
 - `observation_tower.png` — currently a duplicate red-and-white striped coastal lighthouse; replace with a medieval stone watchtower with timber balcony and signal brazier.

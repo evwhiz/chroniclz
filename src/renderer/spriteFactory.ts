@@ -4150,7 +4150,7 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
 const BIOME_PALETTE: Record<string, [string, string, string]> = {
   grass: ['#737235', '#878642', '#585726'],
   dirt: ['#846546', '#9a7856', '#674d33'],
-  cursed: ['#2d2e2f', '#3c3e40', '#1c1d1e'],
+  cursed: ['#53564a', '#666a5c', '#373a31'],
   sand: ['#daa35d', '#e6b573', '#b98442'],
   snow: ['#e5e6df', '#f1f2ec', '#c3c8c2'],
   swamp: ['#4b4a2e', '#5d5d39', '#32321e'],
@@ -4158,7 +4158,7 @@ const BIOME_PALETTE: Record<string, [string, string, string]> = {
   lava: ['#342e29', '#4a3d33', '#1e1915'],
   subterranean: ['#6d6557', '#807767', '#4e483d'],
   water: ['#2b6d7f', '#38859a', '#1b4a58'],
-  rock: ['#1e2831', '#2c3946', '#12181e'],
+  rock: ['#352f27', '#484035', '#211d18'],
 };
 
 /**
@@ -4437,10 +4437,10 @@ function renderOrganicRoadTile(
   const baseWidth = isCobble ? 20 : road === 'gravel' ? 18 : 17;
 
   let strokeFill: string | CanvasPattern = isCobble
-    ? '#827e69'
+    ? '#88714d'
     : road === 'gravel'
       ? '#8a8478'
-      : '#d3a35a';
+      : '#8c6941';
   if (patternImg) {
     const pat = ctx.createPattern(patternImg, 'repeat');
     if (pat) strokeFill = pat;
