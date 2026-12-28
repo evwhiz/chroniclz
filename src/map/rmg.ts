@@ -139,6 +139,7 @@ export function generateRandomMap(
   const rng = new SeededRng(config.seed);
   const noise = new ValueNoise2D(rng.fork(101));
   const undNoise = new ValueNoise2D(rng.fork(202));
+  const forestNoise = new ValueNoise2D(rng.fork(303));
 
   // Resolve archetype deterministically from config, options, or seed.
   const archetype: RmgArchetypeId =
@@ -261,34 +262,41 @@ export function generateRandomMap(
       );
       const nCoordX = (r / Math.max(10, maxR)) * 5.2;
       const nCoordY = foldedAngle * 3.4;
-      const nVal = noise.fbm(nCoordX + 3.1, nCoordY + 1.7, 2);
-      const coastJitter = (nVal - 0.5) * Math.max(1.2, maxR * 0.075);
+      const nVal = noise.fbm(nCoordX + 3.1, nCoordY + 1.7, 3);
+      const groveVal = forestNoise.fbm(nCoordX * 1.35 + 11.4, nCoordY * 1.35 + 5.1, 3);
+      const coastJitter = (nVal - 0.5) * Math.max(1.8, maxR * 0.115);
 
       const playerFaction = playerFactions[sectorIndex];
       const homeBiome = getNativeTerrain(playerFaction);
       const absRel = Math.abs(relAngle);
-      const inExpansionBand = absRel > sectorSpan * 0.31;
+      // Domain-warped organic biome boundary (eliminates straight radial pie-slice seams!)
+      const biomeWarp =
+        (forestNoise.fbm(nCoordX * 1.15 + 7.3, nCoordY * 1.35 + 2.9, 3) - 0.5) *
+        sectorSpan *
+        0.16;
+      const inExpansionBand = absRel + biomeWarp > sectorSpan * 0.31;
 
-      if (r <= rCenter + coastJitter * 0.65) {
+      if (r <= rCenter + coastJitter * 0.72) {
         // Central Contested Treasure Zone (Zone 0)
         tile.terrain =
-          hasNavigableSea && r > rCenter - 1.1 ? 'sand' : centerBiome;
+          hasNavigableSea && r > rCenter + coastJitter * 0.72 - 1.2 ? 'sand' : centerBiome;
         tile.passable = true;
         tile.zoneId = 0;
-        const centerObstacleThreshold = isOpenPlains ? 0.88 : isValleys ? 0.72 : 0.78;
-        if (r > 2.8 && r < rCenter - 1.6 && nVal > centerObstacleThreshold) {
+        const centerObstacleThreshold = isOpenPlains ? 0.85 : isValleys ? 0.70 : 0.75;
+        if (r > 3.0 && r < rCenter - 1.5 && groveVal > centerObstacleThreshold) {
           tile.passable = false;
-          tile.obstacleKind = isValleys ? 'mountain' : 'forest';
+          tile.obstacleKind = isValleys && nVal > 0.65 ? 'mountain' : 'forest';
         }
-      } else if (hasNavigableSea && r <= rSeaOut + coastJitter * 0.65) {
+      } else if (hasNavigableSea && r <= rSeaOut + coastJitter * 0.72) {
         // Navigable Sea Ring (Inner Sea has causeways; Archipelago is open ocean!)
         const rMidSea = (rSeaIn + rSeaOut) * 0.5;
         const onCauseway = !isArchipelago && absRel < causewayHalfWidth;
         const islandAngleDist = Math.abs(absRel - sectorSpan * 0.5);
-        const islandRadius = Math.max(1.5, (rSeaOut - rSeaIn) * 0.38);
+        const islandRadius = Math.max(1.6, (rSeaOut - rSeaIn) * 0.40);
+        const islandEdgeWarp = (groveVal - 0.5) * 1.1;
         const onTreasureIsland =
           width >= 72 &&
-          Math.hypot(r - rMidSea, islandAngleDist * rMidSea) <= islandRadius;
+          Math.hypot(r - rMidSea, islandAngleDist * rMidSea) <= islandRadius + islandEdgeWarp;
 
         if (onCauseway) {
           tile.terrain = 'dirt';
@@ -303,7 +311,7 @@ export function generateRandomMap(
           tile.passable = true;
           tile.zoneId = 0;
         }
-      } else if (!hasNavigableSea && r <= rSeaOut + coastJitter * 0.65) {
+      } else if (!hasNavigableSea && r <= rSeaOut + coastJitter * 0.72) {
         // Land-first mid-ring: Crossroads / Twin Valleys / Open Plains
         const expIndex =
           relAngle >= 0 ? sectorIndex : (sectorIndex + playerCount - 1) % playerCount;
@@ -311,34 +319,53 @@ export function generateRandomMap(
         tile.passable = true;
         tile.zoneId = inExpansionBand ? playerCount + 1 + expIndex : 0;
 
+        // Scenic enchanted woodland/alpine tarn lakes in symmetric mid-ring pockets
+        const lakeR = (rCenter + rSeaOut) * 0.54;
+        const lakeAngleDist = Math.abs(absRel - sectorSpan * 0.22);
+        const lakeDist = Math.hypot(r - lakeR, lakeAngleDist * lakeR);
+        const lakeRad = width >= 54 ? clamp(1.5 * scale, 1.3, 2.5) : 0;
+        if (lakeRad > 0 && lakeDist <= lakeRad + (groveVal - 0.5) * 0.85) {
+          tile.terrain = 'water';
+          tile.passable = true;
+          tile.obstacleKind = undefined;
+          continue;
+        }
+
         if (isValleys) {
           // Rugged canyon ridge separating sectors with narrow guarded valley passes
           const valleyWall = Math.abs(absRel - sectorSpan * 0.28) * r;
-          if (valleyWall + (nVal - 0.5) * 1.2 < 1.35 && absRel > 0.14) {
+          if (valleyWall + (nVal - 0.5) * 1.45 < 1.45 && absRel > 0.14) {
             tile.terrain = 'rock';
             tile.passable = false;
             tile.obstacleKind = 'mountain';
+          } else if (valleyWall + (nVal - 0.5) * 1.45 < 2.25 && groveVal > 0.58 && absRel > 0.14) {
+            // Forested foothill skirt hugging the canyon walls
+            tile.passable = false;
+            tile.obstacleKind = 'forest';
           }
         } else if (archetype === 'crossroads') {
-          // Scenic mountain spurs flanking the crossroads highways
+          // Scenic mountain spurs & flanking groves along the crossroads highways
           const spurDist = Math.abs(absRel - sectorSpan * 0.24) * r;
-          if (spurDist < 0.9 && nVal > 0.42 && absRel > 0.16) {
+          if (spurDist < 1.0 && nVal > 0.44 && absRel > 0.16) {
             tile.terrain = 'rock';
             tile.passable = false;
             tile.obstacleKind = 'mountain';
+          } else if (spurDist < 2.1 && groveVal > 0.64 && absRel > 0.16) {
+            tile.passable = false;
+            tile.obstacleKind = 'forest';
           }
-        } else if (isOpenPlains && nVal > 0.87) {
+        } else if (isOpenPlains && groveVal > 0.81) {
           tile.passable = false;
           tile.obstacleKind = 'forest';
         }
       } else {
         // Outer Continents / Home Islands: Home Zones (1..N) & Expansion Zones (N+1..2N)
         const isCoast =
-          hasNavigableSea && r < rSeaOut + coastJitter * 0.65 + 1.5;
+          hasNavigableSea && r < rSeaOut + coastJitter * 0.72 + 1.6;
         const expIndex =
           relAngle >= 0 ? sectorIndex : (sectorIndex + playerCount - 1) % playerCount;
 
-        if (isArchipelago && r > maxR + coastJitter * 0.5 - 1.0) {
+        if (isArchipelago && r > maxR + coastJitter * 0.55 - 1.0) {
           // Outer ocean rim frames the island archipelago
           tile.terrain = 'water';
           tile.passable = true;
@@ -346,10 +373,10 @@ export function generateRandomMap(
           continue;
         }
 
-        // Archipelago separates home islands from expansion islands with narrow straits
-        const seamDist = Math.abs(absRel - sectorSpan * 0.31) * r;
-        const ridgeNoise = (nVal - 0.5) * 1.4;
-        if (isArchipelago && seamDist + ridgeNoise < 1.25 && r > rSeaOut + 1.6 && r < maxR - 1.5) {
+        // Archipelago separates home islands from expansion islands with narrow winding straits
+        const seamDist = Math.abs(absRel + biomeWarp * 0.5 - sectorSpan * 0.31) * r;
+        const ridgeNoise = (nVal - 0.5) * 1.7;
+        if (isArchipelago && seamDist + ridgeNoise < 1.35 && r > rSeaOut + 1.6 && r < maxR - 1.5) {
           tile.terrain = 'water';
           tile.passable = true;
           tile.zoneId = 0;
@@ -365,32 +392,32 @@ export function generateRandomMap(
         }
         tile.passable = true;
 
-        // Sculpt archetype-specific borders and decorative obstacles
+        // Sculpt archetype-specific borders, sweeping mountain ranges, and enchanted groves
         if (isOpenPlains) {
-          if (r > maxR + coastJitter * 0.6) {
+          if (r > maxR + coastJitter * 0.65) {
             tile.terrain = 'rock';
             tile.passable = false;
             tile.obstacleKind = 'mountain';
-          } else if (nVal > 0.86) {
+          } else if (groveVal > 0.79) {
             tile.passable = false;
             tile.obstacleKind = 'forest';
           }
         } else if (
           !isArchipelago &&
-          seamDist + ridgeNoise < (isValleys ? 1.55 : 1.15) &&
+          seamDist + ridgeNoise < (isValleys ? 1.65 : 1.25) &&
           r > rSeaOut + 2.0 &&
           r < maxR - 1.2
         ) {
           tile.terrain = 'rock';
           tile.passable = false;
           tile.obstacleKind = 'mountain';
-        } else if (r > maxR + coastJitter * 0.6) {
+        } else if (r > maxR + coastJitter * 0.65) {
           tile.terrain = 'rock';
           tile.passable = false;
           tile.obstacleKind = 'mountain';
-        } else if (!isCoast && nVal > (isValleys ? 0.66 : 0.73)) {
+        } else if (!isCoast && (groveVal > (isValleys ? 0.66 : 0.71) || nVal > 0.80)) {
           tile.passable = false;
-          tile.obstacleKind = nVal > (isValleys ? 0.78 : 0.84) ? 'mountain' : 'forest';
+          tile.obstacleKind = nVal > (isValleys ? 0.75 : 0.81) ? 'mountain' : 'forest';
         }
       }
     }
