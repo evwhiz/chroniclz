@@ -5,6 +5,7 @@ import type {
   CreatureAbilityId,
   CreatureDefinition,
   GameState,
+  HeroEquipment,
   HeroState,
   PlayerState,
   TownState,
@@ -78,6 +79,22 @@ function makeCreature(overrides?: Partial<CreatureDefinition>): CreatureDefiniti
   } as CreatureDefinition;
 }
 
+const EMPTY_EQUIPMENT: HeroEquipment = {
+  helm: null,
+  cape: null,
+  neck: null,
+  weapon: null,
+  shield: null,
+  torso: null,
+  ring1: null,
+  ring2: null,
+  feet: null,
+  misc1: null,
+  misc2: null,
+  misc3: null,
+  misc4: null,
+};
+
 function makeHero(overrides?: Partial<HeroState>): HeroState {
   return {
     id: 'h1',
@@ -99,10 +116,15 @@ function makeHero(overrides?: Partial<HeroState>): HeroState {
     stats: { attack: 3, defense: 2, power: 1, knowledge: 2 },
     secondarySkills: [],
     army: [{ creatureId: 'pikeman', count: 10 }, null, null, null, null, null, null],
-    equipment: {},
+    equipment: { ...EMPTY_EQUIPMENT },
     backpack: [],
     warMachines: {},
-    specialty: { kind: 'creature', targetId: 'archer', label: 'Archery' },
+    specialty: {
+      kind: 'creature',
+      targetId: 'archer',
+      label: 'Archery',
+      description: 'Boosts Archers.',
+    },
     garrisonedTownId: null,
     visitingTownId: null,
     plannedPath: [],
@@ -173,21 +195,21 @@ const TEST_ARTIFACTS: Record<string, ArtifactDefinition> = {
   ring_speed: {
     id: 'ring_speed',
     name: 'Ring of Speed',
-    slot: 'ring',
-    tier: 'minor',
+    slotType: 'ring',
+    rarity: 'minor',
     description: '+1 Speed',
     cost: 2000,
     effects: [{ kind: 'speed', value: 1 }],
-  } as ArtifactDefinition,
+  },
   sword_atk: {
     id: 'sword_atk',
     name: 'Centaur Axe',
-    slot: 'weapon',
-    tier: 'treasure',
+    slotType: 'weapon',
+    rarity: 'treasure',
     description: '+2 Attack',
     cost: 2000,
     effects: [{ kind: 'primary_stat', stat: 'attack', value: 2 }],
-  } as ArtifactDefinition,
+  },
 };
 
 describe('Iteration 10 — Adventure-Map HUD Logic', () => {
@@ -260,8 +282,13 @@ describe('Iteration 10 — Adventure-Map HUD Logic', () => {
     const hero = makeHero({
       level: 10,
       stats: { attack: 4, defense: 3, power: 2, knowledge: 2 },
-      equipment: { weapon: 'sword_atk', ringLeft: 'ring_speed' },
-      specialty: { kind: 'creature', targetId: 'archer', label: 'Archers' },
+      equipment: { ...EMPTY_EQUIPMENT, weapon: 'sword_atk', ring1: 'ring_speed' },
+      specialty: {
+        kind: 'creature',
+        targetId: 'archer',
+        label: 'Archers',
+        description: 'Boosts Archers.',
+      },
     });
     const liveUnit = {
       count: 15,
@@ -295,8 +322,13 @@ describe('Iteration 10 — Adventure-Map HUD Logic', () => {
     expect(eff.shotsRemaining).toBe(9);
 
     const speedHero = makeHero({
-      specialty: { kind: 'speed', flatBonus: 2, label: 'Speed' },
-      equipment: {},
+      specialty: {
+        kind: 'speed',
+        flatBonus: 2,
+        label: 'Speed',
+        description: '+2 Speed to all army units.',
+      },
+      equipment: { ...EMPTY_EQUIPMENT },
     });
     const speedEff = computeUnitEffectiveStats(TEST_CREATURES.pikeman, {
       count: 10,
