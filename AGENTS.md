@@ -36,3 +36,10 @@ For browser inspection/debugging, use `chrome-devtools` MCP (and `browser` subag
 - Whenever requested changes are ready and verified, commit them to `dev` and push to `origin/dev` so GitHub Actions (`Deploy Dev to GitHub Pages`) validates (`npm run typecheck && npm test && npm run build`) and deploys to `https://evwhiz.github.io/chroniclz/dev/`.
 - Monitor the `Deploy Dev to GitHub Pages` workflow run (`gh run list` / `gh run watch`) to confirm CI and deployment succeed before reporting completion.
 - Never push directly to `main` or create release tags unless explicitly requested by the user.
+
+### Approval Gate (dev → user → prod)
+
+1. Code and test the change, pass the gate, push to `dev`, and confirm the dev deploy is green.
+2. **Stop and hand off to the user** with the dev URL, the CI run URL, and a short "what to test" list. The user tests on dev and approves.
+3. **Only after explicit user approval:** open a `Release: …` PR `dev → main` (highlights, commit SHAs, CI run IDs), merge it, and watch the prod `Deploy to GitHub Pages` run (`push` to `main`) until green. Report the prod URL `https://evwhiz.github.io/chroniclz/`.
+4. Silence, "looks good so far", or unrelated follow-ups are not approval. If the user requests further changes, repeat from step 1 on `dev`.

@@ -12,7 +12,7 @@
 - Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign). Tags `v0.x.0-alpha`. Next new iteration = 11 unless told otherwise.
 
 ## 2. Workflow Rules (verified from AGENTS.md + CI) [fact]
-- **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. User promotes `dev → main` via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11 — each lists Highlights/Commits/Verification with CI run IDs).
+- **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11 — each lists Highlights/Commits/Verification with CI run IDs).
 - **Gotcha:** a fresh clone has only `origin/main` locally. `git fetch origin +refs/heads/dev:refs/remotes/origin/dev && git checkout -b dev origin/dev`. After a release merge, `main` is ahead of `dev` by a merge commit → `git merge --ff-only origin/main` before work.
 - **Gate:** `npm run typecheck && npm test && npm run build`. Prod build = `tsc --noEmit && vite build`.
 - **Monitor CI** with `gh run list --branch dev -L 3` / `gh run watch <id> --exit-status`; report the run ID & URL when done.
@@ -35,7 +35,7 @@
 - **Quality bar = visual cohesion & storybook feel** (organic roads/coasts, no lone obstacles, no clouds/rain haze over towns, tonal depth). Iterate on feel, verify in browser, not only in tests (`38960ec`, `8d00688`, `84979e1`).
 - **Mobile-first reality:** plays on Pixel 11 Pro Fold in Chrome (landscape-first, touch, long-press inspect, pinch zoom, Android audio unlock, no pops/crackle). Any UI/audio change must consider touch + perf presets (High/Balanced/Performance).
 - **Cost/quota-conscious on art:** batch generation (4-up/8-up sheets) with own `GEMINI_API_KEY`; opt-in `v7_*` slices; 1 sheet → before/after composite → **user approval** before overwriting live art. Additive by default (`v8`/`v9` props added without touching existing).
-- **Autonomy on dev, caution on main:** auto-commit+push to `dev` once verified; never touch `main`. Preference for the agent to watch CI to green and report.
+- **Release gate (user rule, 2026-12-28) [fact]:** code → test → push `dev` → CI green → hand off dev URL for the user's testing → **wait for explicit approval** → only then PR `dev → main` and prod deploy. Never promote on your own. Auto-push to `dev` is fine; watch CI to green and report.
 - **Concise, evidence-based reports:** PR bodies cite commit SHAs, CI run IDs, test names, counts (e.g. "0 unreachable objects", "mapObjects: 136").
 - **Zero-404 / zero-console-error** is an explicit acceptance criterion for UI/asset work.
 - Documentation of decisions lives in repo (`docs/art-direction.md`, skills, PR bodies) — put new durable rules there/here, not just in chat.
@@ -64,4 +64,5 @@
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-28: User set explicit release gate: dev for testing/approval, then main/prod (AGENTS.md Approval Gate).
 - 2026-12-28: Created memory system (`docs/memory.md` + AGENTS.md Memory Protocol). Surveyed repo; no code changes.
