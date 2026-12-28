@@ -1196,7 +1196,31 @@ export class AdventureCanvasController {
 
           const isMountain =
             tile.obstacleKind === 'mountain' || tile.obstacleKind === 'cavern_wall';
-          const sz = isMountain ? 108 : 96;
+          const obsHash = ((x * 73856093) ^ (y * 19349663) ^ 0x5f3759df) >>> 0;
+          const rand01 = (shift: number) => ((obsHash >>> shift) & 0xff) / 255;
+
+          // Interior mountain peaks rise taller than outer foothills for dramatic alpine silhouettes
+          let peakBoost = 1;
+          if (isMountain) {
+            let mNeighbors = 0;
+            if (grid[y - 1]?.[x]?.obstacleKind === tile.obstacleKind) mNeighbors++;
+            if (grid[y + 1]?.[x]?.obstacleKind === tile.obstacleKind) mNeighbors++;
+            if (row[x - 1]?.obstacleKind === tile.obstacleKind) mNeighbors++;
+            if (row[x + 1]?.obstacleKind === tile.obstacleKind) mNeighbors++;
+            if (mNeighbors >= 3) peakBoost = 1.12;
+            else if (mNeighbors === 2) peakBoost = 1.05;
+          }
+
+          const baseSz = isMountain ? 108 : 96;
+          const scaleVar = isMountain
+            ? 0.90 + rand01(0) * 0.24
+            : 0.86 + rand01(0) * 0.28;
+          const sz = Math.round(baseSz * scaleVar * peakBoost);
+          const jitterX = (rand01(8) - 0.5) * 10;
+          const jitterY = (rand01(16) - 0.5) * 8;
+          const flipX = ((obsHash >>> 24) & 1) === 1;
+          const tintPalette = [0xffffff, 0xf7f3ea, 0xeef3f7, 0xf2ede2];
+          const obsTint = tintPalette[(obsHash >>> 25) & 3];
 
           const sh = this.borrowSprite(
             this.obstacleShadowPool,
@@ -1205,18 +1229,28 @@ export class AdventureCanvasController {
           );
           sh.texture = shadowTex;
           sh.anchor.set(0.5);
-          sh.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE * 0.84);
+          sh.position.set(
+            px + ADVENTURE_TILE_SIZE / 2 + jitterX,
+            py + ADVENTURE_TILE_SIZE * 0.84 + jitterY,
+          );
           sh.width = sz * 0.72;
           sh.height = sz * 0.28;
-          sh.alpha = fog === 1 ? 0.35 : 0.6;
+          sh.alpha = fog === 1 ? 0.35 : 0.58;
 
           const osp = this.borrowSprite(this.obstaclePool, this.obstacleLayer, obstacleCount++);
           osp.texture = resolved.texture;
           osp.anchor.set(0.5, 0.88);
-          osp.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE * 0.94);
+          osp.position.set(
+            px + ADVENTURE_TILE_SIZE / 2 + jitterX,
+            py + ADVENTURE_TILE_SIZE * 0.94 + jitterY,
+          );
           osp.width = sz;
           osp.height = sz;
-          osp.zIndex = y * 100 + (isMountain ? 25 : 20);
+          if (flipX) {
+            osp.scale.x = -Math.abs(osp.scale.x);
+          }
+          osp.tint = obsTint;
+          osp.zIndex = y * 100 + Math.round(jitterY) + (isMountain ? 25 : 20);
           osp.alpha = fog === 1 ? 0.75 : 1;
         }
 
