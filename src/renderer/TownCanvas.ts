@@ -1723,77 +1723,11 @@ export class TownCanvasController {
     );
   }
 
-  private rebuildAtmosphere(faction: FactionId): void {
+  private rebuildAtmosphere(_faction: FactionId): void {
     this.atmosphereLayer.removeChildren().forEach((c) => c.destroy());
     this.waterShimmerLayer.removeChildren().forEach((c) => c.destroy());
     this.clouds.length = 0;
     this.shimmerDrops.length = 0;
-
-    const isNecro = faction === 'necropolis';
-    const isInferno = faction === 'inferno';
-    const isTower = faction === 'tower';
-
-    // Drifting clouds / aurora ribbons / ash clouds
-    for (let i = 0; i < 6; i++) {
-      const g = new Graphics();
-      if (isNecro) {
-        const col = i % 2 === 0 ? 0x34d399 : 0xa855f7;
-        g.ellipse(0, 0, 120 + i * 24, 18 + (i % 3) * 6).fill({ color: col, alpha: 0.14 });
-        g.blendMode = 'add';
-      } else if (isInferno) {
-        const col = i % 2 === 0 ? 0xf97316 : 0x7f1d1d;
-        g.ellipse(0, 0, 110 + i * 22, 20 + (i % 3) * 6).fill({ color: col, alpha: 0.15 });
-        g.blendMode = 'add';
-      } else {
-        g.ellipse(0, 0, 78 + i * 16, 18 + (i % 3) * 5).fill({
-          color: isTower ? 0xe0f2fe : 0xffffff,
-          alpha: 0.24,
-        });
-        g.ellipse(42, -5, 50, 14).fill({ color: 0xfffbeb, alpha: 0.2 });
-      }
-      const baseY = isNecro || isInferno ? 48 + (i % 3) * 34 : 42 + (i % 3) * 28;
-      g.position.set((i * 230) % TOWN_W, baseY);
-      this.atmosphereLayer.addChild(g);
-      this.clouds.push({
-        sprite: g,
-        speed: (isNecro || isInferno ? 12 : 9) + i * 2.2,
-        baseY,
-        phase: i * 1.15,
-      });
-    }
-
-    // Animated waterfall mist / spectral river / falling frost / rising lava embers
-    for (let i = 0; i < 14; i++) {
-      const g = new Graphics();
-      if (isNecro) {
-        g.ellipse(0, 0, 14 + (i % 3) * 6, 3).fill({ color: 0x38bdf8, alpha: 0.34 });
-        g.blendMode = 'add';
-        g.position.set(440 + ((i * 34) % 380), 260 + ((i * 21) % 210));
-        this.waterShimmerLayer.addChild(g);
-        this.shimmerDrops.push({ sprite: g, speed: 24 + (i % 4) * 8, minY: 255, maxY: 485 });
-      } else if (isInferno) {
-        g.circle(0, 0, 2.5 + (i % 3) * 1.1).fill({
-          color: i % 2 === 0 ? 0xfb923c : 0xfef08a,
-          alpha: 0.42,
-        });
-        g.blendMode = 'add';
-        g.position.set(160 + ((i * 78) % 960), 160 + ((i * 29) % 320));
-        this.waterShimmerLayer.addChild(g);
-        this.shimmerDrops.push({ sprite: g, speed: -(32 + (i % 4) * 10), minY: 110, maxY: 495 });
-      } else if (isTower) {
-        g.circle(0, 0, 2.2 + (i % 2) * 1.1).fill({ color: 0xe0f2fe, alpha: 0.38 });
-        g.blendMode = 'add';
-        g.position.set(120 + ((i * 88) % 1040), 40 + ((i * 33) % 360));
-        this.waterShimmerLayer.addChild(g);
-        this.shimmerDrops.push({ sprite: g, speed: 26 + (i % 4) * 9, minY: 20, maxY: 480 });
-      } else {
-        g.roundRect(-2, -10, 4, 20, 2).fill({ color: 0xe0f2fe, alpha: 0.32 });
-        g.blendMode = 'add';
-        g.position.set(956 + ((i * 9) % 52), 200 + ((i * 23) % 200));
-        this.waterShimmerLayer.addChild(g);
-        this.shimmerDrops.push({ sprite: g, speed: 68 + (i % 4) * 18, minY: 196, maxY: 416 });
-      }
-    }
   }
 
   private syncTownScene(): void {

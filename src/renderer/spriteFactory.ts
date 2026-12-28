@@ -4148,12 +4148,12 @@ function renderFogTileCanvas(state: 'shroud' | 'explored', edgeMask: number): HT
 // -----------------------------------------------------------------------------
 
 const BIOME_PALETTE: Record<string, [string, string, string]> = {
-  grass: ['#737235', '#878642', '#585726'],
-  dirt: ['#846546', '#9a7856', '#674d33'],
-  cursed: ['#53564a', '#666a5c', '#373a31'],
-  sand: ['#daa35d', '#e6b573', '#b98442'],
+  grass: ['#6d6d1b', '#838328', '#4f4f12'],
+  dirt: ['#805a34', '#986e44', '#5f4022'],
+  cursed: ['#35382b', '#474b3a', '#23251c'],
+  sand: ['#da9a46', '#e8af60', '#b57b2e'],
   snow: ['#e5e6df', '#f1f2ec', '#c3c8c2'],
-  swamp: ['#4b4a2e', '#5d5d39', '#32321e'],
+  swamp: ['#454420', '#58572c', '#2e2d14'],
   rough: ['#ab8058', '#be9369', '#836140'],
   lava: ['#342e29', '#4a3d33', '#1e1915'],
   subterranean: ['#6d6557', '#807767', '#4e483d'],
@@ -4413,9 +4413,10 @@ function renderBiomeEdgeBlend(
 }
 
 /**
- * Organic feathered dirt paths & weathered cobblestone trails (replaces brown
- * capsule roads and isolated circular disks completely!). Uses loaded painted
- * road pattern when available and softly feathers isolated tiles & endpoints.
+ * Organic feathered dirt paths & weathered cobblestone trails.
+ * Uses smooth curved splines across turns/junctions, unified road width so
+ * dirt/cobblestone junctions align cleanly, a soft layered alpha mask so edges
+ * melt naturally into the terrain, and tapered feathered dead-ends.
  */
 function renderOrganicRoadTile(
   road: RoadType,
@@ -4432,150 +4433,171 @@ function renderOrganicRoadTile(
   const hasS = (mask & 4) !== 0;
   const hasW = (mask & 8) !== 0;
   const neighborCount = (hasN ? 1 : 0) + (hasE ? 1 : 0) + (hasS ? 1 : 0) + (hasW ? 1 : 0);
-  const rng = makeRng(hashString(`org_road_v3_${road}_${mask}`));
+
+  // Never render isolated 0-neighbor floating puddles on open terrain
+  if (neighborCount === 0) return canvas;
+
+  const rng = makeRng(hashString(`org_road_v4_${road}_${mask}`));
   const isCobble = road === 'cobblestone';
-  const baseWidth = isCobble ? 20 : road === 'gravel' ? 18 : 17;
+  // Unified road width across dirt, gravel, and cobblestone so mixed junctions flow seamlessly
+  const baseWidth = 22;
 
   let strokeFill: string | CanvasPattern = isCobble
-    ? '#88714d'
+    ? '#785f38'
     : road === 'gravel'
-      ? '#8a8478'
-      : '#8c6941';
+      ? '#7d776a'
+      : '#835a2b';
   if (patternImg) {
     const pat = ctx.createPattern(patternImg, 'repeat');
     if (pat) strokeFill = pat;
   }
 
-  // Isolated single road tile (mask === 0): render a softly feathered irregular
-  // earthen/cobbled stepping patch — NEVER a hard circular gray disk!
-  if (neighborCount === 0) {
-    ctx.save();
-    ctx.fillStyle = strokeFill;
-    ctx.beginPath();
-    ctx.moveTo(C - 13, C - 4);
-    ctx.quadraticCurveTo(C - 6, C - 14, C + 5, C - 11);
-    ctx.quadraticCurveTo(C + 15, C - 5, C + 12, C + 6);
-    ctx.quadraticCurveTo(C + 4, C + 14, C - 8, C + 10);
-    ctx.quadraticCurveTo(C - 16, C + 4, C - 13, C - 4);
-    ctx.closePath();
-    ctx.fill();
+  // Subtle deterministic organic sway for straight segments (kept small so tile edges match cleanly)
+  const sway = (rng() - 0.5) * 3.2;
 
-    // Soft radial feather fade so edges melt smoothly into surrounding grass/earth
-    ctx.globalCompositeOperation = 'destination-in';
-    const maskGrad = ctx.createRadialGradient(C, C, 4, C, C, 20);
-    maskGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
-    maskGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.45)');
-    maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = maskGrad;
-    ctx.fillRect(0, 0, S, S);
-    ctx.restore();
+  // Trace smooth flowing road geometry on any target 2D context.
+  // Connected edges extend 10px past tile boundaries so adjacent tiles fuse with zero pinching.
+  const traceFlowingRoad = (targetCtx: CanvasRenderingContext2D) => {
+    targetCtx.beginPath();
+    if (neighborCount === 1) {
+      // Single dead-end: gently approach center from the connected edge
+      if (hasN) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C + sway * 0.4, C * 0.45, C, C + 2);
+      } else if (hasE) {
+        targetCtx.moveTo(S + 10, C);
+        targetCtx.quadraticCurveTo(C + C * 0.55, C + sway * 0.4, C - 2, C);
+      } else if (hasS) {
+        targetCtx.moveTo(C, S + 10);
+        targetCtx.quadraticCurveTo(C + sway * 0.4, C + C * 0.55, C, C - 2);
+      } else if (hasW) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C * 0.45, C + sway * 0.4, C + 2, C);
+      }
+      return;
+    }
 
-    // A few delicate scattered pebbles so it reads as a natural trail marker
-    for (let i = 0; i < 6; i++) {
-      const ang = (Math.PI * 2 * i) / 6 + rng() * 0.5;
-      const dist = 4 + rng() * 10;
-      ctx.fillStyle = isCobble ? 'rgba(186, 196, 212, 0.32)' : 'rgba(138, 108, 76, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(
-        C + Math.cos(ang) * dist,
-        C + Math.sin(ang) * dist,
-        2.2 + rng() * 1.4,
-        1.4 + rng() * 1.0,
-        rng() * Math.PI,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
+    if (neighborCount === 2) {
+      // Straight through-road with subtle organic undulation
+      if (hasN && hasS) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C + sway, C, C, S + 10);
+        return;
+      }
+      if (hasE && hasW) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C, C + sway, S + 10, C);
+        return;
+      }
+      // Smooth curved 90-degree bend (no sharp L-corner!)
+      if (hasN && hasE) {
+        targetCtx.moveTo(C, -10);
+        targetCtx.quadraticCurveTo(C, C, S + 10, C);
+      } else if (hasE && hasS) {
+        targetCtx.moveTo(S + 10, C);
+        targetCtx.quadraticCurveTo(C, C, C, S + 10);
+      } else if (hasS && hasW) {
+        targetCtx.moveTo(C, S + 10);
+        targetCtx.quadraticCurveTo(C, C, -10, C);
+      } else if (hasW && hasN) {
+        targetCtx.moveTo(-10, C);
+        targetCtx.quadraticCurveTo(C, C, C, -10);
+      }
+      return;
     }
-    return canvas;
-  }
 
-  // Build organic irregular spline stroke helper for connected road segments
-  // Extend 8px beyond connected tile edges so round caps never pinch at tile seams!
-  const traceOrganicRoad = (jitterAmp: number) => {
-    ctx.beginPath();
-    const j = () => (rng() - 0.5) * jitterAmp;
-    if (hasN) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C * 0.5, C, -8);
+    // 3-way or 4-way junction: smooth curved fillets between adjacent edges + straight spans
+    if (hasN && hasS) {
+      targetCtx.moveTo(C, -10);
+      targetCtx.lineTo(C, S + 10);
     }
-    if (hasE) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + C * 0.5, C + j(), S + 8, C);
+    if (hasE && hasW) {
+      targetCtx.moveTo(-10, C);
+      targetCtx.lineTo(S + 10, C);
     }
-    if (hasS) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C + j(), C + C * 0.5, C, S + 8);
+    if (hasN && hasE) {
+      targetCtx.moveTo(C, -10);
+      targetCtx.quadraticCurveTo(C, C, S + 10, C);
     }
-    if (hasW) {
-      ctx.moveTo(C, C);
-      ctx.quadraticCurveTo(C * 0.5, C + j(), -8, C);
+    if (hasE && hasS) {
+      targetCtx.moveTo(S + 10, C);
+      targetCtx.quadraticCurveTo(C, C, C, S + 10);
+    }
+    if (hasS && hasW) {
+      targetCtx.moveTo(C, S + 10);
+      targetCtx.quadraticCurveTo(C, C, -10, C);
+    }
+    if (hasW && hasN) {
+      targetCtx.moveTo(-10, C);
+      targetCtx.quadraticCurveTo(C, C, C, -10);
     }
   };
 
-  // 1. Soft neutral warm-stone/earth feathered shoulder (natural on BOTH green grass & dark cursed earth)
+  // 1. Paint full tile with the real painterly road texture (no fake procedural brick stamps!)
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  traceOrganicRoad(2.6);
-  ctx.strokeStyle = isCobble ? 'rgba(72, 68, 66, 0.28)' : 'rgba(84, 66, 48, 0.30)';
-  ctx.lineWidth = baseWidth + 7;
-  ctx.stroke();
+  ctx.fillStyle = strokeFill;
+  ctx.fillRect(0, 0, S, S);
+  // Subtle unifying earth/stone glaze so road harmonizes across light grass and dark cursed ground
+  ctx.fillStyle = isCobble ? 'rgba(54, 48, 40, 0.10)' : 'rgba(64, 48, 32, 0.08)';
+  ctx.fillRect(0, 0, S, S);
   ctx.restore();
 
-  // 2. Main organic road body — filled with painted raster texture if loaded
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  traceOrganicRoad(2.2);
-  ctx.strokeStyle = strokeFill;
-  ctx.lineWidth = baseWidth;
-  ctx.stroke();
+  // 2. Build soft feathered alpha mask on an offscreen canvas
+  const { canvas: maskCanvas, ctx: mctx } = createHiDpiCanvas(S, S, 2);
+  mctx.lineCap = 'round';
+  mctx.lineJoin = 'round';
 
-  if (neighborCount >= 2) {
-    ctx.fillStyle = strokeFill;
-    ctx.beginPath();
-    ctx.arc(C, C, baseWidth * 0.48, 0, Math.PI * 2);
-    ctx.fill();
+  const maskLayers: Array<{ width: number; alpha: number }> = [
+    { width: baseWidth + 11, alpha: 0.16 },
+    { width: baseWidth + 6, alpha: 0.36 },
+    { width: baseWidth + 1, alpha: 0.68 },
+    { width: baseWidth - 3, alpha: 0.94 },
+  ];
+  for (const layer of maskLayers) {
+    traceFlowingRoad(mctx);
+    mctx.strokeStyle = `rgba(0, 0, 0, ${layer.alpha})`;
+    mctx.lineWidth = layer.width;
+    mctx.stroke();
   }
 
-  // Neutral stone/earth glaze over pattern to eliminate any bright green grass tint on cobblestone slabs
-  traceOrganicRoad(2.2);
-  ctx.strokeStyle = isCobble ? 'rgba(98, 96, 94, 0.24)' : 'rgba(116, 92, 68, 0.16)';
-  ctx.lineWidth = baseWidth;
+  // 3. Apply feathered mask to painted road texture
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(maskCanvas, 0, 0, S, S);
+  ctx.restore();
+
+  // 4. Subtle grounded shoulder shadow underneath so road embeds organically into soil
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceFlowingRoad(ctx);
+  ctx.strokeStyle = 'rgba(20, 16, 10, 0.16)';
+  ctx.lineWidth = baseWidth + 10;
   ctx.stroke();
   ctx.restore();
 
-  // 3. Subtle worn tracks / weathered cobblestone crevices & loose border pebbles
-  if (isCobble) {
-    ctx.strokeStyle = 'rgba(24, 28, 38, 0.42)';
-    ctx.lineWidth = 0.85;
-    for (let i = 0; i < 20; i++) {
-      const bx = C + (rng() - 0.5) * (hasE || hasW ? 56 : 15);
-      const by = C + (rng() - 0.5) * (hasN || hasS ? 56 : 15);
-      const onVert = Math.abs(bx - C) < 9 && ((by < C && hasN) || (by > C && hasS));
-      const onHoriz = Math.abs(by - C) < 9 && ((bx < C && hasW) || (bx > C && hasE));
-      if (onVert || onHoriz || (neighborCount >= 2 && Math.abs(bx - C) < 8 && Math.abs(by - C) < 8)) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(226, 232, 240, 0.15)' : 'rgba(15, 23, 42, 0.13)';
-        drawRoundedRectPath(ctx, bx - 3.2, by - 2.3, 6.4, 4.6, 1.5);
-        ctx.fill();
-        ctx.stroke();
-      }
+  // 5. On dead-ends (neighborCount === 1), softly dissolve both road & shadow tip into the terrain
+  if (neighborCount === 1) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    let fadeGrad: CanvasGradient;
+    if (hasN) {
+      fadeGrad = ctx.createLinearGradient(0, 0, 0, C + 14);
+    } else if (hasS) {
+      fadeGrad = ctx.createLinearGradient(0, S, 0, C - 14);
+    } else if (hasE) {
+      fadeGrad = ctx.createLinearGradient(S, 0, C - 14, 0);
+    } else {
+      fadeGrad = ctx.createLinearGradient(0, 0, C + 14, 0);
     }
-  } else {
-    ctx.strokeStyle = 'rgba(214, 185, 146, 0.22)';
-    ctx.lineWidth = 2.1;
-    traceOrganicRoad(1.6);
-    ctx.stroke();
-
-    for (let i = 0; i < 12; i++) {
-      const px = 8 + rng() * 48;
-      const py = 8 + rng() * 48;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 52, 38, 0.36)' : 'rgba(180, 162, 134, 0.32)';
-      ctx.beginPath();
-      ctx.ellipse(px, py, 1.4 + rng() * 1.4, 1 + rng() * 0.9, rng() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    fadeGrad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    fadeGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.95)');
+    fadeGrad.addColorStop(0.82, 'rgba(0, 0, 0, 0.45)');
+    fadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(0, 0, S, S);
+    ctx.restore();
   }
 
   return canvas;

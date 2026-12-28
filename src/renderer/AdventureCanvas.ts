@@ -2085,9 +2085,15 @@ export class AdventureCanvasController {
   private updateDynamicLights(): void {
     if (!this.gameState) return;
     const lights: DynamicLightSpec[] = [];
+    // Keep the sunlit surface adventure map 100% crisp with zero additive haze pools!
+    if (this.activeLayer !== 1) {
+      this.effects.setDynamicLights(lights);
+      return;
+    }
+
     const state = this.gameState;
 
-    // Active hero warm lantern (especially dramatic Underground)
+    // Underground cavern warm hero lantern
     const activeHero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
     if (activeHero && activeHero.alive && activeHero.coord.layer === this.activeLayer) {
       const override = this.heroAnimOverrides.get(activeHero.id);
@@ -2098,22 +2104,15 @@ export class AdventureCanvasController {
         id: `hero_lantern_${activeHero.id}`,
         x: scr.x,
         y: scr.y,
-        radius: (this.activeLayer === 1 ? 240 : 120) * this.zoom,
-        color:
-          activeHero.faction === 'necropolis'
-            ? 0x86efac
-            : activeHero.faction === 'tower'
-              ? 0x7dd3fc
-              : activeHero.faction === 'inferno'
-                ? 0xfb923c
-                : 0xffdf9e,
-        intensity: this.activeLayer === 1 ? 0.55 : 0.22,
-        flicker: 0.14,
+        radius: 220 * this.zoom,
+        color: 0xffdf9e,
+        intensity: 0.38,
+        flicker: 0.1,
         bloom: false,
       });
     }
 
-    // Towns, portals, shrines, campfires visible in viewport
+    // Underground portals & campfires only
     for (const obj of Object.values(state.map.objects)) {
       if (obj.consumed || obj.coord.layer !== this.activeLayer) continue;
       if (this.getFogAt(obj.coord.x, obj.coord.y) === 0) continue;
@@ -2121,37 +2120,18 @@ export class AdventureCanvasController {
       let color = 0;
       let radius = 0;
       let intensity = 0;
-      if (obj.type === 'town') {
-        const town = obj.data.townId ? state.towns[obj.data.townId] : undefined;
-        const fac = town?.faction ?? 'castle';
-        color =
-          fac === 'necropolis'
-            ? 0xa855f7
-            : fac === 'inferno'
-              ? 0xf97316
-              : fac === 'tower'
-                ? 0x38bdf8
-                : fac === 'rampart'
-                  ? 0x4ade80
-                  : 0xfde047;
-        radius = 150;
-        intensity = fac === 'necropolis' || fac === 'inferno' ? 0.34 : 0.24;
-      } else if (
+      if (
         obj.type === 'monolith_two_way' ||
         obj.type === 'monolith_one_way_in' ||
         obj.type === 'monolith_one_way_out'
       ) {
         color = 0x38bdf8;
-        radius = 95;
-        intensity = 0.36;
+        radius = 80;
+        intensity = 0.26;
       } else if (obj.type === 'campfire') {
         color = 0xf97316;
-        radius = 90;
-        intensity = 0.42;
-      } else if (obj.type === 'artifact' || obj.type === 'dragon_utopia') {
-        color = 0xfacc15;
-        radius = 85;
-        intensity = 0.3;
+        radius = 75;
+        intensity = 0.30;
       } else {
         continue;
       }
@@ -2169,7 +2149,7 @@ export class AdventureCanvasController {
         radius: radius * this.zoom,
         color,
         intensity,
-        flicker: 0.18,
+        flicker: 0.12,
       });
     }
 
