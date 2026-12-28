@@ -195,10 +195,11 @@ export class ChunkReassembler {
 
 export interface GuestSlotPatch {
   name?: string;
+  nameCustomized?: boolean;
   faction?: FactionId;
   color?: PlayerColor;
   team?: number;
-  startingHeroTemplateId?: string;
+  startingHeroTemplateId?: string | null;
 }
 
 export interface HostLobbySettingsPatch {

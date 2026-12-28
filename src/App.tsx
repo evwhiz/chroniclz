@@ -1004,8 +1004,9 @@ export function App(): React.ReactElement {
   const ensureOnlineSession = useCallback((): OnlineSessionController => {
     if (onlineSessionRef.current) return onlineSessionRef.current;
     const ctrl = new OnlineSessionController({
-      onLobbyChange: (nextLobby) => {
+      onLobbyChange: (nextLobby, nextLocalPlayerId) => {
         setOnlineLobby(nextLobby);
+        setOnlineLocalPlayerId(nextLocalPlayerId ?? ctrl.getLocalPlayerId());
         if (nextLobby?.status === 'in_game') {
           setOnlineLobbyOpen(false);
         }
@@ -1085,6 +1086,7 @@ export function App(): React.ReactElement {
       },
       onStatusChange: (status) => {
         setOnlineRole(status.role);
+        setOnlineLocalPlayerId(status.localPlayerId);
         setOnlineConnected(status.connected);
         setOnlineStatusError(status.error);
         setOnlineStatusNotice(status.notice);
@@ -1095,6 +1097,7 @@ export function App(): React.ReactElement {
         setOnlineStatusError(reason);
         setOnlineLobby(null);
         setOnlineRole('none');
+        setOnlineLocalPlayerId(null);
         setMultiplayerMode('single');
         gameRef.current = null;
         setActivePrompt({ kind: 'info', title: 'Room Closed', message: reason });

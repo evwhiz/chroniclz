@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, Globe, Link2, MessageSquare, Send, UserMinus } from 'lucide-react';
 import {
   DIFFICULTY_CONFIGS,
@@ -145,6 +145,8 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedWhat, setCopiedWhat] = useState<'code' | 'link' | null>(null);
   const [editingHeroSlot, setEditingHeroSlot] = useState<number | null>(null);
+  const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
+  const [focusedNamePlayerId, setFocusedNamePlayerId] = useState<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
 
   const heroById = useMemo(() => {
@@ -191,7 +193,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
     setBusy(true);
     setLocalError(null);
     try {
-      await onJoinRoom(norm, displayName.trim() || 'Commander', serverConfig);
+      await onJoinRoom(norm, displayName.trim(), serverConfig);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to join room.');
     } finally {
@@ -213,7 +215,29 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
     setChatDraft('');
   };
 
-  const mySlot = lobby?.slots.find((s) => s.playerId === localPlayerId) ?? null;
+  const canEditSlotObj = (slot: OnlineLobbySlot | undefined): boolean => {
+    if (!lobby || !slot || lobby.mode !== 'new_game') return false;
+    if (role === 'host') {
+      return slot.kind === 'host' || slot.kind === 'ai' || slot.kind === 'open';
+    }
+    if (role === 'guest') {
+      return slot.kind === 'human_joined' && slot.playerId === localPlayerId;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (editingHeroSlot !== null && !canEditSlotObj(lobby?.slots[editingHeroSlot])) {
+      setEditingHeroSlot(null);
+    }
+  }, [editingHeroSlot, lobby, role, localPlayerId]);
+
+  const mySlot =
+    lobby?.slots.find(
+      (s) =>
+        s.playerId === localPlayerId &&
+        (role === 'host' ? s.kind === 'host' : s.kind === 'human_joined'),
+    ) ?? null;
   const openSeatsCount = lobby ? lobby.slots.filter((s) => s.kind === 'open').length : 0;
   const effectiveError = localError || statusError;
 
@@ -304,7 +328,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
 
               <div>
                 <div className="hud-section-header">
-                  <span>Commander Name (optional for Host)</span>
+                  <span>Commander Name (optional)</span>
                 </div>
                 <input
                   type="text"
@@ -879,10 +903,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                     {lobby.slots.map((slot, idx) => {
                       const colorHex = PLAYER_COLOR_HEX[slot.color];
                       const isMine = slot.playerId === localPlayerId;
-                      const canEditSlot =
-                        lobby.mode === 'new_game' &&
-                        ((role === 'host' && (slot.kind === 'host' || slot.kind === 'ai' || slot.kind === 'open')) ||
-                          (role === 'guest' && isMine));
+                      const canEditSlot = canEditSlotObj(slot);
                       const chosenHero = slot.startingHeroTemplateId
                         ? heroById[slot.startingHeroTemplateId]
                         : null;
@@ -925,13 +946,15 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                               <option value="ai">AI</option>
                             </select>
                           ) : (
-                            <span style={{ fontSize: '0.69rem', fontWeight: 700, color: slot.kind === 'host' ? '#f7dc84' : slot.kind === 'human_joined' ? '#4ade80' : slot.kind === 'open' ? '#38bdf8' : 'var(--text-secondary)' }}>
+                            <span style={{ fontSize: '0.69rem', fontWeight: 700, color: slot.kind === 'host' ? '#f7dc84' : slot.kind === 'human_joined' ? (isMine ? '#38bdf8' : '#4ade80') : slot.kind === 'open' ? '#38bdf8' : 'var(--text-secondary)' }}>
                               {slot.kind === 'host'
                                 ? 'Host'
                                 : slot.kind === 'human_joined'
-                                  ? slot.connected
-                                    ? 'Online'
-                                    : 'Offline'
+                                  ? isMine
+                                    ? 'You'
+                                    : slot.connected
+                                      ? 'Online'
+                                      : 'Offline'
                                   : slot.kind === 'open'
                                     ? 'Open'
                                     : 'AI'}
@@ -943,18 +966,35 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                             type="text"
                             className="homm-input"
                             style={{ padding: '4px 6px', fontSize: '0.74rem' }}
-                            value={slot.name}
+                            value={
+                              focusedNamePlayerId === slot.playerId && canEditSlot
+                                ? (nameDrafts[slot.playerId] ?? slot.name)
+                                : slot.name
+                            }
+                            placeholder={chosenHero?.name ?? FACTION_META[slot.faction].subtitle}
                             maxLength={22}
                             disabled={!canEditSlot}
+                            onFocus={() => {
+                              setFocusedNamePlayerId(slot.playerId);
+                              setNameDrafts((prev) => ({ ...prev, [slot.playerId]: slot.name }));
+                            }}
                             onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setNameDrafts((prev) => ({ ...prev, [slot.playerId]: nextVal }));
                               if (role === 'host') {
                                 onUpdateHostSlot(idx, {
-                                  name: e.target.value,
-                                  nameCustomized: Boolean(e.target.value.trim()),
+                                  name: nextVal,
+                                  nameCustomized: Boolean(nextVal.trim()),
                                 });
                               } else {
-                                onUpdateMySlot({ name: e.target.value });
+                                onUpdateMySlot({
+                                  name: nextVal,
+                                  nameCustomized: Boolean(nextVal.trim()),
+                                });
                               }
+                            }}
+                            onBlur={() => {
+                              setFocusedNamePlayerId((cur) => (cur === slot.playerId ? null : cur));
                             }}
                           />
 
@@ -1073,7 +1113,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                     })}
                   </div>
 
-                  {editingHeroSlot !== null && lobby.slots[editingHeroSlot] && (
+                  {editingHeroSlot !== null && canEditSlotObj(lobby.slots[editingHeroSlot]) && (
                     <HeroGalleryInspector
                       faction={lobby.slots[editingHeroSlot].faction}
                       selectedHeroId={lobby.slots[editingHeroSlot].startingHeroTemplateId}
@@ -1093,7 +1133,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                         if (role === 'host') {
                           onUpdateHostSlot(editingHeroSlot, { startingHeroTemplateId: hid });
                         } else {
-                          onUpdateMySlot({ startingHeroTemplateId: hid });
+                          onUpdateMySlot({ startingHeroTemplateId: hid ?? null });
                         }
                       }}
                     />
@@ -1206,19 +1246,25 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                 </>
               ) : (
                 <>
-                  {mySlot && (
-                    <button
-                      type="button"
-                      className={`homm-btn ${mySlot.ready ? 'homm-btn-primary' : ''}`}
-                      onClick={() => onSetReady(!mySlot.ready)}
-                    >
-                      <IconCheck size={14} />
-                      {mySlot.ready ? 'Ready!' : 'Mark Ready'}
-                    </button>
+                  {mySlot ? (
+                    <>
+                      <button
+                        type="button"
+                        className={`homm-btn ${mySlot.ready ? 'homm-btn-primary' : ''}`}
+                        onClick={() => onSetReady(!mySlot.ready)}
+                      >
+                        <IconCheck size={14} />
+                        {mySlot.ready ? 'Ready!' : 'Mark Ready'}
+                      </button>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                        Waiting for Host to launch…
+                      </span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                      Claim an open seat or wait for Host to open a slot…
+                    </span>
                   )}
-                  <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                    Waiting for Host to launch…
-                  </span>
                 </>
               )}
             </div>

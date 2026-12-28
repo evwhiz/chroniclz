@@ -514,4 +514,305 @@ describe('Iteration 7: Sprite rectification, commander name sync & multiplayer',
     rehost.destroy();
     host.destroy();
   });
+
+  it('delivers localPlayerId via onLobbyChange and onStatusChange for host and guest in lobby', async () => {
+    const hub = new InMemoryTransportHub();
+    const factory = makeMockFactory(hub);
+
+    const hostLobbyIds: Array<string | null | undefined> = [];
+    const hostStatusIds: Array<string | null> = [];
+    const guestLobbyIds: Array<string | null | undefined> = [];
+    const guestStatusIds: Array<string | null> = [];
+
+    const host = new OnlineSessionController(
+      {
+        onLobbyChange: (_lobby, localId) => hostLobbyIds.push(localId),
+        onStatusChange: (status) => hostStatusIds.push(status.localPlayerId),
+      },
+      { transportFactory: factory, enableTimers: false },
+    );
+    const guest = new OnlineSessionController(
+      {
+        onLobbyChange: (_lobby, localId) => guestLobbyIds.push(localId),
+        onStatusChange: (status) => guestStatusIds.push(status.localPlayerId),
+      },
+      { transportFactory: factory, enableTimers: false },
+    );
+
+    const roomCode = await host.createRoom({
+      hostDisplayName: 'HostLead',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
+      seed: 101,
+    });
+    expect(host.getLocalPlayerId()).toBe('player_0');
+    expect(hostLobbyIds[hostLobbyIds.length - 1]).toBe('player_0');
+    expect(hostStatusIds[hostStatusIds.length - 1]).toBe('player_0');
+
+    await guest.joinRoom(roomCode, '', { localMode: false });
+    expect(guest.getLocalPlayerId()).toBe('player_1');
+    expect(guestLobbyIds[guestLobbyIds.length - 1]).toBe('player_1');
+    expect(guestStatusIds[guestStatusIds.length - 1]).toBe('player_1');
+
+    guest.destroy();
+    host.destroy();
+  });
+
+  it('lets joined guest configure faction, color, team, name (with spaces/clearing), hero, and Random hero into launchGame()', async () => {
+    const hub = new InMemoryTransportHub();
+    const factory = makeMockFactory(hub);
+    const hostChats: string[] = [];
+
+    const host = new OnlineSessionController(
+      {
+        onChat: (msgs) => {
+          hostChats.length = 0;
+          hostChats.push(...msgs.map((m) => m.text));
+        },
+      },
+      { transportFactory: factory, enableTimers: false },
+    );
+    const guest = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+
+    const roomCode = await host.createRoom({
+      hostDisplayName: 'HostOne',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
+      seed: 202,
+    });
+    await guest.joinRoom(roomCode, '', { localMode: false });
+
+    // Blank join name leaves hero name intact and avoids "Commander joined Commander's seat."
+    const initialSlot = host.getLobby()!.slots[1];
+    expect(initialSlot.nameCustomized).toBeFalsy();
+    expect(hostChats.some((c) => c.includes('Guest joined Seat 2.'))).toBe(true);
+
+    // Switch faction -> auto-syncs default hero and name
+    guest.updateMySlot({ faction: 'rampart' });
+    let s1 = host.getLobby()!.slots[1];
+    expect(s1.faction).toBe('rampart');
+    expect(s1.startingHeroTemplateId).toBe('mephala');
+    expect(s1.name).toBe('Mephala');
+
+    // Update color, team, and specific hero
+    guest.updateMySlot({ color: 'orange', team: 0, startingHeroTemplateId: 'coronius' });
+    s1 = host.getLobby()!.slots[1];
+    expect(s1.color).toBe('orange');
+    expect(s1.team).toBe(0);
+    expect(s1.startingHeroTemplateId).toBe('coronius');
+    expect(s1.name).toBe('Coronius');
+
+    // Select Random via explicit null
+    guest.updateMySlot({ startingHeroTemplateId: null });
+    s1 = host.getLobby()!.slots[1];
+    expect(s1.startingHeroTemplateId).toBeUndefined();
+    expect(s1.name).toBe(FACTION_META.rampart.subtitle);
+
+    // Pick another hero, then select Random via undefined (normalized to null across JSON)
+    guest.updateMySlot({ startingHeroTemplateId: 'kyrre' });
+    expect(host.getLobby()!.slots[1].startingHeroTemplateId).toBe('kyrre');
+    guest.updateMySlot({ startingHeroTemplateId: undefined });
+    s1 = host.getLobby()!.slots[1];
+    expect(s1.startingHeroTemplateId).toBeUndefined();
+    expect(s1.name).toBe(FACTION_META.rampart.subtitle);
+
+    // Spaces preserved verbatim in guest name
+    guest.updateMySlot({ name: 'Sir Lancelot ', nameCustomized: true });
+    s1 = host.getLobby()!.slots[1];
+    expect(s1.name).toBe('Sir Lancelot ');
+    expect(s1.nameCustomized).toBe(true);
+
+    // Clearing name to empty resumes hero-name auto-sync
+    guest.updateMySlot({ name: '', nameCustomized: false });
+    s1 = host.getLobby()!.slots[1];
+    expect(s1.name).toBe('');
+    expect(s1.nameCustomized).toBe(false);
+    guest.updateMySlot({ startingHeroTemplateId: 'kyrre' });
+    expect(host.getLobby()!.slots[1].name).toBe('Kyrre');
+
+    // Reject hero from wrong faction or already taken by host
+    const hostHeroId = host.getLobby()!.slots[0].startingHeroTemplateId!;
+    guest.updateMySlot({ startingHeroTemplateId: 'solmyr' });
+    expect(host.getLobby()!.slots[1].startingHeroTemplateId).toBe('kyrre');
+    guest.updateMySlot({ startingHeroTemplateId: hostHeroId });
+    expect(host.getLobby()!.slots[1].startingHeroTemplateId).toBe('kyrre');
+
+    // Finalize guest configuration and launch
+    guest.updateMySlot({
+      startingHeroTemplateId: 'coronius',
+      color: 'green',
+      team: 2,
+      name: 'Forest Lord',
+      nameCustomized: true,
+    });
+    guest.setReady(true);
+    expect(host.getLobby()!.slots[1].ready).toBe(true);
+
+    const launchRes = host.launchGame();
+    expect(launchRes.ok).toBe(true);
+    const launchedState = host.getGameState()!;
+    const p1 = launchedState.players.find((p) => p.id === 'player_1')!;
+    expect(p1.faction).toBe('rampart');
+    expect(p1.color).toBe('green');
+    expect(p1.team).toBe(2);
+    expect(p1.name).toBe('Forest Lord');
+    expect(launchedState.heroes[p1.heroIds[0]].templateId).toBe('coronius');
+
+    guest.destroy();
+    host.destroy();
+  });
+
+  it('guards human_joined slots against host overwrites and clears guest localPlayerId on kick or AI conversion', async () => {
+    const hub = new InMemoryTransportHub();
+    const factory = makeMockFactory(hub);
+
+    const guestLobbyIds: Array<string | null | undefined> = [];
+    const guestStatusIds: Array<string | null> = [];
+
+    const host = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+    const guest = new OnlineSessionController(
+      {
+        onLobbyChange: (_lobby, localId) => guestLobbyIds.push(localId),
+        onStatusChange: (status) => guestStatusIds.push(status.localPlayerId),
+      },
+      { transportFactory: factory, enableTimers: false },
+    );
+
+    const roomCode = await host.createRoom({
+      hostDisplayName: 'HostOne',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
+      seed: 303,
+    });
+    await guest.joinRoom(roomCode, 'GuestAlice', { localMode: false });
+    expect(guest.getLocalPlayerId()).toBe('player_1');
+
+    guest.updateMySlot({ faction: 'tower', color: 'purple', team: 2, startingHeroTemplateId: 'solmyr' });
+    const before = { ...host.getLobby()!.slots[1] };
+
+    // Host attempt to overwrite joined guest fields is ignored
+    host.updateHostSlot(1, {
+      faction: 'rampart',
+      color: 'green',
+      team: 0,
+      name: 'Overwritten',
+      startingHeroTemplateId: 'kyrre',
+    });
+    const after = host.getLobby()!.slots[1];
+    expect(after.faction).toBe(before.faction);
+    expect(after.color).toBe(before.color);
+    expect(after.team).toBe(before.team);
+    expect(after.name).toBe(before.name);
+    expect(after.startingHeroTemplateId).toBe(before.startingHeroTemplateId);
+
+    // Kicking guest clears guest localPlayerId via lobby_state and restores default name
+    host.kickGuest(1);
+    expect(guest.getLocalPlayerId()).toBeNull();
+    expect(guestLobbyIds[guestLobbyIds.length - 1]).toBeNull();
+    expect(guestStatusIds[guestStatusIds.length - 1]).toBeNull();
+    const kickedSlot = host.getLobby()!.slots[1];
+    expect(kickedSlot.kind).toBe('open');
+    expect(kickedSlot.name).toBe('Solmyr');
+    expect(kickedSlot.nameCustomized).toBe(false);
+
+    // Re-claim seat and convert to AI -> clears guest localPlayerId
+    guest.claimSeat(1);
+    expect(guest.getLocalPlayerId()).toBe('player_1');
+    host.updateHostSlot(1, { kind: 'ai' });
+    expect(guest.getLocalPlayerId()).toBeNull();
+    expect(host.getLobby()!.slots[1].kind).toBe('ai');
+    expect(host.getLobby()!.slots[1].name).toBe('Solmyr');
+    expect(host.getLobby()!.slots[1].nameCustomized).toBe(false);
+
+    guest.destroy();
+    host.destroy();
+  });
+
+  it('supports claiming a seat when none were open and switching open seats cleanly', async () => {
+    const hub = new InMemoryTransportHub();
+    const factory = makeMockFactory(hub);
+
+    const host = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+    const guest1 = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+    const guest2 = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+
+    const roomCode = await host.createRoom({
+      hostDisplayName: 'HostOne',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
+      seed: 404,
+    });
+    host.setHostPlayerCount(3);
+
+    await guest1.joinRoom(roomCode, 'FirstGuest', { localMode: false });
+    expect(guest1.getLocalPlayerId()).toBe('player_1');
+
+    // No open seats left -> guest2 gets null localPlayerId
+    await guest2.joinRoom(roomCode, 'SecondGuest', { localMode: false });
+    expect(guest2.getLocalPlayerId()).toBeNull();
+
+    // Host opens slot 2 -> guest2 claims and configures it
+    host.updateHostSlot(2, { kind: 'open' });
+    guest2.claimSeat(2);
+    expect(guest2.getLocalPlayerId()).toBe('player_2');
+    guest2.updateMySlot({ color: 'teal' });
+    expect(host.getLobby()!.slots[2].color).toBe('teal');
+    expect(host.getLobby()!.slots[2].name).toBe('SecondGuest');
+
+    // Host adds and opens slot 3 -> guest2 switches to slot 3, resetting slot 2
+    host.setHostPlayerCount(4);
+    host.updateHostSlot(3, { kind: 'open' });
+    const slot2HeroId = host.getLobby()!.slots[2].startingHeroTemplateId;
+    guest2.claimSeat(3);
+    expect(guest2.getLocalPlayerId()).toBe('player_3');
+    const vacatedSlot = host.getLobby()!.slots[2];
+    expect(vacatedSlot.kind).toBe('open');
+    expect(vacatedSlot.nameCustomized).toBe(false);
+    expect(vacatedSlot.name).not.toBe('SecondGuest');
+    expect(vacatedSlot.startingHeroTemplateId).toBe(slot2HeroId);
+    expect(host.getLobby()!.slots[3].name).toBe('SecondGuest');
+
+    guest2.destroy();
+    guest1.destroy();
+    host.destroy();
+  });
+
+  it('clears displaced guest localPlayerId when host shrinks player count or loads a rehost save', async () => {
+    const hub = new InMemoryTransportHub();
+    const factory = makeMockFactory(hub);
+
+    const host = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+    const guest1 = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+    const guest2 = new OnlineSessionController({}, { transportFactory: factory, enableTimers: false });
+
+    const roomCode = await host.createRoom({
+      hostDisplayName: 'HostOne',
+      mapTemplate: 'random_generated',
+      mapSize: 'small',
+      seed: 505,
+    });
+    host.setHostPlayerCount(3);
+    host.updateHostSlot(2, { kind: 'open' });
+
+    await guest1.joinRoom(roomCode, 'GuestOne', { localMode: false });
+    await guest2.joinRoom(roomCode, 'GuestTwo', { localMode: false });
+    expect(guest1.getLocalPlayerId()).toBe('player_1');
+    expect(guest2.getLocalPlayerId()).toBe('player_2');
+
+    // Shrinking player count displaces guest2 only
+    host.setHostPlayerCount(2);
+    expect(guest2.getLocalPlayerId()).toBeNull();
+    expect(guest1.getLocalPlayerId()).toBe('player_1');
+
+    // Loading a rehost save clears remaining guest seat assignments
+    const savedState = createNewGame(makeTestConfig());
+    const serialized = importSaveJson(exportSaveJson(savedState, 'Lobby Rehost'));
+    host.loadRehostSave(serialized, 'HostOne');
+    expect(guest1.getLocalPlayerId()).toBeNull();
+    expect(host.getLobby()?.mode).toBe('rehost_save');
+
+    guest2.destroy();
+    guest1.destroy();
+    host.destroy();
+  });
 });

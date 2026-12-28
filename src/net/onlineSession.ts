@@ -67,7 +67,7 @@ export type TransportFactory = (
 ) => P2PTransport;
 
 export interface OnlineSessionCallbacks {
-  onLobbyChange?: (lobby: OnlineLobbyState | null) => void;
+  onLobbyChange?: (lobby: OnlineLobbyState | null, localPlayerId?: string | null) => void;
   onGameSync?: (payload: {
     state: GameState;
     localPlayerId: string | null;
@@ -97,6 +97,7 @@ export interface OnlineSessionCallbacks {
   }) => void;
   onStatusChange?: (status: {
     role: 'host' | 'guest' | 'none';
+    localPlayerId: string | null;
     signaling: SignalingState;
     connected: boolean;
     reconnecting: boolean;
@@ -110,6 +111,7 @@ interface PeerRecord {
   peerId: string;
   rejoinToken: string;
   displayName: string;
+  hasCustomName?: boolean;
   playerId: string | null;
   connected: boolean;
 }
@@ -371,6 +373,12 @@ export class OnlineSessionController {
         : (JSON.parse(JSON.stringify(save.state)) as GameState);
 
     this.rehostBaseState = cloned;
+    for (const peer of this.peersById.values()) {
+      peer.playerId = null;
+    }
+    for (const peer of this.peersByToken.values()) {
+      peer.playerId = null;
+    }
     const firstHumanIdx = Math.max(
       0,
       cloned.players.findIndex((p) => p.type === 'human' && !p.eliminated),
@@ -417,6 +425,7 @@ export class OnlineSessionController {
       `Loaded saved match "${save.meta.name}" (${this.lobby.savedDateLabel}). Friends can claim open seats.`,
     );
     this.broadcastLobby();
+    this.emitStatus();
   }
 
   public clearRehostSave(): void {
@@ -523,6 +532,10 @@ export class OnlineSessionController {
       }
     }
 
+    if (slot.kind === 'human_joined') {
+      return;
+    }
+
     if (patch.faction && patch.faction !== slot.faction) {
       slot.faction = patch.faction;
       const used = new Set(
@@ -585,6 +598,10 @@ export class OnlineSessionController {
     slot.guestName = null;
     slot.ready = false;
     slot.connected = false;
+    if (this.lobby.mode === 'new_game') {
+      slot.name = heroNameById(slot.startingHeroTemplateId) ?? FACTION_META[slot.faction].subtitle;
+      slot.nameCustomized = false;
+    }
     this.broadcastLobby();
   }
 
@@ -742,7 +759,7 @@ export class OnlineSessionController {
     this.hostPeerId = roomCodeToHostPeerId(code);
     this.myPeerId = `${this.hostPeerId}-g-${Math.random().toString(36).slice(2, 8)}`;
     this.role = 'guest';
-    this.guestDisplayName = displayName.trim() || 'Commander';
+    this.guestDisplayName = displayName.trim();
     this.rejoinToken = loadSessionToken(code) ?? generateId('tok');
     saveSessionToken(code, this.rejoinToken);
     this.lastError = null;
@@ -787,7 +804,11 @@ export class OnlineSessionController {
 
   public updateMySlot(patch: GuestSlotPatch): void {
     if (this.role !== 'guest') return;
-    this.sendToPeer(this.hostPeerId, { type: 'update_my_slot', patch });
+    const wirePatch: GuestSlotPatch =
+      'startingHeroTemplateId' in patch && patch.startingHeroTemplateId === undefined
+        ? { ...patch, startingHeroTemplateId: null }
+        : patch;
+    this.sendToPeer(this.hostPeerId, { type: 'update_my_slot', patch: wirePatch });
   }
 
   public setReady(ready: boolean): void {
@@ -926,8 +947,11 @@ export class OnlineSessionController {
       case 'hello':
       case 'rejoin': {
         const token = msg.rejoinToken || generateId('tok');
-        const name = (msg.displayName || 'Guest').trim().slice(0, 22);
-        rec.displayName = name;
+        const rawName = (msg.displayName || '').trim().slice(0, 22);
+        const hasCustomName = rawName.length > 0;
+        const chatName = rawName || 'Guest';
+        rec.displayName = chatName;
+        rec.hasCustomName = hasCustomName;
         rec.rejoinToken = token;
         rec.connected = true;
 
@@ -937,7 +961,9 @@ export class OnlineSessionController {
         if (existingByToken?.playerId) {
           const slot = this.lobby.slots.find((s) => s.playerId === existingByToken.playerId);
           if (slot) {
-            this.peersById.delete(existingByToken.peerId);
+            if (existingByToken.peerId !== remotePeerId) {
+              this.peersById.delete(existingByToken.peerId);
+            }
             rec.playerId = slot.playerId;
             slot.peerId = remotePeerId;
             slot.connected = true;
@@ -957,11 +983,11 @@ export class OnlineSessionController {
           if (openSlot) {
             openSlot.kind = 'human_joined';
             openSlot.peerId = remotePeerId;
-            openSlot.guestName = name;
+            openSlot.guestName = chatName;
             openSlot.connected = true;
             openSlot.ready = false;
-            if (this.lobby.mode === 'new_game' && !openSlot.nameCustomized) {
-              openSlot.name = name;
+            if (this.lobby.mode === 'new_game' && !openSlot.nameCustomized && hasCustomName) {
+              openSlot.name = rawName;
               openSlot.nameCustomized = true;
             }
             rec.playerId = openSlot.playerId;
@@ -969,8 +995,10 @@ export class OnlineSessionController {
           this.peersByToken.set(token, rec);
           this.pushSystemChat(
             openSlot
-              ? `${name} joined ${openSlot.name}'s seat.`
-              : `${name} joined the lobby (no open seat — host can open a slot).`,
+              ? this.lobby.mode === 'rehost_save'
+                ? `${chatName} joined ${openSlot.name}'s seat.`
+                : `${chatName} joined Seat ${openSlot.slotIndex + 1}.`
+              : `${chatName} joined the lobby (no open seat — host can open a slot).`,
           );
         }
 
@@ -1002,6 +1030,10 @@ export class OnlineSessionController {
             prev.guestName = null;
             prev.connected = false;
             prev.ready = false;
+            if (this.lobby.mode === 'new_game') {
+              prev.name = heroNameById(prev.startingHeroTemplateId) ?? FACTION_META[prev.faction].subtitle;
+              prev.nameCustomized = false;
+            }
           }
         }
         target.kind = 'human_joined';
@@ -1009,6 +1041,10 @@ export class OnlineSessionController {
         target.guestName = rec.displayName;
         target.connected = true;
         target.ready = false;
+        if (this.lobby.mode === 'new_game' && !target.nameCustomized && rec.hasCustomName) {
+          target.name = rec.displayName;
+          target.nameCustomized = true;
+        }
         rec.playerId = target.playerId;
         this.sendToPeer(remotePeerId, {
           type: 'welcome',
@@ -1022,11 +1058,11 @@ export class OnlineSessionController {
       }
 
       case 'update_my_slot': {
-        if (this.lobby.status !== 'lobby' || !rec.playerId) return;
+        if (this.lobby.status !== 'lobby' || !rec.playerId || this.lobby.mode !== 'new_game') return;
         const slot = this.lobby.slots.find((s) => s.playerId === rec.playerId);
         if (!slot || slot.peerId !== remotePeerId) return;
         const patch = msg.patch;
-        if (patch.faction && patch.faction !== slot.faction && this.lobby.mode === 'new_game') {
+        if (patch.faction && FACTIONS.includes(patch.faction) && patch.faction !== slot.faction) {
           slot.faction = patch.faction;
           const used = new Set(
             this.lobby.slots
@@ -1040,18 +1076,39 @@ export class OnlineSessionController {
             slot.name = heroNameById(nextHero) ?? FACTION_META[patch.faction].subtitle;
           }
         }
-        if (patch.startingHeroTemplateId !== undefined && this.lobby.mode === 'new_game') {
-          slot.startingHeroTemplateId = patch.startingHeroTemplateId || undefined;
-          if (!slot.nameCustomized) {
-            slot.name =
-              heroNameById(slot.startingHeroTemplateId) ?? FACTION_META[slot.faction].subtitle;
+        if ('startingHeroTemplateId' in patch) {
+          const requested = patch.startingHeroTemplateId;
+          if (requested === null || requested === '' || requested === undefined) {
+            slot.startingHeroTemplateId = undefined;
+            if (!slot.nameCustomized) {
+              slot.name = FACTION_META[slot.faction].subtitle;
+            }
+          } else {
+            const validForFaction = getFactionHeroes(slot.faction).some((h) => h.id === requested);
+            const takenByOther = this.lobby.slots.some(
+              (s) => s.playerId !== slot.playerId && s.startingHeroTemplateId === requested,
+            );
+            if (validForFaction && !takenByOther) {
+              slot.startingHeroTemplateId = requested;
+              if (!slot.nameCustomized) {
+                slot.name = heroNameById(requested) ?? FACTION_META[slot.faction].subtitle;
+              }
+            }
           }
         }
-        if (patch.color && this.lobby.mode === 'new_game') slot.color = patch.color;
-        if (patch.team !== undefined && this.lobby.mode === 'new_game') slot.team = patch.team;
-        if (patch.name !== undefined && this.lobby.mode === 'new_game') {
-          slot.name = patch.name.trim().slice(0, 22) || slot.name;
-          slot.nameCustomized = Boolean(patch.name.trim());
+        if (patch.color && PLAYER_COLORS.includes(patch.color)) slot.color = patch.color;
+        if (
+          typeof patch.team === 'number' &&
+          Number.isInteger(patch.team) &&
+          patch.team >= 0 &&
+          patch.team < Math.max(4, this.lobby.slots.length)
+        ) {
+          slot.team = patch.team;
+        }
+        if (patch.name !== undefined) {
+          slot.name = patch.name.slice(0, 22);
+          slot.nameCustomized =
+            patch.nameCustomized !== undefined ? patch.nameCustomized : Boolean(patch.name.trim());
         }
         this.broadcastLobby();
         break;
@@ -1514,7 +1571,17 @@ export class OnlineSessionController {
       }
       case 'lobby_state': {
         this.lobby = msg.lobby;
+        const prevLocalPlayerId = this.localPlayerId;
+        if (this.myPeerId) {
+          const assigned = msg.lobby.slots.find(
+            (s) => s.kind === 'human_joined' && s.peerId === this.myPeerId,
+          );
+          this.localPlayerId = assigned ? assigned.playerId : null;
+        }
         this.emitLobby();
+        if (this.localPlayerId !== prevLocalPlayerId) {
+          this.emitStatus();
+        }
         break;
       }
       case 'game_sync': {
@@ -1596,12 +1663,16 @@ export class OnlineSessionController {
   }
 
   private emitLobby(): void {
-    this.callbacks.onLobbyChange?.(this.lobby ? { ...this.lobby, slots: this.lobby.slots.map((s) => ({ ...s })) } : null);
+    this.callbacks.onLobbyChange?.(
+      this.lobby ? { ...this.lobby, slots: this.lobby.slots.map((s) => ({ ...s })) } : null,
+      this.localPlayerId,
+    );
   }
 
   private emitStatus(): void {
     this.callbacks.onStatusChange?.({
       role: this.role,
+      localPlayerId: this.localPlayerId,
       signaling: this.signaling,
       connected: this.connected,
       reconnecting: this.reconnecting,
