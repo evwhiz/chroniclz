@@ -1,5 +1,15 @@
 # Chroniclz Agent Guidelines
 
+## Memory Protocol (read first, every task)
+
+Persistent project memory lives in [`docs/memory.md`](docs/memory.md): architecture map, workflow decisions, CI/strict-mode pitfalls, user preferences, asset rules, and a token-efficiency playbook.
+
+1. **Start:** read `docs/memory.md` before exploring code. Do not re-derive or re-ask anything it already answers (branching, deploy target, model tiers, art-approval gate, commit style).
+2. **During:** follow its Token-Efficiency Playbook (`rg` + ranged `view_file`, never `cat` the >1.7k-line files, scope/trim command output, targeted Vitest first, parallel reads, delegate broad exploration/visual QA to subagents). Pass relevant memory sections (and the path `docs/memory.md`) in every subagent/swarm brief, since workers start with no context.
+3. **End:** if the task produced a *durable* learning (new pitfall + fix, user correction or preference, changed workflow/command, new asset rule, new iteration number, architectural decision), add 1–3 terse lines to the matching section tagged `[fact]` or `[inferred]` with a commit/PR ref, and add one line to the Session Log. Commit it with the work.
+4. **Keep it lean:** hard cap ~200 lines. Merge duplicates, drop stale or one-off items, never store secrets, logs, or long code. If the user corrects you, record it as a rule immediately.
+5. If memory conflicts with the code or user instruction, the code/user wins — then fix the memory.
+
 ## Model Orchestration
 
 When orchestrating agents for work on `chroniclz`, use the Helium model family:

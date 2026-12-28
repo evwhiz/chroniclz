@@ -34,3 +34,4 @@ When edits touch `src/renderer/`, `src/ui/`, `src/App.tsx`, or `public/assets/`:
 - Match existing tag/commit style: `feat: Iteration N — <concise feature summary>` (`v0.x.0-alpha`).
 - Deploy verified requested changes to `dev` (`git push origin dev`, triggering `Deploy Dev to GitHub Pages` at `https://evwhiz.github.io/chroniclz/dev/`) and confirm the GitHub Actions run passes.
 - Never push directly to `main` or create release tags unless explicitly requested by the user.
+- Before the final commit, apply the Memory Protocol in `AGENTS.md`: record any durable learning in `docs/memory.md` (terse, tagged, ≤200 lines total).
