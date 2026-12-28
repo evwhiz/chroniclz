@@ -497,7 +497,10 @@ export class MapBuilder {
     }
   }
 
-  /** Carve a passable straight/organic corridor between two points on the same layer. */
+  /**
+   * Carve a passable, gently winding organic corridor between two points on the same layer.
+   * Always emits 4-connected cardinal bridge steps so roads flow continuously with zero diagonal breaks.
+   */
   carveCorridor(
     from: { x: number; y: number },
     to: { x: number; y: number },
@@ -507,16 +510,23 @@ export class MapBuilder {
     road: RoadType = 'none',
     overwriteWater = false,
   ): void {
-    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1) * 2;
-    for (let i = 0; i <= steps; i++) {
-      const f = i / steps;
-      const px = Math.round(from.x + (to.x - from.x) * f);
-      const py = Math.round(from.y + (to.y - from.y) * f);
+    const dxTotal = to.x - from.x;
+    const dyTotal = to.y - from.y;
+    const dist = Math.hypot(dxTotal, dyTotal);
+    const steps = Math.max(Math.abs(dxTotal), Math.abs(dyTotal), 1) * 2;
 
+    // Gentle deterministic lateral bow on longer paths so highways meander naturally
+    // while endpoints stay anchored at exact coordinates.
+    const perpX = dist > 0.001 ? -dyTotal / dist : 0;
+    const perpY = dist > 0.001 ? dxTotal / dist : 0;
+    const seedSign = ((from.x * 13 + from.y * 7 + to.x * 5 + to.y * 11) & 1) === 0 ? 1 : -1;
+    const bowAmp = dist >= 7 ? Math.min(2.1, dist * 0.11) * seedSign : 0;
+
+    const stampTile = (tx: number, ty: number) => {
       for (let dy = -halfWidth; dy <= halfWidth; dy++) {
         for (let dx = -halfWidth; dx <= halfWidth; dx++) {
-          const nx = px + dx;
-          const ny = py + dy;
+          const nx = tx + dx;
+          const ny = ty + dy;
           if (!inBounds(this.width, this.height, nx, ny)) continue;
           if (nx === 0 || ny === 0 || nx === this.width - 1 || ny === this.height - 1) {
             continue;
@@ -531,8 +541,9 @@ export class MapBuilder {
         }
       }
 
-      if (road !== 'none' && inBounds(this.width, this.height, px, py)) {
-        const centerTile = this.map.layers[layer][py][px];
+      if (road !== 'none' && inBounds(this.width, this.height, tx, ty)) {
+        if (tx === 0 || ty === 0 || tx === this.width - 1 || ty === this.height - 1) return;
+        const centerTile = this.map.layers[layer][ty][tx];
         if (centerTile.terrain !== 'water' && centerTile.terrain !== 'rock') {
           centerTile.passable = true;
           centerTile.obstacleKind = undefined;
@@ -541,6 +552,31 @@ export class MapBuilder {
           }
         }
       }
+    };
+
+    let prevX = clamp(Math.round(from.x), 1, this.width - 2);
+    let prevY = clamp(Math.round(from.y), 1, this.height - 2);
+    stampTile(prevX, prevY);
+
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps;
+      const bow = Math.sin(f * Math.PI) * bowAmp;
+      const px = clamp(Math.round(from.x + dxTotal * f + perpX * bow), 1, this.width - 2);
+      const py = clamp(Math.round(from.y + dyTotal * f + perpY * bow), 1, this.height - 2);
+
+      if (px === prevX && py === prevY) continue;
+
+      // Guarantee 4-connected cardinal continuity: never jump diagonally between road tiles!
+      if (px !== prevX && py !== prevY) {
+        if ((i & 1) === 0) {
+          stampTile(px, prevY);
+        } else {
+          stampTile(prevX, py);
+        }
+      }
+      stampTile(px, py);
+      prevX = px;
+      prevY = py;
     }
   }
 
@@ -1884,6 +1920,48 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
     if (fallback) {
       map.grail.coord = fallback;
       repaired++;
+    }
+  }
+
+  // Pass 4: Final visual cohesion sweep after reachability carving —
+  // prune any newly orphaned 0-cardinal-neighbor road stubs or isolated 1-tile forest/mountain speckles.
+  const cardinalDirs: Array<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+  const activeLayers = map.hasUnderground ? 2 : 1;
+  for (let l = 0; l < activeLayers; l++) {
+    const grid = map.layers[l];
+    const clearObs: Array<[number, number]> = [];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const tile = grid[y][x];
+        if (tile.road !== 'none') {
+          let cRoads = 0;
+          for (const [dx, dy] of cardinalDirs) {
+            const nt = grid[y + dy]?.[x + dx];
+            if (nt && nt.road !== 'none') cRoads++;
+          }
+          if (cRoads === 0) tile.road = 'none';
+        }
+        if (tile.obstacleKind === 'forest' || tile.obstacleKind === 'mountain') {
+          let obsNeighbors = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nt = grid[y + dy]?.[x + dx];
+              if (nt && nt.obstacleKind) obsNeighbors++;
+            }
+          }
+          if (obsNeighbors === 0) clearObs.push([x, y]);
+        }
+      }
+    }
+    for (const [x, y] of clearObs) {
+      grid[y][x].obstacleKind = undefined;
+      grid[y][x].passable = true;
     }
   }
 

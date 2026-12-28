@@ -1064,6 +1064,31 @@ export function polishMapBiomeAndRoads(map: AdventureMap): void {
         nt.obstacleKind = undefined;
         placed++;
       }
+    } else if (
+      layer === 0 &&
+      (obj.type === 'fountain_of_youth' || obj.type === 'garden_of_revelation')
+    ) {
+      // Enchanted verdant oasis glade framing mystical fountains & gardens
+      for (const [dx, dy] of ringOffsets) {
+        const nx = obj.coord.x + dx;
+        const ny = obj.coord.y + dy;
+        if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
+        const nt = tiles[ny][nx];
+        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind) {
+          nt.terrain = 'grass';
+        }
+      }
+    } else if (layer === 0 && obj.type === 'dragon_utopia') {
+      // Scorched volcanic/rough sanctuary apron beneath ancient Dragon Utopias
+      for (const [dx, dy] of ringOffsets) {
+        const nx = obj.coord.x + dx;
+        const ny = obj.coord.y + dy;
+        if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
+        const nt = tiles[ny][nx];
+        if (nt.passable && nt.terrain !== 'water' && nt.terrain !== 'rock' && !nt.obstacleKind) {
+          nt.terrain = 'rough';
+        }
+      }
     }
   }
 

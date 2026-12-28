@@ -243,4 +243,52 @@ describe('Map, Starter Map, Symmetric RMG, Pathfinding & Fog of War', () => {
     const viewEarth = applyViewEarth(state, p0.id, 'expert');
     expect(viewEarth.markers.length).toBeGreaterThan(0);
   });
+
+  it('Starter and RMG maps have zero orphaned cardinal road stubs and zero lone 1-tile forest/mountain speckles', () => {
+    const mapsToCheck = [
+      createStarterMap(makeConfig({ mapTemplate: 'starter_balanced', seed: 101 })),
+      generateRandomMap(makeConfig({ mapSize: 'medium', seed: 303, rmgArchetype: 'crossroads' })),
+      generateRandomMap(makeConfig({ mapSize: 'medium', seed: 404, rmgArchetype: 'twin_valleys' })),
+      generateRandomMap(makeConfig({ mapSize: 'medium', seed: 505, rmgArchetype: 'inner_sea' })),
+    ];
+
+    const cardinals: Array<[number, number]> = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ];
+
+    for (const map of mapsToCheck) {
+      expect(verifyMapFairness(map, 2).valid).toBe(true);
+      const layerCount = map.hasUnderground ? 2 : 1;
+      for (let l = 0; l < layerCount; l++) {
+        const grid = map.layers[l];
+        for (let y = 0; y < map.height; y++) {
+          for (let x = 0; x < map.width; x++) {
+            const tile = grid[y][x];
+            if (tile.road !== 'none') {
+              let cardinalRoads = 0;
+              for (const [dx, dy] of cardinals) {
+                const nt = grid[y + dy]?.[x + dx];
+                if (nt && nt.road !== 'none') cardinalRoads++;
+              }
+              expect(cardinalRoads).toBeGreaterThan(0);
+            }
+            if (tile.obstacleKind === 'forest' || tile.obstacleKind === 'mountain') {
+              let obsNeighbors = 0;
+              for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  const nt = grid[y + dy]?.[x + dx];
+                  if (nt && nt.obstacleKind) obsNeighbors++;
+                }
+              }
+              expect(obsNeighbors).toBeGreaterThan(0);
+            }
+          }
+        }
+      }
+    }
+  });
 });
