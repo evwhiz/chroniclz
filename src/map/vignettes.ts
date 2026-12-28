@@ -762,7 +762,14 @@ export function placeRuinedSanctuary(
     | { kind: 'artifact'; artifactId: ArtifactId }
     | {
         kind: 'landmark';
-        type: 'obelisk' | 'learning_stone' | 'star_axis' | 'marletto_tower' | 'arena' | 'mercenary_camp';
+        type:
+          | 'obelisk'
+          | 'learning_stone'
+          | 'star_axis'
+          | 'marletto_tower'
+          | 'garden_of_revelation'
+          | 'arena'
+          | 'mercenary_camp';
         name: string;
       },
   opts?: {
