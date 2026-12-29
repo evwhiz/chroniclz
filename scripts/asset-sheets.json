@@ -1,0 +1,1033 @@
+{
+  "schemaVersion": 1,
+  "stylePresets": {
+    "v6": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.",
+    "hd_dark_fantasy": "Modern HD dark-fantasy painterly 3D-feel illustration with dramatic chiaroscuro, warm directional key light from the upper-left, cool slate-blue rim lighting, and rich weathered physical materials (hammered iron, cracked stone, worn leather, tarnished bronze, coarse bone, damp moss). Strictly ZERO cartoonish black cel outlines, ZERO smiling or toy-like proportions, ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders, ZERO frames, and ZERO grass/ground skirts on isolated sprites."
+  },
+  "anchors": {
+    "orrin": "portraits/orrin.png",
+    "castle_pano": "towns/castle_panorama.png",
+    "necro": "towns/necropolis_panorama.png",
+    "arena_grass": "arenas/arena_grass.png",
+    "arena_cursed": "arenas/arena_cursed.png",
+    "town_castle": "objects/town_castle.png",
+    "fountain_of_youth": "objects/fountain_of_youth.png",
+    "garrison": "objects/garrison.png",
+    "tavern": "objects/tavern.png",
+    "hero_castle": "objects/hero_castle.png",
+    "hero_necropolis": "objects/hero_necropolis.png",
+    "terrain_grass": "terrain/grass.png",
+    "terrain_sand": "terrain/sand.png",
+    "terrain_dirt": "terrain/dirt.png",
+    "terrain_snow": "terrain/snow.png",
+    "terrain_swamp": "terrain/swamp.png",
+    "terrain_lava": "terrain/lava.png",
+    "terrain_subterranean": "terrain/subterranean.png",
+    "terrain_water": "terrain/water.png",
+    "creature_skeleton": "sprites/creatures/skeleton.png",
+    "creature_vampire_lord": "sprites/creatures/vampire_lord.png",
+    "creature_lich": "sprites/creatures/lich.png",
+    "creature_bone_dragon": "sprites/creatures/bone_dragon.png"
+  },
+  "anchorCategories": {
+    "structures": [
+      "town_castle",
+      "fountain_of_youth",
+      "garrison"
+    ],
+    "heroes": [
+      "hero_castle",
+      "hero_necropolis",
+      "orrin"
+    ],
+    "creatures": [
+      "hero_necropolis",
+      "creature_skeleton",
+      "creature_vampire_lord",
+      "creature_lich"
+    ],
+    "terrains": [
+      "terrain_grass",
+      "terrain_sand",
+      "terrain_lava",
+      "terrain_snow"
+    ],
+    "arenas": [
+      "arena_grass",
+      "arena_cursed"
+    ],
+    "panoramas": [
+      "castle_pano",
+      "necro"
+    ]
+  },
+  "sheets": [
+    {
+      "id": "v6_town_rampart_panorama",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "towns",
+      "refs": [
+        "castle_pano",
+        "orrin"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "town_rampart_panorama",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a sweeping, richly detailed 16:9 wide-format fantasy town screen panorama matching the exact camera horizon, architectural layering, crisp hand-inked linework, and painterly richness of the reference town panorama.\nRampart Faction Town (\"AvLee Woodland Citadel\"): sunlit emerald alpine forest valley cradled by giant ancient silver-white trees with gilded elven treehouse spires, cascading turquoise cliffside waterfalls, carved mossy dwarf stone bastions, a sacred unicorn grove, wooden archery terraces, glowing emerald mystic pond, and a majestic dragon cliff spire beneath golden clouds.\nEdge-to-edge full-bleed scenic illustration with distinct landmark structures nestled harmoniously across terraces, cliffs, and plazas. Strictly ZERO UI buttons, ZERO HUD bars, ZERO text or frames."
+    },
+    {
+      "id": "v6_town_tower_panorama",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "towns",
+      "refs": [
+        "castle_pano",
+        "orrin"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "town_tower_panorama",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a sweeping, richly detailed 16:9 wide-format fantasy town screen panorama matching the exact camera horizon, architectural layering, crisp hand-inked linework, and painterly richness of the reference town panorama.\nTower Faction Town (\"Bracada Alpine Citadel\"): gleaming white-marble and cobalt-blue domed wizard city built atop jagged snow-capped mountain peaks, featuring hovering glowing sapphire mana crystals, brass astronomical observatories, cloud-draped genie pavilions, gargoyle parapet walls, snow-dusted courtyards, and towering colossal stone Titan statues against crisp winter sunlight.\nEdge-to-edge full-bleed scenic illustration with distinct landmark structures nestled harmoniously across terraces, cliffs, and plazas. Strictly ZERO UI buttons, ZERO HUD bars, ZERO text or frames."
+    },
+    {
+      "id": "v6_town_inferno_panorama",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "towns",
+      "refs": [
+        "necro",
+        "orrin"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "town_inferno_panorama",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a sweeping, richly detailed 16:9 wide-format fantasy town screen panorama matching the exact camera horizon, architectural layering, crisp hand-inked linework, and painterly richness of the reference town panorama.\nInferno Faction Town (\"Eofol Volcanic Citadel\"): ominous jagged black-obsidian and tarnished-bronze demonic fortress city carved into volcanic basalt cliffs above glowing rivers of molten amber-orange lava, billowing brimstone stormclouds, horned iron cathedrals, blazing Hellhound kennels, sulfur geysers, and a roaring fiery Castle Gate summoning arch.\nEdge-to-edge full-bleed scenic illustration with distinct landmark structures nestled harmoniously across terraces, cliffs, and plazas. Strictly ZERO UI buttons, ZERO HUD bars, ZERO text or frames."
+    },
+    {
+      "id": "v6_arena_rampart_forest",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "arenas",
+      "refs": [
+        "arena_grass",
+        "castle_pano"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "arena_rampart_forest",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a crisp 16:9 tactical turn-based RPG combat battlefield backdrop matching the exact camera angle and ground-to-horizon proportions of the reference combat arena.\nRampart Emerald Forest Glade Arena: wide sunlit moss-and-clover meadow clearing floor across the lower two-thirds, bordered in the upper distance by giant ancient silverwood trees, mossy elven archways, ferns, floating golden pollen sunbeams, and misty emerald forest canopy.\nCRITICAL COMPOSITION: The lower 68% MUST be a relatively clean, open, gently textured flat tactical combat ground plane (seen from an elevated 3/4 view) so creatures and hex overlays read clearly with ZERO foreground obstructions. Place dramatic distant landscape vistas, atmospheric lighting, and framing silhouettes in the upper 32% sky/horizon. Strictly ZERO grid lines, ZERO characters, ZERO UI."
+    },
+    {
+      "id": "v6_arena_tower_snow",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "arenas",
+      "refs": [
+        "arena_grass",
+        "orrin"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "arena_tower_snow",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a crisp 16:9 tactical turn-based RPG combat battlefield backdrop matching the exact camera angle and ground-to-horizon proportions of the reference combat arena.\nTower Alpine Snowfield Arena: wide flat frost-dusted pale slate courtyard and packed snow battlefield floor across the lower two-thirds, framed in the upper distance by jagged snow-clad peaks, glowing sapphire arcane rune pillars, and crisp cerulean mountain sky.\nCRITICAL COMPOSITION: The lower 68% MUST be a relatively clean, open, gently textured flat tactical combat ground plane (seen from an elevated 3/4 view) so creatures and hex overlays read clearly with ZERO foreground obstructions. Place dramatic distant landscape vistas, atmospheric lighting, and framing silhouettes in the upper 32% sky/horizon. Strictly ZERO grid lines, ZERO characters, ZERO UI."
+    },
+    {
+      "id": "v6_arena_inferno_lava",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "scene",
+      "aspectRatio": "16:9",
+      "outDir": "arenas",
+      "refs": [
+        "arena_cursed",
+        "necro"
+      ],
+      "width": 1536,
+      "height": 864,
+      "outName": "arena_inferno_lava",
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate a crisp 16:9 tactical turn-based RPG combat battlefield backdrop matching the exact camera angle and ground-to-horizon proportions of the reference combat arena.\nInferno Volcanic Basalt Arena: wide flat charred black-basalt stone battlefield floor veined with faint warm ember fissures across the lower two-thirds, framed in the upper distance by cascading molten orange lava rivers, obsidian crags, glowing embers, and smoky volcanic twilight sky.\nCRITICAL COMPOSITION: The lower 68% MUST be a relatively clean, open, gently textured flat tactical combat ground plane (seen from an elevated 3/4 view) so creatures and hex overlays read clearly with ZERO foreground obstructions. Place dramatic distant landscape vistas, atmospheric lighting, and framing silhouettes in the upper 32% sky/horizon. Strictly ZERO grid lines, ZERO characters, ZERO UI."
+    },
+    {
+      "id": "v6_portraits_heroes_rampart",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "portraits",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "mephala",
+        "ivor",
+        "kyrre",
+        "ufretin",
+        "gem",
+        "elleshar",
+        "coronius",
+        "uland"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of 8 Rampart faction heroes (Rangers & Druids) on rich emerald-forest and twilight slate backdrops matching the Orrin reference portrait.\nRow 1 (left to right): 1. Mephala: determined female elven forest shield-maiden with braided auburn hair, pointed ears, and leaf-engraved bronze-and-emerald armor | 2. Ivor: sharp-eyed wild male wood-elf master archer with long chestnut hair, hunter-green hooded cloak, and gilded leaf clasp | 3. Kyrre: swift silver-haired female elven ranger scout with keen amber eyes and forest-green leather-and-gold brigandine | 4. Ufretin: stalwart veteran mountain dwarf chieftain with thick braided russet beard, horned steel helm, and emerald wool cloak\nRow 2 (left to right): 1. Gem: serene wise human-elven sorceress with flowing golden hair, emerald druidic hood, and softly glowing silver forest amulet | 2. Elleshar: noble dark-haired male elven archdruid in deep emerald-and-sapphire embroidered robes with faint cyan-gold arcane glow | 3. Coronius: venerable sage bearded forest archdruid crowned with woven oak leaves and mossy gold-trimmed druidic vestments | 4. Uland: stoic ancient dwarf runepriest with long braided white beard, carved granite pauldrons, and glowing emerald runestone staff top\nCenter every face/head squarely in the upper-middle of each cell with shoulders filling the lower half. Strictly ZERO text, ZERO names, ZERO frames."
+    },
+    {
+      "id": "v6_portraits_heroes_tower",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "portraits",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "fafner",
+        "neela",
+        "josephine",
+        "torosar",
+        "solmyr",
+        "theodorus",
+        "astral",
+        "cyra"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of 8 Tower faction heroes (Alchemists & Wizards) on frosty sapphire-slate and arcane night backdrops matching the Orrin reference portrait.\nRow 1 (left to right): 1. Fafner: stern silver-haired alpine warrior-alchemist in sapphire-trimmed steel breastplate with brass alchemical lenses pushed onto brow | 2. Neela: poised noble dark-haired female alchemist knight in enameled white-and-cobalt plate armor with gold filigree | 3. Josephine: eccentric scholarly inventor-alchemist woman with spectacles, auburn curls, and crimson-and-gold velvet robes | 4. Torosar: grizzled scarred veteran dwarf-human siege engineer in fur-lined arctic sapphire coat and heavy forged iron pauldrons\nRow 2 (left to right): 1. Solmyr: iconic noble azure-skinned genie archmage wearing an ornate jeweled white-and-gold silk turban with crackling blue lightning eyes | 2. Theodorus: dignified white-bearded grand wizard archmage in starry cobalt-blue and gold trimmed mage hood and glowing sapphire staff crest | 3. Astral: intense pale scholarly astromancer in high-collared midnight-blue and burnished-gold robes with luminous cyan third-eye jewel | 4. Cyra: radiant bronze-skinned sorceress in jeweled white-and-royal-blue silks with golden tiara and swirling windlight aura\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO names, ZERO frames."
+    },
+    {
+      "id": "v6_portraits_heroes_inferno",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "portraits",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "calh",
+        "fiona",
+        "marius",
+        "rashka",
+        "xarfax",
+        "zyidar",
+        "ayden",
+        "ash"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of 8 Inferno faction heroes (Demoniacs & Heretics) on smoldering obsidian-charcoal backdrops with fiery molten amber-crimson rim lighting.\nRow 1 (left to right): 1. Calh: menacing horned crimson-skinned demon commander in jagged spiked black-iron armor and glowing molten amber eyes | 2. Fiona: fierce battle-scarred warrior woman with dark hair, obsidian demon-scale plate, fiery orange eyes, and crimson fur cloak | 3. Marius: cruel horned demon warlady with pale-scarlet skin, sweeping dark curved horns, and gilded black obsidian armor | 4. Rashka: blazing volcanic efreeti warlord with glowing ember-orange eyes, pointed ears, and ornate scorched brass armor\nRow 2 (left to right): 1. Xarfax: fanatical hooded human fire-heretic zealot in tattered scarlet-and-charcoal vestments lit by flickering orange flames | 2. Zyidar: sinister horned obsidian-skinned infernal warlock with glowing magma vein cracks and blazing golden eyes | 3. Ayden: brooding pale dark sorcerer with sharp goatee, glowing amber eyes, and iron-studded blackened crimson collar | 4. Ash: ruthless fiery-crimson-haired dark sorceress in blackened iron-and-scarlet mantle illuminated by volcanic firelight\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO names, ZERO frames."
+    },
+    {
+      "id": "v6_portraits_creatures_1",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "centaur",
+        "centaur_captain",
+        "dwarf",
+        "battle_dwarf",
+        "wood_elf",
+        "grand_elf",
+        "pegasus",
+        "silver_pegasus"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of Rampart forest creatures on dark emerald-moss atmospheric backdrops.\nRow 1 (left to right): 1. Centaur: rugged muscular half-man warrior with wild dark hair, bronze leather harness, and oak spear | 2. Centaur Captain: veteran armored centaur chieftain in gilded bronze helm and crimson-plumed forest warplate | 3. Dwarf: stout jovial mountain dwarf fighter with thick chestnut beard, round steel cap, and iron warhammer | 4. Battle Dwarf: fierce veteran dwarven berserker in horned iron helm, braided golden-red beard, and rune-etched battleaxe\nRow 2 (left to right): 1. Wood Elf: agile pointed-ear forest elf archer in hooded emerald tunic with poised yew longbow | 2. Grand Elf: elite royal elven sharpshooter in silver-leaf circlet and gilded emerald cloak holding twin arrows | 3. Pegasus: noble snow-white winged steed head with feathered white wing arch and gentle silver bridle | 4. Silver Pegasus: majestic armored celestial silver-and-ivory winged steed wearing gleaming silver-gold barding and plumed crest\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO borders."
+    },
+    {
+      "id": "v6_portraits_creatures_2",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "dendroid_guard",
+        "dendroid_soldier",
+        "unicorn",
+        "war_unicorn",
+        "gremlin",
+        "master_gremlin",
+        "stone_gargoyle",
+        "obsidian_gargoyle"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of Rampart treefolk/unicorns and Tower apprentices/constructs on moody dark backdrops.\nRow 1 (left to right): 1. Dendroid Guard: ancient living oak tree-spirit head with gnarled bark brow, moss beard, and glowing amber eyes | 2. Dendroid Soldier: towering elder ironwood treant war-spirit crowned with golden-green leaves and glowing emerald rune eyes | 3. Unicorn: mythical ivory-white horned forest stallion with spiraling pearl horn and flowing silver mane | 4. War Unicorn: fierce armored battle-unicorn in burnished silver-gold war chamfron with radiant golden-tipped spiral horn\nRow 2 (left to right): 1. Gremlin: mischievous pointy-eared little snow-tinkerer goblin in fur-trimmed leather cap holding brass wrench | 2. Master Gremlin: clever armored winter artificer gremlin with brass goggles, fur collar, and iron ball-and-chain | 3. Stone Gargoyle: grim carved grey granite winged gargoyle demon head with glowing amber stone eyes | 4. Obsidian Gargoyle: razor-sharp glossy black volcanic obsidian winged gargoyle head with piercing glowing cyan eyes\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO borders."
+    },
+    {
+      "id": "v6_portraits_creatures_3",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "stone_golem",
+        "iron_golem",
+        "mage",
+        "arch_mage",
+        "genie",
+        "master_genie",
+        "naga",
+        "naga_queen"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of Tower faction constructs, mages, genies, and nagas on deep sapphire-obsidian backdrops.\nRow 1 (left to right): 1. Stone Golem: massive blocky chiseled grey stone construct head with glowing blue arcane rune carved on forehead | 2. Iron Golem: heavy riveted forged dark-steel armored automaton colossus head with glowing furnace-orange eye slits | 3. Mage: noble hooded arcane human wizard in white-and-sapphire gilded robes holding glowing rune staff | 4. Arch Mage: supreme golden-crowned crimson-and-sapphire high archmage crackling with radiant cyan spell sparks\nRow 2 (left to right): 1. Genie: luminous turquoise-blue immortal air spirit wearing white turban, gold earrings, and mystical smile | 2. Master Genie: grand golden-armored azure arch-genie wearing jeweled royal crown turban radiating swirling lightning mist | 3. Naga: regal four-armed emerald-and-gold scaled serpent warrior maiden with golden headdress and curved scimitars | 4. Naga Queen: terrifying six-armed golden-crowned imperial obsidian-and-sapphire cobra-scaled naga empress with gleaming blades\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO borders."
+    },
+    {
+      "id": "v6_portraits_creatures_4",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "creatures",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "giant",
+        "titan",
+        "imp",
+        "familiar",
+        "gog",
+        "magog",
+        "hell_hound",
+        "cerberus"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of Tower Giants/Titans and lower-tier Inferno demons on dramatic dark backdrops.\nRow 1 (left to right): 1. Giant: towering stern ancient mountain giant face with weathered grey skin, wild beard, and iron headband | 2. Titan: majestic supreme lightning-crowned golden-armored colossus titan with glowing blinding electric-blue eyes and storm aura | 3. Imp: sly scrawny winged orange-crimson minor fiend with sharp bat ears, tiny curved horns, and wicked grin | 4. Familiar: crackling ember-horned crimson arcane devilkin imp wreathed in warm orange magic sparks\nRow 2 (left to right): 1. Gog: hunchbacked scaly crimson-orange fire-throwing demon archer with glowing yellow eyes and jagged teeth | 2. Magog: savage horned obsidian-and-crimson volcanic pyromancer fiend clutching blazing fireball sparks | 3. Hell Hound: snarling dark-charred spiked demonic war hound head with glowing ember eyes and burning jaws | 4. Cerberus: terrifying three-headed demonic obsidian hellhound snarling with glowing molten-orange eyes and spiked iron collar\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO borders."
+    },
+    {
+      "id": "v6_portraits_creatures_5",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "portrait",
+      "aspectRatio": "16:9",
+      "outDir": "creatures",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "demon",
+        "horned_demon",
+        "pit_fiend",
+        "pit_lord",
+        "efreeti",
+        "efreet_sultan",
+        "devil",
+        "arch_devil"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nClose-up head-and-shoulders dark-fantasy bust portraits of elite Inferno demonic warriors, efreets, and archdevils on volcanic obsidian backdrops.\nRow 1 (left to right): 1. Demon: burly scarred crimson-brown horned abyssal warrior demon with curved ram horns and iron gauntlets | 2. Horned Demon: massive armored obsidian-and-scarlet war demon with colossal jagged bull horns and glowing yellow eyes | 3. Pit Fiend: menacing volcanic abyssal taskmaster demon with dark bronze armor, barbed horns, and crackling whip sparks | 4. Pit Lord: towering spiked obsidian-armored infernal demon commander with crown of horns and blazing fiery rune sword\nRow 2 (left to right): 1. Efreeti: fierce flame-skinned elemental fire genie with braided beard, brass armlets, and blazing orange hair of fire | 2. Efreet Sultan: supreme golden-turbaned incandescent molten-gold and crimson fire sultan burning with roaring solar flames | 3. Devil: gaunt sinister winged scarlet-and-black abyssal fiend with long curving horns and jagged iron scythe | 4. Arch Devil: terrifying supreme dark-armored dread Arch Devil lord with massive blackened bat wings, golden-red eyes, and flaming scythe\nCenter every face/head squarely in each cell. Strictly ZERO text, ZERO borders."
+    },
+    {
+      "id": "v6_sprites_creatures_1",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "sprites/creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "centaur",
+        "centaur_captain",
+        "dwarf",
+        "battle_dwarf",
+        "wood_elf",
+        "grand_elf",
+        "pegasus",
+        "silver_pegasus"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFull-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. Rampart woodland warriors and noble winged beasts in crisp forest emerald, bronze, ivory, and burnished gold.\nRow 1 (left to right): 1. Centaur: galloping muscular half-man half-chestnut-horse warrior thrusting a long wooden spear to the right | 2. Centaur Captain: armored bronze-barded chestnut centaur champion charging with raised heavy spear and round shield facing right | 3. Dwarf: stout bearded mountain dwarf fighter in steel cap swinging a heavy iron warhammer facing right | 4. Battle Dwarf: fierce armored dwarven berserker in horned helm swinging a gleaming double-bladed battleaxe facing right\nRow 2 (left to right): 1. Wood Elf: hooded emerald-cloaked forest elf archer drawing a curved yew longbow aimed to the right | 2. Grand Elf: elite royal silver-and-emerald armored elven marksman firing gleaming arrows from ornate bow to the right | 3. Pegasus: radiant winged snow-white horse soaring slightly above ground with spread feathered wings facing right | 4. Silver Pegasus: armored celestial silver-barded winged steed with golden-plumed elven rider lance-charging to the right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead)."
+    },
+    {
+      "id": "v6_sprites_creatures_2",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "sprites/creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "dendroid_guard",
+        "dendroid_soldier",
+        "unicorn",
+        "war_unicorn",
+        "gremlin",
+        "master_gremlin",
+        "stone_gargoyle",
+        "obsidian_gargoyle"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFull-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. Rampart forest guardians and Tower winter constructs in crisp bark-brown, emerald, ivory, grey granite, and obsidian.\nRow 1 (left to right): 1. Dendroid Guard: towering gnarled mossy oak tree-giant creature swinging thick root-like wooden arms facing right | 2. Dendroid Soldier: massive ironwood elder tree-colossus crowned in golden foliage extending heavy thorny branch fists facing right | 3. Unicorn: graceful white unicorn stallion rearing mid-stride with gleaming spiral ivory horn facing right | 4. War Unicorn: armored silver-barded royal battle-unicorn charging with lowered glowing golden horn facing right\nRow 2 (left to right): 1. Gremlin: small hunched fur-capped winter goblin artificer swinging a heavy brass iron wrench to the right | 2. Master Gremlin: armored snow-tinkerer gremlin spinning a heavy spiked iron ball-and-chain sling facing right | 3. Stone Gargoyle: winged carved grey-granite gargoyle demon crouched mid-flap with stone claws facing right | 4. Obsidian Gargoyle: sleek jagged black volcanic obsidian winged gargoyle lunging with glowing cyan eyes facing right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead)."
+    },
+    {
+      "id": "v6_sprites_creatures_3",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "sprites/creatures",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "stone_golem",
+        "iron_golem",
+        "mage",
+        "arch_mage",
+        "genie",
+        "master_genie",
+        "naga",
+        "naga_queen"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFull-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. Tower arcane constructs, wizards, and nagas in crisp royal sapphire, burnished gold, steel grey, and ivory.\nRow 1 (left to right): 1. Stone Golem: heavy blocky chiseled grey-stone colossus construct striding forward swinging massive stone fists facing right | 2. Iron Golem: bulky riveted forged dark-steel armored automaton striding forward with glowing orange chest grate facing right | 3. Mage: robed white-and-sapphire human arcane wizard extending an ornate rune staff casting blue magic bolts to the right | 4. Arch Mage: supreme crimson-and-gold trimmed royal archmage levitating slightly while hurling crackling sapphire lightning bolts right\nRow 2 (left to right): 1. Genie: floating turquoise-blue muscular air genie emerging from wispy cyan-white cloud tail swinging curved golden scimitar right | 2. Master Genie: grand golden-armored azure arch-genie floating on swirling storm cloud casting glowing sapphire-gold magic right | 3. Naga: majestic four-armed emerald-scaled serpent-tail warrior maiden wielding four gleaming curved golden sabers facing right | 4. Naga Queen: regal towering six-armed sapphire-and-gold armored cobra-tail empress brandishing six radiant blades facing right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead)."
+    },
+    {
+      "id": "v6_sprites_creatures_4",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "sprites/creatures",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "giant",
+        "titan",
+        "imp",
+        "familiar",
+        "gog",
+        "magog",
+        "hell_hound",
+        "cerberus"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFull-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. Tower colossi and Inferno hounds/imps in crisp obsidian, scarlet, molten amber-orange, and burnished gold. NO pink/magenta.\nRow 1 (left to right): 1. Giant: colossal weathered grey-skinned mountain giant in fur loincloth raising a massive stone club facing right | 2. Titan: towering gleaming gold-and-white armored storm colossus hurling blazing blue lightning bolts from raised hand facing right | 3. Imp: scrawny winged orange-crimson devilkin leaping forward with jagged claws and barbed tail facing right | 4. Familiar: horned crimson-and-amber fiery imp hovering with spread bat wings and glowing ember claws facing right\nRow 2 (left to right): 1. Gog: hunched scaly crimson-orange demon thrower hurling a blazing fireball forward to the right | 2. Magog: horned volcanic obsidian-and-scarlet pyromancer demon lobbing a massive fiery magma orb to the right | 3. Hell Hound: snarling dark-charred black-and-red demonic war hound leaping aggressively to the right | 4. Cerberus: ferocious three-headed obsidian-and-crimson demonic war hound lunging forward with three snarling jaws facing right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead)."
+    },
+    {
+      "id": "v6_sprites_creatures_5",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "sprites/creatures",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "demon",
+        "horned_demon",
+        "pit_fiend",
+        "pit_lord",
+        "efreeti",
+        "efreet_sultan",
+        "devil",
+        "arch_devil"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFull-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. Apex Inferno demonic legions in crisp scarlet, charcoal obsidian, molten gold, and roaring orange flames. NO pink/magenta.\nRow 1 (left to right): 1. Demon: broad muscular crimson-brown horned abyssal warrior demon lunging forward swinging spiked gauntlets facing right | 2. Horned Demon: massive dark-iron armored scarlet war demon charging with lowered colossal bull horns and spiked fists facing right | 3. Pit Fiend: towering volcanic dark-bronze demon taskmaster cracking a blazing fiery whip forward to the right | 4. Pit Lord: grand spiked obsidian-armored infernal demon commander raising a flaming runeblade and barbed whip facing right\nRow 2 (left to right): 1. Efreeti: fierce flame-skinned elemental fire genie emerging from smoke column wielding glowing molten brass scimitar facing right | 2. Efreet Sultan: towering radiant golden-armored blazing solar fire sultan surrounded by roaring amber flame wings facing right | 3. Devil: tall gaunt winged scarlet-and-obsidian devil gripping a long sinister curved iron war scythe facing right | 4. Arch Devil: colossal terrifying black-armored dread Arch Devil lord with wide spiked bat wings raising a flaming abyssal scythe facing right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead)."
+    },
+    {
+      "id": "v6_objects_1",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "town_rampart",
+        "town_tower",
+        "town_inferno",
+        "dwelling_rampart",
+        "dwelling_tower",
+        "dwelling_inferno",
+        "dwelling_rampart_high",
+        "dwelling_tower_high"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Rampart Town: grand sunlit emerald-and-silverwood elven forest fortress nestled among ancient white trees with gilded spires and waterfalls | 2. Tower Town: gleaming white-marble and cobalt-domed alpine mountain wizard citadel crowned with floating sapphire crystals and snow spires | 3. Inferno Town: jagged black-obsidian and bronze demonic volcano fortress surrounded by glowing amber lava fissures and horned spires | 4. Rampart Dwelling: quaint mossy elven woodland treehouse lodge and stone dwarf forge tower with emerald banner\nRow 2 (left to right): 1. Tower Dwelling: icy white-marble and sapphire-roofed alpine arcane workshop pavilion with glowing blue crystal lantern | 2. Inferno Dwelling: jagged volcanic basalt demon kennel gatehouse burning with warm amber-orange braziers | 3. Rampart High Dwelling: luminous sacred silverwood sanctuary glade arch crowned with sculpted white unicorn and dragon statues | 4. Tower High Dwelling: soaring gold-and-cobalt floating cloud-temple pagoda sanctuary crowned with storm-lightning brass spires\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_2",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "dwelling_inferno_high",
+        "hero_ranger",
+        "hero_druid",
+        "hero_alchemist",
+        "hero_wizard",
+        "hero_demoniac",
+        "hero_heretic",
+        "hero_cleric"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Inferno High Dwelling: towering obsidian-and-brass fiery Lake of Fire demonic temple gate glowing with molten orange magma | 2. Mounted Ranger Hero: hooded emerald-clad elven archer hero riding a swift dappled brown-and-white woodland steed facing right | 3. Mounted Druid Hero: emerald-and-gold robed druid holding gnarled crystal staff riding a proud white forest stallion facing right | 4. Mounted Alchemist Hero: sapphire-and-steel armored alpine knight holding a brass lance riding a barded white mountain charger facing right\nRow 2 (left to right): 1. Mounted Wizard Hero: cobalt-and-gold robed archmage clutching glowing orb riding a mystical armored snow-white steed facing right | 2. Mounted Demoniac Hero: horned obsidian-and-scarlet demon warlord wielding flaming sword atop a fiery black nightmare steed facing right | 3. Mounted Heretic Hero: crimson-hooded infernal sorcerer clutching blazing staff atop an armored dark volcanic warhorse facing right | 4. Mounted Cleric Hero: sunlit white-and-gold robed Castle bishop wielding consecrated mace atop a white royal palfrey facing right\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_3",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "hero_necromancer",
+        "shrine_1",
+        "shrine_2",
+        "shrine_3",
+        "magic_well",
+        "temple",
+        "fountain_of_youth",
+        "stables"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Mounted Necromancer Hero: hooded dark-violet-and-emerald skeletal arch-mage riding a ghostly pale undead steed facing right | 2. Shrine of Magic Incantation (L1): humble mossy carved standing stone rune shrine with tiny softly glowing sky-blue crystal bowl | 3. Shrine of Magic Gesture (L2): ornate twin-pillared marble arcane temple shrine floating a spinning glowing turquoise runic ring | 4. Shrine of Magic Thought (L3): grand towering gilded-gold and obsidian arcane observatory shrine blazing with brilliant sapphire-gold light\nRow 2 (left to right): 1. Magic Well: quaint circular mossy stone village wishing well glowing softly from shimmering cyan enchanted spring water inside | 2. Temple: serene pillared sunlit white-marble classical sanctuary shrine temple with golden roof pediment and lit incense braziers | 3. Fountain of Youth: ornate tiered ivory-marble carved angel fountain overflowing with sparkling shimmering golden-aqua restorative water | 4. Stables: sturdy medieval timber-and-stone royal cavalry barn stables with open arched doors, horseshoe sign, and hay bales\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_4",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "arena",
+        "mercenary_camp",
+        "marletto_tower",
+        "star_axis",
+        "garden_of_revelation",
+        "observation_tower",
+        "lighthouse",
+        "campfire"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Arena: grand circular Roman-medieval stone gladiator colosseum ring with fluttering crimson-and-gold tournament pennants | 2. Mercenary Camp: rugged fortified timber-palisade sword-guild training camp with weapon racks, canvas tents, and practice dummies | 3. Marletto Tower: stout circular crenellated grey-stone defensive bastion watchtower reinforced with iron bands and battle shield emblem | 4. Star Axis: mystical floating bronze-and-sapphire astronomical armillary sphere monument hovering above a carved stone plinth\nRow 2 (left to right): 1. Garden of Revelation: tranquil sunlit hedged elven stone gazebo pavilion housing a glowing golden wisdom fountain and roses | 2. Observation Tower: soaring tall white-and-redwood watchtower lighthouse spire crowned with a gleaming brass spyglass dome | 3. Coastal Lighthouse: tall striped white-and-gold stone coastal maritime lighthouse tower beaming warm golden light from lantern dome | 4. Campfire: crackling orange-amber wilderness stone-ring campfire with iron cooking pot, split firewood logs, and warm glowing embers\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_5",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "bank_griffin_conservatory",
+        "bank_crypt",
+        "bank_naga_bank",
+        "bank_dwarven_treasury",
+        "buoy",
+        "flotsam",
+        "sea_chest",
+        "signpost"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Griffin Conservatory: towering sunlit grey-stone cliffside fortress aviary roost crowned with golden griffin perches | 2. Crypt: ominous weathered dark-granite gothic graveyard tomb crypt with iron gates and pale green lantern glow | 3. Naga Bank: exotic emerald-stone and gilded-copper stepped temple vault guarded by coiled serpent statues | 4. Dwarven Treasury: fortified mountain-stone dwarven guild vault gatehouse framed by bronze dwarven shields and glowing furnace\nRow 2 (left to right): 1. Buoy: weathered striped red-and-white wooden harbor sea buoy bell floating with brass marine lantern | 2. Flotsam: floating bundle of shipwrecked timber planks, bound wooden barrel, and coiled hemp rope | 3. Sea Chest: barnacle-crusted sunken dark-oak pirate treasure chest spilling gold coins and pearls | 4. Signpost: quaint rustic carved medieval wooden directional crossroads signpost with hanging iron lantern\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_6",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "artifact_weapon",
+        "artifact_armor",
+        "artifact_tome",
+        "artifact_relic",
+        "mine_forest",
+        "mine_snow",
+        "mine_lava",
+        "dwelling_neutral"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Artifact Weapon Pickup: gleaming enchanted silver-and-gold greatsword planted upright in a mossy stone pedestal with faint blue aura | 2. Artifact Armor Pickup: polished steel-and-gold knightly breastplate and crested helm displayed on a wooden armor stand | 3. Artifact Tome Pickup: ornate leather-and-gold illuminated spellbook resting open atop a carved lectern radiating golden sparks | 4. Artifact Relic Pickup: radiant royal golden dragon-crown and jeweled scepter resting on a velvet-lined stone pedestal\nRow 2 (left to right): 1. Elven Forest Mine: sunlit carved white-stone and silverwood hillside mine tunnel braced with living timber arches and glowing gems | 2. Snow Alpine Mine: frost-covered stone mountain mine shaft with icicles hanging from timber beams and iron ore rail cart | 3. Volcanic Lava Mine: dark charred basalt forge mine entrance framed by bronze chains and glowing molten amber sulfur-gold vats | 4. Neutral Guard Camp: rugged roadside stony camp banner and wooden barricade post marking wandering monster territory\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_objects_7",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "tree_elven",
+        "tree_snow_pine",
+        "tree_charred",
+        "mountain_snow",
+        "mountain_volcanic",
+        "lava_crater",
+        "snow_crystal",
+        "reef"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nOversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).\nRow 1 (left to right): 1. Elven Golden-Emerald Oak Tree: majestic ancient broad-canopied golden-green woodland oak tree with thick silver-white bark trunk | 2. Snow-Laden Alpine Pine: tall cluster of frosted evergreen pine trees heavily blanketed in crisp white alpine snowdrifts | 3. Charred Volcanic Deadwood: gnarled blackened obsidian-bark twisted demon deadwood tree with glowing orange ember cracks | 4. Glacial Snow Mountain: dramatic jagged pale-blue and snow-capped alpine glacier mountain peak with crisp inked ridges\nRow 2 (left to right): 1. Volcanic Obsidian Crag: towering jagged black volcanic peak with a smoking summit caldera glowing with molten orange lava | 2. Molten Lava Crater: rugged ring of cracked black volcanic basalt rocks surrounding a bubbling glowing amber-orange magma crater | 3. Arcane Ice Crystal Spire: radiant cluster of sharp translucent sky-blue glacial ice crystal spires jutting upward | 4. Ocean Sea Reef: jagged dark slate coastal sea rock reef outcrop crested with stylized white splashing ocean foam\nCRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes."
+    },
+    {
+      "id": "v6_icons_buildings_specials",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "icon",
+      "aspectRatio": "1:1",
+      "outDir": "icons/buildings",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 4,
+      "size": 128,
+      "ids": [
+        "rampart_grail",
+        "tower_grail",
+        "inferno_grail",
+        "mystic_pond",
+        "fountain_of_fortune",
+        "treasury",
+        "artifact_merchants",
+        "library",
+        "wall_of_knowledge",
+        "lookout_tower",
+        "birthing_pools",
+        "brimstone_stormclouds",
+        "castle_gate",
+        "order_of_fire",
+        "cages",
+        null
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 4 rows uniform grid atlas (16 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nMedieval fantasy town Grail Monuments and Faction Special Building UI icons for Rampart, Tower, and Inferno in crisp hand-inked graphic-novel style. Each cell is a rich, self-contained square dark-fantasy game icon painted on a dark obsidian-slate vignette backdrop with dramatic rim lighting so it pops cleanly inside a small 48px-96px UI slot.\nRow 1 (left to right): 1. Spirit Guardian (Rampart Grail): luminous golden-emerald tree-spirit shrine weeping radiant light over an ancient white oak | 2. Skyship (Tower Grail): magnificent floating gilded white-and-sapphire flying arcane airship anchored above mountain clouds | 3. Deity of Fire (Inferno Grail): towering terrifying blazing molten-gold and obsidian horned fire-idol erupting volcanic flames | 4. Mystic Pond (Rampart): enchanting sunlit forest spring lagoon glowing with shimmering turquoise and gold magic sparkles\nRow 2 (left to right): 1. Fountain of Fortune (Rampart): whimsical gilded marble forest fountain topped with golden four-leaf clover showering lucky coins | 2. Treasury (Rampart): ornate elven gold-and-ivory banking vault overflowing with stacked minted gold coins and ledger scrolls | 3. Artifact Merchants (Tower): opulent domed sapphire-and-gold wizard bazaar displaying gleaming crowns, rings, and arcane swords | 4. Library (Tower): grand sunlit marble rotunda bookshelves soaring upward lined with illuminated ancient spell tomes\nRow 3 (left to right): 1. Wall of Knowledge (Tower): imposing runic white-marble inscribed monolith wall glowing with etched sapphire wisdom glyphs | 2. Lookout Tower (Tower): soaring frost-tipped sapphire spire observatory crowned with rotating brass telescope dome | 3. Birthing Pools (Inferno): steaming bubbling subterranean magma breeding vats framed by jagged bronze demonic arches | 4. Brimstone Stormclouds (Inferno): swirling dark-charcoal volcanic thunderhead billowing over glowing sulfur braziers\nRow 4 (left to right): 1. Castle Gate (Inferno): massive horned obsidian portal archway swirling with blazing molten amber teleportation fire | 2. Order of Fire (Inferno): sinister crimson-and-brass volcanic demon altar crowned by an eternal roaring flame chalice | 3. Cages (Inferno): grim forged black-iron spiked dungeon cages suspended over warm glowing volcanic cavern embers | 4. Decorative Golden-Emerald Arcane Compass Emblem\nKeep each icon subject large, bold, instantly recognizable at small sizes, dead-centered inside its square cell with rich atmospheric dark background. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO ornate outer frames, ZERO labels."
+    },
+    {
+      "id": "v6_icons_buildings_dwellings_1",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "icon",
+      "aspectRatio": "1:1",
+      "outDir": "icons/buildings",
+      "refs": [
+        "orrin"
+      ],
+      "cols": 4,
+      "rows": 4,
+      "size": 128,
+      "ids": [
+        "rampart_dwelling_1",
+        "rampart_dwelling_2",
+        "rampart_dwelling_3",
+        "rampart_dwelling_4",
+        "rampart_dwelling_5",
+        "rampart_dwelling_6",
+        "rampart_dwelling_7",
+        "tower_dwelling_1",
+        "tower_dwelling_2",
+        "tower_dwelling_3",
+        "tower_dwelling_4",
+        "tower_dwelling_5",
+        "tower_dwelling_6",
+        "tower_dwelling_7",
+        null,
+        null
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 4 rows uniform grid atlas (16 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFantasy RPG Rampart (1-7) & Tower (1-7) Creature Dwelling town building UI icons painted in crisp hand-inked graphic-novel style. Each cell is a rich, self-contained square dark-fantasy game icon painted on a dark obsidian-slate vignette backdrop with dramatic rim lighting so it pops cleanly inside a small 48px-96px UI slot.\nRow 1 (left to right): 1. Centaur Stables (Rampart T1): sunlit timber-and-stone woodland cavalry stables with crossed spears | 2. Dwarf Cottage (Rampart T2): cozy turf-roofed hillside stone dwarf cottage beside a glowing smithy chimney | 3. Homestead (Rampart T3): graceful wooden elven treehouse archery platform nestled in emerald forest boughs | 4. Enchanted Spring (Rampart T4): shimmering waterfall rock grotto misted with rainbow light for winged pegasi\nRow 2 (left to right): 1. Dendroid Arches (Rampart T5): living archway woven from colossal ancient mossy oak trunks glowing warmly | 2. Unicorn Glade (Rampart T6): radiant sunlit silverwood sanctuary clearing ringed by blooming white forest flowers | 3. Dragon Cliffs (Rampart T7): soaring craggy emerald cliff cavern nest gilded with sunlight and golden scale gleam | 4. Workshop (Tower T1): bustling snow-dusted alpine stone-and-brass gremlin mechanical forge with steam vents\nRow 3 (left to right): 1. Parapet (Tower T2): high frosty white-marble fortress tower battlement perched with dark stone gargoyles | 2. Golem Factory (Tower T3): towering arcane stone foundry housing glowing rune-carved golem anvil frames | 3. Mage Tower (Tower T4): tall elegant white-and-sapphire spire academy glowing with cyan arcane library windows | 4. Altar of Wishes (Tower T5): ornate floating golden-and-cobalt genie oil-lamp shrine suspended over cloud mist\nRow 4 (left to right): 1. Golden Pavilion (Tower T6): opulent domed gold-and-emerald alpine temple sanctuary guarded by twin blade pillars | 2. Cloud Temple (Tower T7): colossal storm-crowned white-marble temple mount crackling with brilliant sapphire Titan lightning | 3. Decorative Rampart Oak Leaf Shield Emblem | 4. Decorative Tower Sapphire Star Emblem\nKeep each icon subject large, bold, instantly recognizable at small sizes, dead-centered inside its square cell with rich atmospheric dark background. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO ornate outer frames, ZERO labels."
+    },
+    {
+      "id": "v6_icons_buildings_dwellings_2",
+      "defaultEnabled": true,
+      "optInOnly": false,
+      "stylePreset": "v6",
+      "kind": "icon",
+      "aspectRatio": "16:9",
+      "outDir": "icons/buildings",
+      "refs": [
+        "orrin",
+        "necro"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 128,
+      "ids": [
+        "inferno_dwelling_1",
+        "inferno_dwelling_2",
+        "inferno_dwelling_3",
+        "inferno_dwelling_4",
+        "inferno_dwelling_5",
+        "inferno_dwelling_6",
+        "inferno_dwelling_7",
+        null
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\nFantasy RPG Inferno (1-7) Creature Dwelling town building UI icons painted in crisp hand-inked graphic-novel style. Each cell is a rich, self-contained square dark-fantasy game icon painted on a dark obsidian-slate vignette backdrop with dramatic rim lighting so it pops cleanly inside a small 48px-96px UI slot.\nRow 1 (left to right): 1. Imp Crucible (Inferno T1): bubbling volcanic iron cauldron pit steaming with orange sulfur sparks | 2. Hall of Sins (Inferno T2): horned blackened-stone demon archery keep lit by roaring fire arrows | 3. Kennels (Inferno T3): spiked black-iron demonic hound cages chained beside glowing crimson embers | 4. Demon Gate (Inferno T4): looming horned obsidian cavern gate pulsing with warm molten amber heat\nRow 2 (left to right): 1. Hell Hole (Inferno T5): deep jagged abyssal volcanic shaft lined with bronze chains and roaring magma glare | 2. Fire Lake (Inferno T6): blazing incandescent golden-orange pool of liquid fire ringed by brass pillars | 3. Forsaken Palace (Inferno T7): colossal spiked obsidian demonic cathedral citadel crowned by fiery wings | 4. Decorative Inferno Horned Obsidian Shield Emblem\nKeep each icon subject large, bold, instantly recognizable at small sizes, dead-centered inside its square cell with rich atmospheric dark background. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO ornate outer frames, ZERO labels."
+    },
+    {
+      "id": "v7_terrains_fix",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "terrain",
+      "aspectRatio": "1:1",
+      "outDir": "terrain",
+      "refs": [
+        "terrain_grass",
+        "terrain_lava",
+        "terrain_dirt"
+      ],
+      "cols": 2,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "cursed",
+        "rock",
+        "road_cobble",
+        "road_dirt"
+      ],
+      "prompt": "A crisp 2x2 grid of 4 seamless top-down painterly dark-fantasy RPG terrain texture tiles separated by clean thin dark grid lines, matching the exact hand-painted brushwork, texture density, and natural desaturated lighting of the reference terrain tiles. Strictly ZERO text, ZERO labels, ZERO numbers, ZERO vignettes, ZERO borders or frames inside any tile edge.\n\nTop-left tile (cursed): seamless blighted cracked ash-slate earth with subtle weathered stone grit and faint misty muted-teal fissures, even edge-to-edge density with NO dark border or vignette.\n\nTop-right tile (rock): seamless dark highland granite cavern-rock slate floor with natural layered mineral facets, even edge-to-edge texture with NO green frame or border.\n\nBottom-left tile (road_cobble): seamless weathered medieval limestone flagstones and rounded cobbles nestled in compacted warm earthy mortar with faint dry moss flecks, irregular organic pattern (NO rigid brick grid).\n\nBottom-right tile (road_dirt): seamless warm compacted ochre-umber frontier dirt road texture with subtle fine pebbles and dusty brush variation (NO vertical stripes or mirroring)."
+    },
+    {
+      "id": "v7_objects_slice",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "hero_castle"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "observation_tower",
+        "artifact_weapon",
+        "artifact_armor",
+        "artifact_pickup",
+        "shrine_1",
+        "shrine_2",
+        "shrine_3",
+        "resource_crystal"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\n3/4 top-down isometric medieval dark-fantasy adventure map landmark & pickup sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.\nRow 1 (left to right): 1. Observation Watchtower: tall medieval carved-stone watchtower with overhanging timber lookout balcony, steep slate spire roof, fluttering blue pennant, and glowing warm iron signal brazier (clearly NOT a red-and-white striped coastal lighthouse) | 2. Enchanted Weapon Artifact: radiant steel-and-gold greatsword plunged upright into a clean carved octagonal stone pedestal with subtle cyan runes and NO green grass skirt underneath | 3. Knight Armor Artifact: gleaming fluted steel-and-gold plate cuirass, pauldrons, and plumed greathelm mounted on an oak stand atop a matching clean carved octagonal stone pedestal with NO grass skirt | 4. Relic Trinket Pickup: ornate jeweled dagger, sapphire medallion, and ruby signet ring resting on a royal purple velvet cushion atop a matching clean carved octagonal stone pedestal with NO grass skirt\nRow 2 (left to right): 1. Shrine of Level 1 Magic: ancient rune-carved grey-granite standing monolith glowing softly with etched cyan arcane glyphs on a small octagonal stone base | 2. Shrine of Level 2 Magic: carved granite twin-pillar arcane archway pulsing gently with emerald-green floating rune energy on a clean octagonal stone base | 3. Shrine of Level 3 Magic: gilded marble tri-column sanctuary temple housing a hovering faceted sapphire crystal radiating soft blue light on an octagonal stone base | 4. Ruby Crystal Resource Pile: vibrant cluster of sharp translucent crimson-ruby magic crystal spires growing out of dark slate rock (solid faceted bases with NO white cutout holes)\nEach sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO drop shadows, and ZERO text."
+    },
+    {
+      "id": "v8_world_scenery_1",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "hero_castle"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "prop_ruins_arch",
+        "prop_standing_stones",
+        "prop_boulder_mossy",
+        "prop_bridge_stone_h",
+        "prop_bridge_stone_v",
+        "prop_cavern_fungi",
+        "prop_cavern_stalagmite",
+        "prop_bone_cairn"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\n3/4 top-down isometric medieval dark-fantasy adventure map scenery & bridge sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.\nRow 1 (left to right): 1. Ancient Ruined Archway: moss-draped crumbling medieval limestone archway and broken fluted stone pillar with small ivy vines, weathered stonework | 2. Rune Standing Stones: trio of weathered grey granite standing stones arranged in a compact cluster etched with faint glowing turquoise Celtic runes | 3. Mossy Highland Boulders: compact cluster of weathered dark-grey granite boulders and jagged rock outcrops dusted with subtle olive moss | 4. Horizontal Stone Bridge (distinct arched bridge structure, NOT rocks): straight horizontal medieval limestone arched river bridge running left-to-right with low stone parapets, cobbled deck, and central rounded arch opening\nRow 2 (left to right): 1. Vertical Stone Bridge (distinct arched bridge structure, NOT rocks): straight vertical medieval limestone arched river bridge running top-to-bottom seen almost overhead with low stone parapets and cobbled deck | 2. Bioluminescent Cavern Fungi: compact cluster of giant subterranean glowing teal-and-violet capped mushrooms rising from dark slate rock | 3. Crystal Cavern Stalagmites: jagged cluster of subterranean dark limestone stalagmite spires threaded with glowing warm amber crystal veins | 4. Grim Bone Cairn: weathered dark-fantasy stone cairn mound adorned with ancient rusted shields, bent spear shafts, and bleached skulls\nEach sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO water puddles, ZERO drop shadows, and ZERO text."
+    },
+    {
+      "id": "v8_world_scenery_2",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "hero_castle"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "prop_bridge_wood_h",
+        "prop_bridge_wood_v",
+        "prop_flora_meadow",
+        "prop_flora_swamp",
+        "prop_flora_snow",
+        "prop_flora_lava",
+        "prop_flora_sand",
+        "prop_roadside_shrine"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\n3/4 top-down isometric medieval dark-fantasy adventure map ground flora, rustic bridges, and wayside marker sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.\nRow 1 (left to right): 1. Horizontal Wooden Bridge: rustic straight horizontal medieval timber plank-and-rope river bridge spanning cleanly left-to-right with weathered wooden posts and side rails | 2. Vertical Wooden Bridge: rustic straight vertical medieval timber plank-and-rope river bridge spanning cleanly top-to-bottom with weathered wooden posts and side rails | 3. Meadow Woodland Flora: low lush painterly cluster of woodland ferns, mossy leaves, and golden-white wildflowers with clean dark-ink contour | 4. Swamp Cattail Reeds: compact tangled marsh clump of tall cattail reeds, gnarled mossy cypress roots, and small pale lily pads\nRow 2 (left to right): 1. Alpine Snow Scrub: compact snow-dusted evergreen juniper scrub bush beside a small frosted pale-blue icicle rock tuft | 2. Volcanic Magma Vent: low cracked blackened obsidian volcanic vent rock glowing softly inside with molten amber-orange fissures | 3. Desert Oasis Scrub: sunlit arid desert palm-fern tuft nestled beside weathered ochre sandstone rocks and a cracked terracotta amphora | 4. Wayside Lantern Marker: small weathered medieval wooden roadside lantern post glowing warmly beside a carved mossy stone milestone marker\nEach sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text."
+    },
+    {
+      "id": "v9_story_scenery_1",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "hero_castle"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "prop_waterfall_cliff",
+        "prop_ice_arch",
+        "prop_snow_ruins",
+        "prop_scenic_pond",
+        "prop_fallen_log",
+        "prop_ancient_statue",
+        "prop_ruined_wall",
+        "prop_desert_mesa"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\n3/4 top-down isometric medieval dark-fantasy adventure map pure-storytelling landmarks matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.\nRow 1 (left to right): 1. Waterfall Cliff: dramatic craggy alpine granite and mossy mountain cliff face with a sparkling turquoise-white waterfall cascading down into frothy mist spray at its base | 2. Glacial Ice Arch: sculpted translucent glacial sapphire-blue natural ice archway flanked by small frost-covered crystal obelisks and snow tufts | 3. Snow-Covered Ruins: frost-encrusted ancient white-marble watchtower ruin and broken arched colonnade draped in sharp icicles and sculpted snowdrifts | 4. Scenic Woodland Pond: enchanting compact woodland fairy spring pond ringed with mossy boulders, green cattail reeds, floating water lilies, and shimmering clear azure water (irregular organic shoreline silhouette, NOT a square tile)\nRow 2 (left to right): 1. Fallen Mossy Log: massive ancient moss-and-fern-covered fallen giant oak trunk sprouting layered shelf mushrooms and tiny golden wildflowers | 2. Ancient Knight Statue: weathered moss-draped limestone statue of an ancient winged knight resting a greatsword on a carved medieval stone pedestal | 3. Ruined Castle Wall: crumbling ivy-draped medieval stone curtain wall section ending in a broken crenellated round watch-turret corner | 4. Desert Sandstone Mesa: sun-baked sculpted ochre-and-terracotta sandstone desert rock arch framed cleanly by two graceful arid oasis palm trees\nEach sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text."
+    },
+    {
+      "id": "v9_story_scenery_2",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "v6",
+      "kind": "sprite",
+      "aspectRatio": "16:9",
+      "outDir": "objects",
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "hero_castle"
+      ],
+      "cols": 4,
+      "rows": 2,
+      "size": 256,
+      "ids": [
+        "prop_flowers_bed",
+        "prop_hedge_shrub",
+        "prop_snow_drift",
+        "prop_crystal_outcrop",
+        "prop_ancient_stones",
+        "prop_dead_stump",
+        "prop_battle_relic",
+        "prop_pine_sapling"
+      ],
+      "prompt": "Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.\nCreate an exact 4 columns by 2 rows uniform grid atlas (8 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).\n3/4 top-down isometric medieval dark-fantasy adventure map passable ground storytelling micro-props matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.\nRow 1 (left to right): 1. Wildflower Meadow Bed: vibrant low painterly cluster of purple, golden-yellow, and crimson meadow wildflowers nestled in lush green leaves | 2. Woodland Hedge Shrub: compact lush green woodland fern and wild berry bramble thicket dotted with delicate white blossoms | 3. Alpine Snow Drift: sculpted wind-carved pale-blue-and-white alpine snowdrift ridge with sparkling frost crystals, frosted pebbles, and small snow-dusted pine twigs | 4. Crystal Outcrop: low shimmering cluster of natural frost-cyan and pale-sapphire arcane crystal shards jutting from frosty dark-slate pebbles\nRow 2 (left to right): 1. Ancient Carved Stones: weathered low cluster of sunken carved limestone flagstones and mossy rune pebbles peeking naturally from earth | 2. Deadwood Tree Stump: gnarled weathered old mossy hollow tree stump with twisting surface roots, tiny orange toadstools, and fallen autumn leaves | 3. Forgotten Battle Relic: half-buried weathered ancient knight shield, cracked steel helm, and tilted tattered crimson-and-gold war pennant | 4. Alpine Pine Saplings: compact cluster of two young snow-flecked evergreen alpine pine saplings nestled beside tiny mossy rocks\nEach sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground plates, ZERO wide dirt mats, ZERO drop shadows, and ZERO text."
+    },
+    {
+      "id": "hd_v10_terrain_slice",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "hd_dark_fantasy",
+      "recommendedImageSize": "2K",
+      "stageDir": "public/assets/_qa/staging_v10/terrain",
+      "kind": "terrain",
+      "aspectRatio": "1:1",
+      "cols": 2,
+      "rows": 2,
+      "size": 512,
+      "outDir": "terrain",
+      "ids": [
+        "grass",
+        "dirt",
+        "rock",
+        "cursed"
+      ],
+      "refs": [
+        "terrain_grass",
+        "terrain_sand",
+        "terrain_lava",
+        "terrain_snow"
+      ],
+      "prompt": "Modern HD dark-fantasy painterly 3D-feel illustration with dramatic chiaroscuro, warm directional key light from the upper-left, cool slate-blue rim lighting, and rich weathered physical materials (hammered iron, cracked stone, worn leather, tarnished bronze, coarse bone, damp moss). Strictly ZERO cartoonish black cel outlines, ZERO smiling or toy-like proportions, ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders, ZERO frames, and ZERO grass/ground skirts on isolated sprites.\n\nCreate an exact 2x2 grid of 4 seamless top-down HD dark-fantasy RPG terrain texture tiles filling the entire image edge-to-edge, separated only by a razor-thin 2px dark divider line. Match cohesive moody lighting, micro-surface grit, and natural desaturated palette depth. Strictly ZERO vignettes, ZERO dark borders inside tile edges, ZERO text, ZERO labels, ZERO numbers.\n\nTop-left tile (grass): rich weathered temperate highland meadow turf with fine matted grass blades, subtle clover and damp mossy shadow pockets, even edge-to-edge density.\n\nTop-right tile (dirt): compacted frontier ochre-umber earth with scattered fine pebbles, dry roots, and subtle damp wheel-rut micro-texture, even edge-to-edge density.\n\nBottom-left tile (rock): fractured dark highland granite and slate cavern rock floor with layered mineral facets, dusty grit, and subtle cool crevices, even edge-to-edge density.\n\nBottom-right tile (cursed): blighted cracked ash-slate wasteland earth veined with faint desiccated moss and muted smoky fissures, even edge-to-edge density."
+    },
+    {
+      "id": "hd_v10_map_props_slice",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "hd_dark_fantasy",
+      "recommendedImageSize": "2K",
+      "stageDir": "public/assets/_qa/staging_v10/objects",
+      "kind": "sprite",
+      "aspectRatio": "1:1",
+      "cols": 2,
+      "rows": 2,
+      "size": 512,
+      "outDir": "objects",
+      "ids": [
+        "mine_gold",
+        "mine_ore",
+        "bank_crypt",
+        "marletto_tower"
+      ],
+      "refs": [
+        "town_castle",
+        "fountain_of_youth",
+        "garrison"
+      ],
+      "prompt": "Modern HD dark-fantasy painterly 3D-feel illustration with dramatic chiaroscuro, warm directional key light from the upper-left, cool slate-blue rim lighting, and rich weathered physical materials (hammered iron, cracked stone, worn leather, tarnished bronze, coarse bone, damp moss). Strictly ZERO cartoonish black cel outlines, ZERO smiling or toy-like proportions, ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders, ZERO frames, and ZERO grass/ground skirts on isolated sprites.\n\nCreate an exact 2 columns by 2 rows uniform grid atlas (4 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px dark line or flush alignment).\n\n3/4 top-down isometric dark-fantasy strategy adventure map landmarks (Heroes of Might and Magic III scale), rendered with rich painterly 3D volume, weathered stonework, heavy forged iron, warm upper-left key light, and cool slate-blue shadows. Do NOT modify or imitate cartoonish cel outlines.\n\nRow 1 (left to right): 1. Gold Mine: timber-braced rugged granite mountainside mine entrance with ore cart tracks, glinting raw gold veins, weathered lantern, and stacked bullion crates | 2. Ore Mine: heavy dark-slate quarry shaft framed by iron-bound oak beams, winch pulley, and piled iron-ore boulders.\n\nRow 2 (left to right): 1. Crypt: ominous gothic weathered-granite mausoleum tomb with rusted wrought-iron gate, cracked mossy roof, and dim emerald-teal brazier glow | 2. Marletto Tower: stout circular crenellated stone bastion watchtower with iron-strapped oak door, stone murder-holes, and battered bronze shield crest.\n\nCRITICAL CHROMA-KEY REQUIREMENT: Draw each landmark completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell with generous empty #FF00FF margin on all four sides. ZERO grass skirts, ZERO flat ground plates, ZERO cast ground shadows, ZERO fog bleeding onto magenta, ZERO text, ZERO numbers, ZERO pink/magenta hues on the structures."
+    },
+    {
+      "id": "hd_v10_combat_creatures_slice",
+      "defaultEnabled": false,
+      "optInOnly": true,
+      "stylePreset": "hd_dark_fantasy",
+      "recommendedImageSize": "2K",
+      "stageDir": "public/assets/_qa/staging_v10/sprites/creatures",
+      "kind": "sprite",
+      "aspectRatio": "1:1",
+      "cols": 2,
+      "rows": 2,
+      "size": 512,
+      "outDir": "sprites/creatures",
+      "ids": [
+        "skeleton",
+        "zombie",
+        "wight",
+        "vampire"
+      ],
+      "refs": [
+        "hero_necropolis",
+        "creature_skeleton",
+        "creature_vampire_lord",
+        "creature_lich"
+      ],
+      "prompt": "Modern HD dark-fantasy painterly 3D-feel illustration with dramatic chiaroscuro, warm directional key light from the upper-left, cool slate-blue rim lighting, and rich weathered physical materials (hammered iron, cracked stone, worn leather, tarnished bronze, coarse bone, damp moss). Strictly ZERO cartoonish black cel outlines, ZERO smiling or toy-like proportions, ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders, ZERO frames, and ZERO grass/ground skirts on isolated sprites.\n\nCreate an exact 2 columns by 2 rows uniform grid atlas (4 equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px dark line or flush alignment).\n\nFull-body mature dark-fantasy tactical combat creature sprites (Necropolis undead vertical slice) in dramatic dynamic 3/4 side combat stance ALL FACING RIGHT. Realistic anatomical proportions, grim atmospheric weight, warm upper-left key light and cool icy-slate rim light.\n\nRow 1 (left to right): 1. Skeleton: grim weathered ivory-bone undead warrior lunging with rusted notched iron scimitar and cracked wooden kite shield | 2. Zombie: hunched decayed grave-rotten corpse soldier dragging a heavy battered iron cleaver in tattered dark burial shroud.\n\nRow 2 (left to right): 1. Wight: gaunt hooded spectral wraith-knight wrapped in tattered soot-grey grave cloth with cold hollow eye-glow and tarnished broadsword | 2. Vampire: tall aristocratic pale-skinned vampire noble in sweeping obsidian-and-crimson velvet cloak, tarnished silver cuirass, gripping a curved dark blade.\n\nCRITICAL CHROMA-KEY REQUIREMENT: Draw every creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell with generous empty #FF00FF margin around head, feet, cloaks, and weapons. ZERO ground shadows, ZERO floor tiles, ZERO magenta-tinted mist/smoke, ZERO text, ZERO numbers, and STRICTLY NO pink or hot-magenta hues on the creatures (use crimson-burgundy, oxidized bronze, bone ivory, soot grey, or cold cyan-slate instead)."
+    }
+  ]
+}

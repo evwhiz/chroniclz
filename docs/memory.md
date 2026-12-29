@@ -1,18 +1,18 @@
 # Chroniclz Working Memory
 
 > Read this file FIRST in any Chroniclz task (≈2 min, saves re-exploring ~80k LOC). Update it at the end of every task per the **Memory Protocol** in `AGENTS.md`. Keep it under **~200 lines**; prune stale items instead of appending forever.
-> Source: distilled from git history (58 commits), PRs #1–#11, `AGENTS.md`, `docs/art-direction.md`, `.agents/skills/*`, and scripts. Original chat prompts are not stored in the repo, so user preferences below are **inferred from evidence** (commit/PR refs given). Mark new entries `[fact]` (verified) or `[inferred]`.
+> Source: distilled from git history (58+ commits), PRs #1–#12, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, `.agents/skills/*`, and scripts. Mark new entries `[fact]` (verified) or `[inferred]`.
 
 ## 1. Project Snapshot [fact]
-- HoMM III-style, hand-inked HD dark-fantasy turn-based strategy. React 19 + PixiJS 8 + TS (strict) + Vite 6 + Vitest 4. Deps are tiny (`lucide-react`, `pixi.js`, `react`); **zero-new-dependencies** is a pattern (P2P multiplayer in #2 hand-implements PeerJS-protocol WebSocket signaling + WebRTC in `src/net/peerClient.ts`; no `peerjs` package). Don't add npm deps without asking.
+- HoMM III-style, HD dark-fantasy painterly turn-based strategy. React 19 + PixiJS 8 + TS (strict) + Vite 6 + Vitest 4. Deps are tiny (`lucide-react`, `pixi.js`, `react`); **zero-new-dependencies** is a pattern (P2P multiplayer in #2 hand-implements PeerJS-protocol WebSocket signaling + WebRTC in `src/net/peerClient.ts`). Don't add npm deps without asking.
 - ~82k LOC. Biggest files (read with ranges, never whole): `renderer/spriteFactory.ts` 5.8k, `engine/combatEngine.ts` 3.9k, `ui/TownModal.tsx` 2.8k, `map/mapHelpers.ts` 2.7k, `ui/StartScreen.tsx` 2.6k, `renderer/CombatCanvas.ts` 2.6k, `engine/adventureActions.ts` 2.6k, `renderer/AdventureCanvas.ts` 2.5k, `ui/GameModals.tsx` 2.3k, `map/rmg.ts` 2.0k, `ui/AdventureHud.tsx` 1.9k, `renderer/TownCanvas.ts` 1.9k, `core/types.ts` 1.7k.
 - Layers: `core/ data/ map/ engine/ audio/ factionBuilder/` are headless & Node-safe (except guarded storage/canvas calls in `aiClient.ts`). `renderer/` = Pixi. `ui/` + `App.tsx` = React. `net/` = P2P multiplayer (host-authoritative). Rules never go in React/Pixi.
 - Determinism: `SeededRng` (Mulberry32), never `Math.random()` in sim/map/AI/combat.
 - Tests: 19 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
-- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, 100% procedural Canvas2D adventure map art in `src/renderer/adventureArt/`, biome scenery cohesion), 12 (AI-guided Custom Faction Builder & Showcase Room in `src/factionBuilder/`, `src/data/customFactionRegistry.ts`, `src/ui/FactionBuilderModal.tsx`, portable `.chroniclz-faction.json` bundles). Tags `v0.x.0-alpha`.
+- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, procedural Canvas2D adventure map art in `src/renderer/adventureArt/` — now being rolled back for static layers to restore HD PNGs), 12 (AI-guided Custom Faction Builder & Showcase Room in `src/factionBuilder/`, `src/data/customFactionRegistry.ts`, `src/ui/FactionBuilderModal.tsx`, portable `.chroniclz-faction.json` bundles). Tags `v0.x.0-alpha`.
 
 ## 2. Workflow Rules (verified from AGENTS.md + CI) [fact]
-- **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11 — each lists Highlights/Commits/Verification with CI run IDs).
+- **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11,#12 — each lists Highlights/Commits/Verification with CI run IDs).
 - **Gotcha:** a fresh clone has only `origin/main` locally. `git fetch origin +refs/heads/dev:refs/remotes/origin/dev && git checkout -b dev origin/dev`. After a release merge, `main` is ahead of `dev` by a merge commit → `git merge --ff-only origin/main` before work.
 - **Gate:** `npm run typecheck && npm test && npm run build`. Prod build = `tsc --noEmit && vite build`.
 - **Monitor CI** with `gh run list --branch dev -L 3` / `gh run watch <id> --exit-status`; report the run ID & URL when done.
@@ -28,48 +28,53 @@
 | Hidden state in manual `stepHero` tests | `b097ae4` | Clear `garrisonedTownId` etc. before manual stepping in fixtures. |
 | Building prerequisite in tests (tavern prebuilt, need `town_hall`) | `fb4264d` | Check prebuilt buildings before assuming. |
 | Asset filename ≠ artwork after generation | `a318480`, #2 (dwelling/hero sprite shifts) | View the PNG after processing; verify names vs content; fix by swapping files, then `--manifest-only`. |
-| Procedural/code-generated art quality bar | `f68483d`→`f4a9164`, Iter 11 | Iter 11 moved **adventure map art** to 100% procedural Canvas2D (`src/renderer/adventureArt/`), keeping `public/assets/` PNGs & `assetManifest.ts` intact for combat/portraits/icons/modals. Never regress to flat geometric shapes — always match hand-inked style anchors. |
-| Widened `FactionId`/`CreatureId`/`SpellId`/`BuildingId` (`Core* \| Custom*`) | Iter 12 | Never index `FACTION_META[f]` directly outside `constants.ts`/`customFactionRegistry.ts` — use `getFactionMeta(f)` & `isCoreFaction(f)`. Use `Record<CoreFactionId, …>` for core-only maps (e.g. `adventureArt/objectsArt.ts`). |
+| Iter 11 procedural art & Iter 12 cartoon SVG regressions | `68249b7`, `681b650` | Do **not** replace static HD PNGs with Canvas2D shapes or flat SVGs (`proceduralArt.ts`). Restore the 10 static `AdventureCanvas.ts` layers to HD PNGs (keep only dynamic shimmer/shoreline/fog/shadows/particles/flags). Stop `ensureCompleteFactionAssets` (`validator.ts:724`) from auto-filling flat SVGs; fall back to `visualTemplate` HD art. |
+| Outdated Gemini client in `src/factionBuilder/aiClient.ts` | Iter 12 audit | `aiClient.ts` uses wrong default models (`gemini-3.5-flash-lite` / `gemini-3.1-flash-lite-image`) and `/v1beta/interactions` (no anchors, no chroma-key, 1-by-1 calls). Align to `v1beta/models/{model}:generateContent` + JPEG anchors + batched sheets (`scripts/generate-assets-v6.mjs`). |
+| Missing toroidal crossfade (was claimed in docs) | Pipeline audit | `process-assets-v6.py` previously fell through `kind: "terrain"` to `opaque_crop_and_resize`. Now fixed via pure-Pillow `ImageChops.offset` + cosine blend (`--blend-ratio=0.18`). |
+| Widened `FactionId`/`CreatureId`/`SpellId`/`BuildingId` (`Core* \| Custom*`) | Iter 12 | Never index `FACTION_META[f]` directly outside `constants.ts`/`customFactionRegistry.ts` — use `getFactionMeta(f)` & `isCoreFaction(f)`. Use `Record<CoreFactionId, …>` for core-only maps. |
 | Offline VM without `node_modules` | Iter 11–12 | Check `test -d node_modules` once (never retry `npm ci` offline); run `bun test $(ls src/__tests__/*.test.ts \| grep -v -E "iteration10HudRedesign\|mobileUxAndFixes")` + Python unused-import/`FACTION_META[`/`Record<FactionId` audit, then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. |
 | Headless Chrome QA crashes / deadlocks | Iter 11 | Run static import & arity check before Chrome; spawn Chrome async (never `execFileSync` inside an HTTP server); filter `dbus/` stderr so JS `CONSOLE` errors surface immediately. |
 
 ## 4. User Preferences & Working Style [inferred, evidence-backed]
 - **Wants large, cohesive "iteration" drops** (multi-feature commits, e.g. `7a26f40`, `8954827`, `cf43c08`) with tests added in the same change, then a PR summary with highlights + verification. Don't ship half-features.
-- **Quality bar = visual cohesion & storybook feel** (organic roads/coasts, no lone obstacles, no clouds/rain haze over towns, tonal depth). Iterate on feel, verify in browser, not only in tests (`38960ec`, `8d00688`, `84979e1`).
+- **Quality bar = HD dark-fantasy painterly cohesion** (modern 3D-feel chiaroscuro matching `mephala.png`/`coronius.png`/`orrin.png`, organic roads/coasts, no lone obstacles, no clouds/rain haze over towns, zero cartoon SVGs). Iterate on feel, verify in browser (`38960ec`, `8d00688`, `84979e1`).
 - **Mobile-first reality:** plays on Pixel 11 Pro Fold in Chrome (landscape-first, touch, long-press inspect, pinch zoom, Android audio unlock, no pops/crackle). Any UI/audio change must consider touch + perf presets (High/Balanced/Performance).
-- **Cost/quota-conscious on art:** batch generation (4-up/8-up sheets) with own `GEMINI_API_KEY`; opt-in `v7_*` slices; 1 sheet → before/after composite → **user approval** before overwriting live art. Additive by default (`v8`/`v9` props added without touching existing).
+- **Cost/quota-conscious on art:** follow `docs/hd-asset-workflow.md` (Tier 0 restore 586 PNGs → Tier 1 zero-credit QA/cache → Tier 2 single `2K` `2×2` staged slice → **user approval** before promoting to `public/assets/`).
 - **Release gate (user rule, 2026-12-28) [fact]:** code → test → push `dev` → CI green → hand off dev URL for the user's testing → **wait for explicit approval** → only then PR `dev → main` and prod deploy. Never promote on your own. Auto-push to `dev` is fine; watch CI to green and report.
-- **Concise, evidence-based reports:** PR bodies cite commit SHAs, CI run IDs, test names, counts (e.g. "0 unreachable objects", "mapObjects: 136").
+- **Concise, evidence-based reports:** PR bodies cite commit SHAs, CI run IDs, test names, counts (e.g. "0 unreachable objects", "586 PNGs, 0 missing").
 - **Zero-404 / zero-console-error** is an explicit acceptance criterion for UI/asset work.
-- Documentation of decisions lives in repo (`docs/art-direction.md`, skills, PR bodies) — put new durable rules there/here, not just in chat.
+- Documentation of decisions lives in repo (`docs/hd-asset-workflow.md`, `docs/art-direction.md`, skills, PR bodies) — put new durable rules there/here, not just in chat.
 
 ## 5. Asset & Art Memory [fact]
-- Immutable style anchors: `town_castle.png`, `fountain_of_youth.png`, `hero_castle.png`. 3/4 isometric, warm top-left light, cool slate-violet shadows, 256×256 RGBA anchored at y≈0.90, **no baked text/UI/grass skirts**. Chroma key `#FF00FF`.
-- Pipeline: `node scripts/generate-assets-v6.mjs --only=<sheet> [--force]` → `python3 scripts/process-assets-v6.py --only=<sheet>` (Linux uses Pillow fallback) → `--manifest-only`. **Never hand-edit `assetManifest.ts`** (681 lines, regenerated). Resolve art only through `spriteFactory.ts` getters.
-- Manifest counts: `mapObjects: 136`. v8 (16 props) + v9 (16 props) done. 136 files in `public/assets/objects`.
-- First-pass QA that worked: split dark/snow alpha check, 0 magenta fringe pixels, 0 stray grid lines.
-- Known flaky generation modes: duplicate sprites in a grid cell (regen the sheet once), stray raw grid line on margin (trim), fake lettering on shrines/obelisks, grass skirts on artifacts.
+- **Master playbook:** `docs/hd-asset-workflow.md`. Status & anchors: `docs/art-direction.md`.
+- **Immutable anchors:** `town_castle.png`, `fountain_of_youth.png`, `garrison.png`, `tavern.png`, `hero_castle.png`, `hero_necropolis.png`, `orrin.png`, `mephala.png`, `coronius.png`. Use **category-specific** anchors in `scripts/asset-sheets.json` (not `orrin.png` for everything). 3/4 isometric, warm top-left light, cool slate-violet shadows, anchored `y≈0.90`, chroma key `#FF00FF`, **no baked text/UI/grass skirts**.
+- **On-disk inventory (70 MB):** **586 PNGs**, `0` missing in `assetManifest.ts` (`132` path strings checked). `14` × `1536×864` RGB town/arena/bg PNGs = `29.8 MB` (42% of total; future WebP candidate). Mixed modes: `8` RGB undead in `creatures/`, `16` RGB in `portraits/`.
+- **Upgraded pipeline (credit-first):** single source of truth `scripts/asset-sheets.json`; lazy JPEG q80 `512px` anchor cache (`public/assets/_raw_v6/.ref_cache/`, cutting `9.13 MB` raw / `12.17 MB` b64 startup bloat by ~95%); SHA-256 prompt/ref/model cache (`.cache.json`); `--dry-run`, `--budget=<N>`, `--image-size=1K|2K|4K`, `--out-dir=<staging>`, `--cells=0,2`, `--size=512`, `--blend-ratio=0.18`; zero-credit QA + dark/snow contact sheets via `scripts/qa-assets.py`.
+- **Never hand-edit `assetManifest.ts`** (681 lines, regenerated via `--manifest-only`). Resolve art only through `spriteFactory.ts` getters. Preserve Iter 12 `isCustomFaction` / `custom_` PNG hooks when restoring HD adventure map art.
+- **Opt-in `hd_v10` slices:** `hd_v10_terrain_slice`, `hd_v10_map_props_slice`, `hd_v10_combat_creatures_slice` (`defaultEnabled: false`, `stylePreset: "hd_dark_fantasy"`).
+- **Known flaky generation modes:** duplicate sprites in a grid cell (regen/cherry-pick), stray raw grid line on margin (trim), fake lettering on shrines/obelisks, grass skirts on artifacts.
 
 ## 6. Token-Efficiency Playbook (do this by default)
 1. **Read order:** `docs/memory.md` → `AGENTS.md` → only the relevant `.agents/skills/<x>/SKILL.md` → targeted code. Skip `README.md` unless touching deploy/Pages/Drive CI.
-2. **Never `cat` big files.** Use `rg -n "symbol" src/` then `view_file` with line ranges. The 13 files listed in §1 are all >1.7k lines (plus `adventureArt/*.ts` now ~6.6k LOC total).
+2. **Never `cat` big files.** Use `rg -n "symbol" src/` then `view_file` with line ranges. The 13 files listed in §1 are all >1.7k lines (plus `adventureArt/*.ts` ~6.7k LOC total).
 3. **Tool outputs get truncated** around ~50 lines when many commands are chained: pipe long output to a file under the artifact `scratch/` dir, or use `| head -n`, `--jq`, `--stat`, `wc -l`. Re-running is costlier than scoping once.
 4. **Run targeted tests while iterating** (`npx vitest run src/__tests__/<suite>.test.ts`); run the full gate once before push.
 5. **Parallelize independent reads/commands** in one tool block; delegate broad exploration or visual QA to subagents (`research`, `browser`) so main context stays small.
-6. **Batch API/asset calls**; never 1-sprite-per-call.
-7. **Prototype 1 slice before bulk procedural code:** validate shared painterly helpers on 1 small style-anchor slice first; keep art modules compact & data-driven instead of multi-pass full-file rewrites (avoids quadratic context growth & compaction/quota burn).
-8. **Check `src/core/types.ts` once & batch edits:** avoid sequential single-hunk turns on the same file or guessing fixture field names (`players[0].heroIds[0]`, `RoadType: 'cobblestone'`, `NewGameConfig.rmgArchetype`, `AdventureObjectData.resourceType`/`portalChannel`, `visitedByHeroIds`).
+6. **Batch API/asset calls**; always `--dry-run` first; never 1-sprite-per-call.
+7. **Prototype 1 slice before bulk work:** stage 1 `2K` `2×2` sheet, run `scripts/qa-assets.py`, get user approval before promoting.
+8. **Check `src/core/types.ts` once & batch edits:** avoid sequential single-hunk turns on the same file or guessing fixture field names.
 9. **Don't re-ask answered questions:** branch = dev, deploy = push dev, model tiers, art approval gate are already decided. Ask only on genuinely new product decisions.
 10. **End-of-task:** update this file (only durable learnings), commit with the work.
 
 ## 7. Open Items / Watchlist
-- `origin/dev` and `main` diverge only by merge commits; no unreleased content as of `e7c5584`.
-- CI also writes a bounded summary to Google Drive (`chroniclz_cicd_run_summary.json`, ≤20 runs, ≤32 KB) via `scripts/update-drive-ci-log.mjs`; Drive secrets must exist in repo settings. Don't expand it.
-- `generate-assets.mjs` / `process-assets.py` are legacy (v1–v5); use the `-v6` scripts.
+- `origin/dev` (`be3269a`) vs `origin/main` (`2cfc7f9`, PR #12 merge commit): local `dev` fast-forwarded to `2cfc7f9`.
+- CI also writes a bounded summary to Google Drive (`chroniclz_cicd_run_summary.json`, ≤20 runs, ≤32 KB) via `scripts/update-drive-ci-log.mjs`. Don't expand it.
+- `generate-assets.mjs` / `process-assets.py` are legacy (v1–v5); use the `-v6` scripts + `scripts/asset-sheets.json`.
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-29: HD asset reset & workflow docs — added `docs/hd-asset-workflow.md`, updated `docs/art-direction.md` (fixed toroidal claim, `hd_v10` opt-in queue), synced `SKILL.md` with new CLI flags/`qa-assets.py`/`asset-sheets.json`; recorded 586-PNG baseline, Iter 11/12 regressions & `aiClient.ts` findings.
 - 2026-12-28: Iter 12 — added AI-guided Custom Faction Builder, Showcase Room, portable bundles, BYOK token/offline synth, widened IDs & `adventureArt` safety; recorded Bun offline & strict-TS audits.
-- 2026-12-28: Iter 11 — fixed diagonal movement/portals, added 100% procedural Canvas2D adventure art & scenery cohesion; recorded token-efficiency & offline/Chrome QA rules.
+- 2026-12-28: Iter 11 — fixed diagonal movement/portals, added procedural Canvas2D adventure art & scenery cohesion; recorded token-efficiency & offline/Chrome QA rules.
 - 2026-12-28: User set explicit release gate: dev for testing/approval, then main/prod (AGENTS.md Approval Gate).
 - 2026-12-28: Created memory system (`docs/memory.md` + AGENTS.md Memory Protocol). Surveyed repo; no code changes.
