@@ -8,8 +8,8 @@
 - ~82k LOC. Biggest files (read with ranges, never whole): `renderer/spriteFactory.ts` 5.8k, `engine/combatEngine.ts` 3.9k, `ui/TownModal.tsx` 2.8k, `map/mapHelpers.ts` 2.7k, `ui/StartScreen.tsx` 2.6k, `renderer/CombatCanvas.ts` 2.6k, `engine/adventureActions.ts` 2.6k, `renderer/AdventureCanvas.ts` 2.5k, `ui/GameModals.tsx` 2.3k, `map/rmg.ts` 2.0k, `ui/AdventureHud.tsx` 1.9k, `renderer/TownCanvas.ts` 1.9k, `core/types.ts` 1.7k.
 - Layers: `core/ data/ map/ engine/ audio/ factionBuilder/` are headless & Node-safe (except guarded storage/canvas calls in `aiClient.ts`). `renderer/` = Pixi. `ui/` + `App.tsx` = React. `net/` = P2P multiplayer (host-authoritative). Rules never go in React/Pixi.
 - Determinism: `SeededRng` (Mulberry32), never `Math.random()` in sim/map/AI/combat.
-- Tests: 19 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
-- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, procedural Canvas2D adventure map art in `src/renderer/adventureArt/` — now being rolled back for static layers to restore HD PNGs), 12 (AI-guided Custom Faction Builder & Showcase Room in `src/factionBuilder/`, `src/data/customFactionRegistry.ts`, `src/ui/FactionBuilderModal.tsx`, portable `.chroniclz-faction.json` bundles). Tags `v0.x.0-alpha`.
+- Tests: 20 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
+- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, procedural Canvas2D adventure map art in `src/renderer/adventureArt/` — kept as fallbacks while static layers restored HD PNGs), 12 (AI-guided Custom Faction Builder & Showcase Room in `src/factionBuilder/`, `src/data/customFactionRegistry.ts`, `src/ui/FactionBuilderModal.tsx`, portable `.chroniclz-faction.json` bundles), 13 (runtime terrain-element cohesion on top of HD PNGs: real-texture `mountain_bed`/`forest_bed`/`site_pad`/`seam_wrap` grounding layers, biome tints, soft SE shadows). Tags `v0.x.0-alpha`.
 
 ## 2. Workflow Rules (verified from AGENTS.md + CI) [fact]
 - **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11,#12 — each lists Highlights/Commits/Verification with CI run IDs).
@@ -53,6 +53,7 @@
 - **Native 2K model [fact]:** `gemini-3.1-flash-image-preview` returns native `2048×2048` (`1024×1024`/cell in `2×2`, ~3.5k–3.7k tokens/sheet), whereas `gemini-2.5-flash-image` returns `1024×1024`. Now preferred first in `generate-assets-v6.mjs` and `factionBuilder/types.ts`.
 - **Terrain flat-lighting rule [fact]:** Never use chiaroscuro prompts on tiling terrain sheets (creates dark `+` seam after toroidal shift); use uniform flat ambient daylight + `process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + `toroidal_seamless_tile(0.22)`.
 - **Never hand-edit `assetManifest.ts`** (681 lines, regenerated via `--manifest-only`). Resolve art only through `spriteFactory.ts` getters. Preserve Iter 12 `isCustomFaction` / `custom_` PNG hooks when restoring HD adventure map art.
+- **Runtime terrain-element cohesion [fact]:** Chroma-keyed HD PNG cutouts intentionally omit baked grass skirts; ground them at runtime via `groundBlendLayer` (`mountain_bed`, `forest_bed`, `ruins`), `objectGroundLayer` (`site_pad` below `roadLayer`), and foreground `seam_wrap` fringes (`zIndex + 0.5`, U-shaped flank wrap on buildings so doorways stay crisp), all composited from loaded HD terrain/road PNGs + soft SE directional shadows + subtle biome ambient tints. Never rely on centered dark oval drop shadows under mountains or buildings, and never destroy fallback bed/pad/wrap textures mid-frame.
 - **Opt-in `hd_v10` slices (PROMOTED):** all 12 native-2K `512×512` assets from `hd_v10_terrain_slice`, `hd_v10_map_props_slice`, and `hd_v10_combat_creatures_slice` (`defaultEnabled: false`, `stylePreset: "hd_dark_fantasy"`) are user-approved & promoted to live `public/assets/` (`skeleton.png`, `grass.png`, `dirt.png` are now upgraded 512px anchors; `_raw_v6/.ref_cache/` cleared).
 - **Known flaky generation modes:** duplicate sprites in a grid cell (regen/cherry-pick), stray raw grid line on margin (trim), fake lettering on shrines/obelisks, grass skirts on artifacts.
 
@@ -69,12 +70,13 @@
 10. **End-of-task:** update this file (only durable learnings), commit with the work.
 
 ## 7. Open Items / Watchlist
-- `origin/dev` (`be3269a`) vs `origin/main` (`2cfc7f9`, PR #12 merge commit): local `dev` fast-forwarded to `2cfc7f9`.
+- `origin/dev` (`5405860`) includes PR #12 + HD restoration + promoted `hd_v10` assets.
 - CI also writes a bounded summary to Google Drive (`chroniclz_cicd_run_summary.json`, ≤20 runs, ≤32 KB) via `scripts/update-drive-ci-log.mjs`. Don't expand it.
 - `generate-assets.mjs` / `process-assets.py` are legacy (v1–v5); use the `-v6` scripts + `scripts/asset-sheets.json`.
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-29: Iter 13 — layered real-terrain `mountain_bed`/`forest_bed`/`site_pad`/`seam_wrap` cohesion, biome tints & soft SE shadows onto restored HD PNG adventure map (`terrainArt.ts`, `spriteFactory.ts`, `AdventureCanvas.ts`) + custom-faction dwelling key fallback + tests.
 - 2026-12-29: HD v10 promotion — user-approved & promoted all 12 native-2K `512×512` assets (`sprites/creatures`, `objects`, `terrain`) into live `public/assets/`; cleared `_raw_v6/.ref_cache/`.
 - 2026-12-29: Tier 0–2 HD graphics reset — restored 586 HD PNGs in `AdventureCanvas.ts`, killed cartoon SVG auto-fill + migrated `aiClient.ts` to `:generateContent`/batched sheets, deployed GREEN on `dev` (run `52567060589`, commits `dd84fd3`, `59d9ba5`, `1cf020c`).
 - 2026-12-29: HD asset reset & workflow docs — added `docs/hd-asset-workflow.md`, updated `docs/art-direction.md` (fixed toroidal claim, `hd_v10` opt-in queue), synced `SKILL.md` with new CLI flags/`qa-assets.py`/`asset-sheets.json`; recorded 586-PNG baseline, Iter 11/12 regressions & `aiClient.ts` findings.

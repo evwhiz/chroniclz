@@ -3,6 +3,7 @@
 // =============================================================================
 
 import { BORDER_GUARD_HEX, getFactionMeta, isCoreFaction } from '../../core/constants';
+import { CREATURES } from '../../data/creatures';
 import type {
   AdventureObject,
   CoreFactionId,
@@ -14,12 +15,16 @@ import {
   createArtCanvas,
   drawContactShadow,
   drawCrossHatch,
+  drawEmbeddedFoundation,
   drawFoliageCluster,
+  drawForegroundGroundWrap,
   drawGroundApron,
   drawIsoBox,
   drawRockCrag,
+  drawRoofBiomeWeathering,
   drawRoundedRect,
   drawStoneMasonry,
+  drawTerrainBlendSkirt,
   fillAndInk,
   hashStr,
   litColor,
@@ -109,14 +114,15 @@ export function renderProceduralTown(
         glow: meta.accentHex,
       };
 
-  // Integrated biome-tinted stone courtyard apron
-  const apronW = 58 + tier * 11;
-  drawGroundApron(ctx, cx, baseY + 2, apronW, 20 + tier * 3, theme, seed, {
+  // Integrated biome-tinted cobbled plaza & directional southeast ambient shadow
+  const apronW = 64 + tier * 11;
+  drawGroundApron(ctx, cx, baseY + 2, apronW, 22 + tier * 3, theme, seed, {
+    yardStyle: 'stone_plaza',
     tufts: visualFaction !== 'inferno',
     pebbles: true,
     intensity: 0.88,
+    castShadow: true,
   });
-  drawContactShadow(ctx, cx, baseY + 1, apronW * 0.86, 17, 0.45);
 
   const drawTower = (
     tx: number,
@@ -211,6 +217,13 @@ export function renderProceduralTown(
       ctx.beginPath(); ctx.roundRect(tx - 2.4, wy, 4.8, 8.5, [2.4, 2.4, 0, 0]); ctx.fill(); ctx.stroke();
     }
 
+    drawRoofBiomeWeathering(
+      ctx,
+      [[tx, spireTopY]],
+      [[tx - tw * 0.58, ty - th - 5], [tx + tw * 0.58, ty - th - 5]],
+      theme,
+      seed + Math.round(tx * 3 + ty),
+    );
     // Finial mast + waving miniature pennant
     ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.3;
     ctx.beginPath(); ctx.moveTo(tx, spireTopY); ctx.lineTo(tx, spireTopY - 9); ctx.stroke();
@@ -241,13 +254,28 @@ export function renderProceduralTown(
   const wallHW = 42 + tier * 11;
   const wallH = 22 + tier * 4;
   const wy = baseY;
+  // Irregular embedded bedrock/bastion plinth course anchoring curtain walls into earth
+  drawEmbeddedFoundation(ctx, cx, wy + 2, wallHW * 2.1, 24 + tier * 4, 7, theme, mixHex(pal.wallDark, theme.ruinBase, 0.45), seed + 44, {
+    entrancePath: false,
+  });
   const wg = ctx.createLinearGradient(cx - wallHW, wy - wallH, cx + wallHW, wy);
   wg.addColorStop(0, mixHex(pal.wall, '#fff0cc', 0.18));
   wg.addColorStop(0.52, pal.wall);
-  wg.addColorStop(1, pal.wallDark);
-  polyPath(ctx, [[cx - wallHW - 4, wy - 4], [cx - wallHW, wy - wallH - 3], [cx + wallHW, wy - wallH - 3], [cx + wallHW + 4, wy - 4], [cx + wallHW, wy], [cx - wallHW, wy]]);
-  fillAndInk(ctx, wg, ink, 1.4);
+  wg.addColorStop(1, mixHex(pal.wallDark, theme.groundDark, 0.35));
+  const wallPts: Array<[number, number]> = [[cx - wallHW - 4, wy - 4], [cx - wallHW, wy - wallH - 3], [cx + wallHW, wy - wallH - 3], [cx + wallHW + 4, wy - 4], [cx + wallHW, wy + 1], [cx - wallHW, wy + 1]];
+  polyPath(ctx, wallPts);
+  ctx.fillStyle = wg;
+  ctx.fill();
   drawStoneMasonry(ctx, cx - wallHW, wy - wallH - 2, wallHW * 2, wallH + 1, pal.wall, ink, seed + 51, 6, 11);
+  // Ink ONLY side & top walls — NO flat horizontal bottom cutout stroke!
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.35;
+  ctx.beginPath();
+  ctx.moveTo(wallPts[0][0], wallPts[0][1]);
+  ctx.lineTo(wallPts[1][0], wallPts[1][1]);
+  ctx.lineTo(wallPts[2][0], wallPts[2][1]);
+  ctx.lineTo(wallPts[3][0], wallPts[3][1]);
+  ctx.stroke();
 
   // Vertical stone buttresses along curtain wall
   for (const bx of [-wallHW * 0.55, -18, 18, wallHW * 0.55]) {
@@ -269,9 +297,14 @@ export function renderProceduralTown(
     }
   }
 
-  // Vaulted gatehouse arch, portcullis & cobble causeway ramp
-  polyPath(ctx, [[cx - 12, wy], [cx + 12, wy], [cx + 18, wy + 8], [cx - 18, wy + 8]]);
-  fillAndInk(ctx, mixHex(pal.wallDark, theme.groundBase, 0.45), rgba(ink, 0.5), 0.9);
+  // Vaulted gatehouse arch, portcullis & feathered cobble causeway ramp
+  const cwGrad = ctx.createLinearGradient(cx, wy - 2, cx, wy + 12);
+  cwGrad.addColorStop(0, rgba(mixHex(pal.wallDark, theme.roadCobble, 0.55), 0.9));
+  cwGrad.addColorStop(0.6, rgba(mixHex(theme.roadDirt, theme.groundBase, 0.35), 0.58));
+  cwGrad.addColorStop(1, rgba(theme.groundBase, 0));
+  polyPath(ctx, [[cx - 13, wy - 1], [cx + 13, wy - 1], [cx + 22, wy + 12], [cx - 22, wy + 12]]);
+  ctx.fillStyle = cwGrad;
+  ctx.fill();
   ctx.beginPath(); ctx.roundRect(cx - 12, wy - wallH + 2, 24, wallH - 2, [12, 12, 0, 0]);
   fillAndInk(ctx, pal.gate, pal.accent, 1.45);
   ctx.strokeStyle = rgba('#b0b8c4', 0.55); ctx.lineWidth = 1.0;
@@ -304,6 +337,9 @@ export function renderProceduralTown(
     polyPath(ctx, [[cx, beamY - 12], [cx + 7, beamY + 8], [cx, beamY + 22], [cx - 7, beamY + 8]]);
     fillAndInk(ctx, '#ffffff', pal.accent, 1.5);
   }
+
+  // Foreground ground wrap overlapping the lower curtain wall & corner towers
+  drawForegroundGroundWrap(ctx, cx, wy + 2, wallHW * 2.28, theme, seed + 99, { density: 1.1 });
 
   applySubtleGrain(ctx, W, H, seed + 17, 0.038);
   return canvas;
@@ -347,14 +383,34 @@ export function renderProceduralMapObject(
       const rc = RESOURCE_COLORS[res] ?? RESOURCE_COLORS.gold;
 
       if (res === 'wood') {
-        drawGroundApron(ctx, cx, baseY - 2, 54, 16, theme, seed, { tufts: true, pebbles: true, intensity: 0.88 });
-        // Shingled timber sawmill cabin
-        drawIsoBox(ctx, cx - 6, baseY - 2, 42, 32, 30, '#8f6239', ink, 1.35);
+        drawGroundApron(ctx, cx, baseY, 56, 18, theme, seed, {
+          yardStyle: 'dirt_yard',
+          tufts: true,
+          pebbles: true,
+          intensity: 0.88,
+        });
+        drawEmbeddedFoundation(ctx, cx - 6, baseY + 1, 44, 34, 6, theme, theme.ruinBase, seed + 2, {
+          entrancePath: true,
+          stoopWidth: 12,
+        });
+        // Shingled timber sawmill cabin built on fieldstone foundation
+        drawIsoBox(ctx, cx - 6, baseY - 5, 42, 32, 30, '#8f6239', ink, 1.35, undefined, {
+          grounded: true,
+          biome: theme,
+          seed,
+        });
         // Sunlit left roof & shaded right roof slope
-        polyPath(ctx, [[cx - 40, baseY - 28], [cx - 6, baseY - 62], [cx - 2, baseY - 20]]);
+        polyPath(ctx, [[cx - 40, baseY - 31], [cx - 6, baseY - 65], [cx - 2, baseY - 23]]);
         fillAndInk(ctx, '#82522d', ink, 1.25);
-        polyPath(ctx, [[cx - 6, baseY - 62], [cx + 34, baseY - 34], [cx - 2, baseY - 20]]);
+        polyPath(ctx, [[cx - 6, baseY - 65], [cx + 34, baseY - 37], [cx - 2, baseY - 23]]);
         fillAndInk(ctx, '#4f3019', ink, 1.25);
+        drawRoofBiomeWeathering(
+          ctx,
+          [[cx - 6, baseY - 65]],
+          [[cx - 40, baseY - 31], [cx - 2, baseY - 23], [cx + 34, baseY - 37]],
+          theme,
+          seed + 4,
+        );
         // Dark doorway & warm glowing lantern window
         ctx.fillStyle = '#1c120d';
         ctx.fillRect(cx - 22, baseY - 22, 12, 18);
@@ -373,11 +429,27 @@ export function renderProceduralMapObject(
         ctx.beginPath(); ctx.arc(cx - 28, baseY - 12, 11, 0, Math.PI * 2);
         fillAndInk(ctx, metallicGrad(ctx, cx - 39, baseY - 23, cx - 17, baseY - 1, '#b8c2cc'), ink, 1.2);
         ctx.fillStyle = '#4a3525'; ctx.beginPath(); ctx.arc(cx - 28, baseY - 12, 3, 0, Math.PI * 2); ctx.fill();
+        drawForegroundGroundWrap(ctx, cx, baseY + 2, 92, theme, seed + 8, { density: 1.0 });
       } else {
-        drawGroundApron(ctx, cx, baseY - 2, 56, 17, theme, seed, { pebbles: true, tufts: true, intensity: 0.92 });
-        drawRockCrag(ctx, cx - 26, baseY - 2, 56, 66, theme, seed + 1, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
-        drawRockCrag(ctx, cx + 26, baseY - 2, 52, 60, theme, seed + 2, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
-        drawRockCrag(ctx, cx, baseY - 6, 82, 84, theme, seed + 3, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
+        drawGroundApron(ctx, cx, baseY, 58, 18, theme, seed, {
+          yardStyle: 'rock_apron',
+          pebbles: true,
+          tufts: true,
+          intensity: 0.9,
+          castShadow: false,
+        });
+        drawRockCrag(ctx, cx - 26, baseY - 1, 60, 66, theme, seed + 1, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
+        drawRockCrag(ctx, cx + 26, baseY - 1, 56, 60, theme, seed + 2, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
+        drawRockCrag(ctx, cx, baseY - 3, 86, 84, theme, seed + 3, { snowCap: biomeKey === 'snow', lavaGlow: biomeKey === 'lava' });
+        drawTerrainBlendSkirt(ctx, cx, baseY + 1, 114, 72, theme, seed + 5, { reachPct: 0.25, intensity: 0.88 });
+        // Tapered gravel/dirt cart track bed exiting mine mouth
+        const trGrad = ctx.createLinearGradient(cx, baseY - 8, cx, baseY + 14);
+        trGrad.addColorStop(0, rgba(mixHex(theme.roadDirt, theme.rockDark, 0.35), 0.78));
+        trGrad.addColorStop(0.6, rgba(mixHex(theme.roadDirt, theme.groundBase, 0.4), 0.46));
+        trGrad.addColorStop(1, rgba(theme.groundBase, 0));
+        polyPath(ctx, [[cx - 14, baseY - 8], [cx + 14, baseY - 8], [cx + 22, baseY + 14], [cx - 22, baseY + 14]]);
+        ctx.fillStyle = trGrad;
+        ctx.fill();
 
         // Timber-shored mine entrance cave
         polyPath(ctx, [[cx - 22, baseY - 2], [cx - 18, baseY - 40], [cx + 18, baseY - 40], [cx + 22, baseY - 2]]);
@@ -427,6 +499,7 @@ export function renderProceduralMapObject(
         // Hanging warm mine lantern
         ctx.fillStyle = '#ffe073';
         ctx.beginPath(); ctx.arc(cx - 16, baseY - 29, 3.2, 0, Math.PI * 2); ctx.fill();
+        drawForegroundGroundWrap(ctx, cx, baseY + 2, 108, theme, seed + 12, { density: 1.0 });
       }
       break;
     }
@@ -542,28 +615,207 @@ export function renderProceduralMapObject(
     }
 
     case 'dwelling': {
-      drawGroundApron(ctx, cx, baseY - 2, 48, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.85 });
+      const cDef = data.creatureId ? CREATURES[data.creatureId] : undefined;
+      const dTier = cDef?.tier ?? 2;
+      const ts = dTier >= 6 ? 1.12 : dTier >= 4 ? 1.04 : 0.96;
       const dMeta = getFactionMeta(faction);
       const dVf: CoreFactionId = isCoreFaction(faction) ? faction : (dMeta.visualTemplate ?? 'castle');
       const dBase =
         dVf === 'necropolis'
-          ? { wall: '#4e485c', roof: '#341e4d', accent: '#4fd1a5' }
+          ? { wall: '#554f63', roof: '#341e4d', accent: '#4fd1a5', foundation: '#3a3645', glow: '#58f0bc', trim: '#252130' }
           : dVf === 'inferno'
-            ? { wall: '#47302d', roof: '#8f251b', accent: '#ff7b24' }
+            ? { wall: '#4d3330', roof: '#8f251b', accent: '#ff7b24', foundation: '#322221', glow: '#ff9d3b', trim: '#1f1210' }
             : dVf === 'tower'
-              ? { wall: '#d7e2ec', roof: '#216ca3', accent: '#7cd4f5' }
+              ? { wall: '#dbe5ee', roof: '#216ca3', accent: '#7cd4f5', foundation: '#8ea0b3', glow: '#a3ebff', trim: '#d9b54c' }
               : dVf === 'rampart'
-                ? { wall: '#b8bfa6', roof: '#2f6b3c', accent: '#e6c15a' }
-                : { wall: '#d1c7b2', roof: '#29508f', accent: '#e6bc55' };
+                ? { wall: '#b8bfa6', roof: '#2f6b3c', accent: '#e6c15a', foundation: '#6e765c', glow: '#f5d97a', trim: '#593e24' }
+                : { wall: '#d5cbb5', roof: '#29508f', accent: '#e6bc55', foundation: '#8f8470', glow: '#ffe182', trim: '#634224' };
       const dPal = isCoreFaction(faction)
         ? dBase
-        : { wall: dBase.wall, roof: dMeta.secondaryHex, accent: dMeta.accentHex };
-      drawIsoBox(ctx, cx, baseY - 4, 34, 26, 30, dPal.wall, ink, 1.8);
-      polyPath(ctx, [[cx - 32, baseY - 30], [cx, baseY - 76], [cx + 36, baseY - 34], [cx, baseY - 18]]);
-      fillAndInk(ctx, dPal.roof, ink, 1.8);
-      ctx.beginPath();
-      ctx.roundRect(cx - 8, baseY - 24, 16, 20, [8, 8, 0, 0]);
-      fillAndInk(ctx, '#140f16', dPal.accent, 1.4);
+        : { ...dBase, roof: dMeta.secondaryHex, accent: dMeta.accentHex, glow: dMeta.accentHex };
+
+      // 1. Prepared yard & directional ambient ground shadow
+      drawGroundApron(ctx, cx, baseY + 1, 56 * ts, 19 * ts, theme, seed, {
+        yardStyle: dTier >= 5 ? 'stone_plaza' : 'dirt_yard',
+        tufts: dVf !== 'inferno',
+        pebbles: true,
+        intensity: 0.88,
+      });
+
+      // 2. Stepped embedded masonry foundation slightly wider than structure
+      const fw = Math.round(44 * ts);
+      const fd = Math.round(30 * ts);
+      const fBaseY = baseY + 2;
+      drawEmbeddedFoundation(ctx, cx, fBaseY, fw, fd, 8, theme, dPal.foundation, seed + 1, {
+        entrancePath: true,
+        stoopWidth: Math.round(13 * ts),
+      });
+
+      const floorY = fBaseY - 6;
+      const bw = Math.round(36 * ts);
+      const bd = Math.round(24 * ts);
+      const bh = Math.round((dVf === 'tower' ? 32 : 28) * ts);
+      const roofPeakY = floorY - bh - Math.round((dVf === 'necropolis' ? 36 : 30) * ts);
+
+      if (dVf === 'necropolis') {
+        // Half-sunken gothic stone crypt / mausoleum with crooked gravestones
+        drawIsoBox(ctx, cx, floorY, bw, bd, bh, dPal.wall, ink, 1.4, undefined, { grounded: true, biome: theme, seed });
+        drawStoneMasonry(ctx, cx - bw * 0.45, floorY - bh, bw * 0.9, bh - 2, dPal.wall, ink, seed + 3, 6, 9);
+        // Steep gothic slate pitched roof
+        const rL: [number, number] = [cx - 29 * ts, floorY - bh + 2];
+        const rR: [number, number] = [cx + 31 * ts, floorY - bh - 2];
+        const rM: [number, number] = [cx, floorY - bh + 11];
+        polyPath(ctx, [rL, [cx, roofPeakY], rM]);
+        fillAndInk(ctx, mixHex(dPal.roof, '#b8a0d8', 0.2), ink, 1.3);
+        polyPath(ctx, [[cx, roofPeakY], rR, rM]);
+        fillAndInk(ctx, shadeHex(dPal.roof, 0.56), ink, 1.3);
+        // Roof ridge finials & glowing crypt door
+        ctx.strokeStyle = dPal.accent;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, roofPeakY);
+        ctx.lineTo(cx, roofPeakY - 11);
+        ctx.moveTo(cx - 4, roofPeakY - 7);
+        ctx.lineTo(cx + 4, roofPeakY - 7);
+        ctx.stroke();
+        const gg = ctx.createRadialGradient(cx, floorY - 12, 1, cx, floorY - 12, 14);
+        gg.addColorStop(0, rgba(dPal.glow, 0.58)); gg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(cx, floorY - 12, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(cx - 8, floorY - 21, 16, 21, [8, 8, 0, 0]);
+        fillAndInk(ctx, '#120e16', dPal.accent, 1.3);
+        // Crooked gravestones nestled into yard
+        for (const [gx, tilt] of [[-32 * ts, -0.18], [31 * ts, 0.2]] as Array<[number, number]>) {
+          ctx.save(); ctx.translate(cx + gx, baseY + 1); ctx.rotate(tilt);
+          polyPath(ctx, [[-4, 0], [-4, -10], [0, -14], [4, -10], [4, 0]]);
+          fillAndInk(ctx, '#585663', ink, 0.9);
+          ctx.restore();
+        }
+        drawRoofBiomeWeathering(ctx, [[cx, roofPeakY]], [rL, rM, rR], theme, seed + 5);
+      } else if (dVf === 'inferno') {
+        // Volcanic basalt keep/forge with cracked magma glow & horned gables
+        drawIsoBox(ctx, cx, floorY, bw, bd, bh, dPal.wall, ink, 1.45, undefined, { grounded: true, biome: theme, seed });
+        drawStoneMasonry(ctx, cx - bw * 0.45, floorY - bh, bw * 0.9, bh - 2, dPal.wall, ink, seed + 4, 7, 10);
+        const rL: [number, number] = [cx - 31 * ts, floorY - bh + 2];
+        const rR: [number, number] = [cx + 33 * ts, floorY - bh - 2];
+        const rM: [number, number] = [cx, floorY - bh + 12];
+        polyPath(ctx, [rL, [cx, roofPeakY], rM]);
+        fillAndInk(ctx, mixHex(dPal.roof, '#ff9c5a', 0.2), ink, 1.35);
+        polyPath(ctx, [[cx, roofPeakY], rR, rM]);
+        fillAndInk(ctx, shadeHex(dPal.roof, 0.52), ink, 1.35);
+        // Iron horns curving upward from eaves
+        for (const dir of [-1, 1]) {
+          polyPath(ctx, [[cx + dir * 22 * ts, floorY - bh - 2], [cx + dir * 32 * ts, roofPeakY + 4], [cx + dir * 26 * ts, floorY - bh - 12]]);
+          fillAndInk(ctx, '#2b2022', dPal.accent, 1.0);
+        }
+        // Molten furnace hearth gate + flanking braziers
+        const mg = ctx.createRadialGradient(cx, floorY - 11, 2, cx, floorY - 11, 16);
+        mg.addColorStop(0, '#ffe88a'); mg.addColorStop(0.5, rgba(dPal.glow, 0.58)); mg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(cx, floorY - 11, 16, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(cx - 9, floorY - 22, 18, 22, [9, 9, 0, 0]);
+        fillAndInk(ctx, '#1b0908', dPal.accent, 1.4);
+        for (const dir of [-1, 1]) {
+          const bx = cx + dir * 27 * ts;
+          drawIsoBox(ctx, bx, baseY, 7, 7, 9, '#3a2b2c', ink, 0.9, '#574244', { grounded: true, biome: theme });
+          ctx.fillStyle = '#ffaa38';
+          ctx.beginPath(); ctx.arc(bx, baseY - 12, 3.6, 0, Math.PI * 2); ctx.fill();
+        }
+        drawRoofBiomeWeathering(ctx, [[cx, roofPeakY]], [rL, rM, rR], theme, seed + 5);
+      } else if (dVf === 'rampart') {
+        // Mossy stone & living-wood woodland lodge framed by roots & foliage
+        drawIsoBox(ctx, cx, floorY, bw, bd, bh, dPal.wall, ink, 1.35, undefined, { grounded: true, biome: theme, seed });
+        // Timber corner framing
+        ctx.strokeStyle = dPal.trim; ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 18 * ts, floorY - 1); ctx.lineTo(cx - 18 * ts, floorY - bh);
+        ctx.moveTo(cx + 22 * ts, floorY - 3); ctx.lineTo(cx + 22 * ts, floorY - bh - 2);
+        ctx.stroke();
+        // Curved leafy gabled woodland roof
+        const rL: [number, number] = [cx - 32 * ts, floorY - bh + 4];
+        const rR: [number, number] = [cx + 34 * ts, floorY - bh];
+        const rM: [number, number] = [cx, floorY - bh + 12];
+        polyPath(ctx, [rL, [cx - 8 * ts, roofPeakY + 12], [cx, roofPeakY], rM]);
+        fillAndInk(ctx, mixHex(dPal.roof, '#8bc762', 0.25), ink, 1.3);
+        polyPath(ctx, [[cx, roofPeakY], [cx + 10 * ts, roofPeakY + 11], rR, rM]);
+        fillAndInk(ctx, shadeHex(dPal.roof, 0.58), ink, 1.3);
+        // Arch doorway + warm golden lantern
+        ctx.beginPath(); ctx.roundRect(cx - 8, floorY - 21, 16, 21, [8, 8, 0, 0]);
+        fillAndInk(ctx, '#241810', dPal.accent, 1.3);
+        ctx.fillStyle = dPal.glow;
+        ctx.beginPath(); ctx.arc(cx + 13 * ts, floorY - 17, 2.8, 0, Math.PI * 2); ctx.fill();
+        // Living greenery hugging sides of lodge
+        drawFoliageCluster(ctx, cx - 28 * ts, baseY - 4, 15, 10, { light: '#68a346', base: '#346b2c', dark: '#183316', ink }, seed + 19, 6);
+        drawFoliageCluster(ctx, cx + 28 * ts, baseY - 5, 14, 9, { light: '#68a346', base: '#346b2c', dark: '#183316', ink }, seed + 20, 6);
+        drawRoofBiomeWeathering(ctx, [[cx, roofPeakY]], [rL, rM, rR], theme, seed + 5);
+      } else if (dVf === 'tower') {
+        // Stepped marble atelier with gilded ribbed onion dome & glowing arcane arch
+        drawIsoBox(ctx, cx, floorY, bw, bd, bh, dPal.wall, ink, 1.35, undefined, { grounded: true, biome: theme, seed });
+        drawStoneMasonry(ctx, cx - bw * 0.44, floorY - bh, bw * 0.88, bh - 2, dPal.wall, ink, seed + 3, 6, 10);
+        // Ribbed arcane dome
+        const domeTopY = floorY - bh - 34 * ts;
+        ctx.beginPath();
+        ctx.moveTo(cx - 24 * ts, floorY - bh + 2);
+        ctx.bezierCurveTo(cx - 32 * ts, floorY - bh - 18 * ts, cx - 6, domeTopY + 8, cx, domeTopY);
+        ctx.bezierCurveTo(cx + 6, domeTopY + 8, cx + 32 * ts, floorY - bh - 18 * ts, cx + 24 * ts, floorY - bh + 2);
+        ctx.closePath();
+        const dg = ctx.createLinearGradient(cx - 24 * ts, domeTopY, cx + 24 * ts, floorY - bh + 2);
+        dg.addColorStop(0, mixHex(dPal.roof, '#fff5dc', 0.35));
+        dg.addColorStop(0.5, dPal.roof);
+        dg.addColorStop(1, shadeHex(dPal.roof, 0.52));
+        fillAndInk(ctx, dg, ink, 1.35);
+        // Gilded collar ring & spire finial
+        ctx.strokeStyle = dPal.trim; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(cx - 23 * ts, floorY - bh + 1); ctx.lineTo(cx + 23 * ts, floorY - bh + 1); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, domeTopY); ctx.lineTo(cx, domeTopY - 10); ctx.stroke();
+        ctx.fillStyle = dPal.glow; ctx.beginPath(); ctx.arc(cx, domeTopY - 10, 3.0, 0, Math.PI * 2); ctx.fill();
+        // Glowing cerulean arch portal
+        const ag = ctx.createRadialGradient(cx, floorY - 13, 1, cx, floorY - 13, 15);
+        ag.addColorStop(0, rgba(dPal.glow, 0.65)); ag.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(cx, floorY - 13, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(cx - 8, floorY - 22, 16, 22, [8, 8, 0, 0]);
+        fillAndInk(ctx, '#102030', dPal.accent, 1.35);
+        drawRoofBiomeWeathering(ctx, [[cx, domeTopY]], [[cx - 24 * ts, floorY - bh + 2], [cx + 24 * ts, floorY - bh + 2]], theme, seed + 5);
+      } else {
+        // Castle stone-and-timber guardhouse/barracks with pitched shingled roof & chimney
+        drawIsoBox(ctx, cx, floorY, bw, bd, bh, dPal.wall, ink, 1.4, undefined, { grounded: true, biome: theme, seed });
+        drawStoneMasonry(ctx, cx - bw * 0.44, floorY - bh * 0.55, bw * 0.88, bh * 0.55, dPal.wall, ink, seed + 3, 5, 9);
+        // Half-timbered upper bracing
+        ctx.strokeStyle = dPal.trim; ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - bw * 0.5, floorY - bh * 0.56); ctx.lineTo(cx, floorY - bh * 0.34);
+        ctx.lineTo(cx + bw * 0.62, floorY - bh * 0.52);
+        ctx.stroke();
+        // Stone chimney rising beside peak
+        ctx.fillStyle = dPal.foundation; ctx.strokeStyle = ink; ctx.lineWidth = 1.1;
+        ctx.fillRect(cx + 12 * ts, roofPeakY + 2, 7, 18);
+        ctx.strokeRect(cx + 12 * ts, roofPeakY + 2, 7, 18);
+        // Pitched shingled gable roof (lit left slope + cool dark right slope)
+        const rL: [number, number] = [cx - 32 * ts, floorY - bh + 3];
+        const rR: [number, number] = [cx + 35 * ts, floorY - bh - 1];
+        const rM: [number, number] = [cx, floorY - bh + 12];
+        polyPath(ctx, [rL, [cx, roofPeakY], rM]);
+        fillAndInk(ctx, mixHex(dPal.roof, '#fff0d0', 0.25), ink, 1.35);
+        polyPath(ctx, [[cx, roofPeakY], rR, rM]);
+        fillAndInk(ctx, shadeHex(dPal.roof, 0.56), ink, 1.35);
+        // Subtle roof shingle courses
+        ctx.strokeStyle = rgba(ink, 0.32); ctx.lineWidth = 0.8;
+        for (let i = 1; i <= 3; i++) {
+          const f = i / 4;
+          ctx.beginPath();
+          ctx.moveTo(rL[0] + (cx - rL[0]) * f, rL[1] + (roofPeakY - rL[1]) * f);
+          ctx.lineTo(rM[0] + (cx - rM[0]) * f, rM[1] + (roofPeakY - rM[1]) * f);
+          ctx.stroke();
+        }
+        // Vaulted oak door, brass trim & warm shuttered window
+        ctx.beginPath(); ctx.roundRect(cx - 8, floorY - 21, 16, 21, [8, 8, 0, 0]);
+        fillAndInk(ctx, '#2b1b12', dPal.accent, 1.35);
+        ctx.fillStyle = dPal.glow; ctx.strokeStyle = ink; ctx.lineWidth = 1.0;
+        ctx.fillRect(cx - 21 * ts, floorY - 21, 6.5, 7.5);
+        ctx.strokeRect(cx - 21 * ts, floorY - 21, 6.5, 7.5);
+        drawRoofBiomeWeathering(ctx, [[cx, roofPeakY]], [rL, rM, rR], theme, seed + 5);
+      }
+
+      // 5. Foreground ground wrap painted OVER lower foundation edge
+      drawForegroundGroundWrap(ctx, cx, fBaseY + 1, Math.round(52 * ts), theme, seed + 7, { density: 1.1 });
       break;
     }
 
@@ -579,7 +831,7 @@ export function renderProceduralMapObject(
       } else {
         // Ornate colored border gate barrier
         for (const dx of [-24, 24]) {
-          drawIsoBox(ctx, cx + dx, baseY - 2, 12, 10, 44, theme.ruinBase, ink, 1.6);
+          drawIsoBox(ctx, cx + dx, baseY - 1, 12, 10, 44, theme.ruinBase, ink, 1.6, undefined, { grounded: true, biome: theme, seed });
         }
         drawRoundedRect(ctx, cx - 28, 50, 56, 12, 3);
         fillAndInk(ctx, kHex, ink, 1.7);
@@ -592,6 +844,7 @@ export function renderProceduralMapObject(
         ctx.lineTo(cx + 18, baseY - 4);
         ctx.stroke();
       }
+      drawForegroundGroundWrap(ctx, cx, baseY + 1, 78, theme, seed + 14, { density: 0.95 });
       break;
     }
 
@@ -641,6 +894,8 @@ export function renderProceduralMapObject(
         ctx.arc(cx, 80, 9, 0.4, Math.PI * 1.6);
         ctx.stroke();
       }
+      drawTerrainBlendSkirt(ctx, cx, baseY + 1, 88, 52, theme, seed + 16, { reachPct: 0.24, intensity: 0.82 });
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 86, theme, seed + 17, { density: 0.95 });
       break;
     }
 
@@ -669,8 +924,9 @@ export function renderProceduralMapObject(
       ctx.beginPath(); ctx.moveTo(cx - 16, baseY - 56); ctx.lineTo(cx - 46, baseY - 93); ctx.moveTo(cx + 16, baseY - 56); ctx.lineTo(cx + 46, baseY - 93); ctx.stroke();
 
       // Terraced basalt steps
-      drawIsoBox(ctx, cx, baseY + 2, 52, 36, 6, '#261e26', ink, 1.15, '#423642');
-      drawIsoBox(ctx, cx, baseY - 4, 44, 30, 6, '#30252e', ink, 1.15, '#4f414f');
+      drawTerrainBlendSkirt(ctx, cx, baseY + 1, 114, 70, theme, seed + 21, { reachPct: 0.26, intensity: 0.88 });
+      drawEmbeddedFoundation(ctx, cx, baseY + 3, 56, 38, 7, theme, '#2e242e', seed + 22, { entrancePath: false });
+      drawIsoBox(ctx, cx, baseY - 4, 44, 30, 6, '#30252e', ink, 1.15, '#4f414f', { grounded: true, biome: theme, seed });
       // Obsidian vaulted citadel arch + horned dragon-brow lintel
       polyPath(ctx, [[cx - 28, baseY - 10], [cx - 24, baseY - 58], [cx, 18], [cx + 24, baseY - 58], [cx + 28, baseY - 10]]);
       const ctG = ctx.createLinearGradient(cx - 28, 18, cx + 28, baseY - 10);
@@ -705,6 +961,7 @@ export function renderProceduralMapObject(
         polyPath(ctx, [[bx - 3, baseY - 18], [bx, baseY - 27], [bx + 3, baseY - 18]]);
         ctx.fillStyle = '#ffaa38'; ctx.fill();
       }
+      drawForegroundGroundWrap(ctx, cx, baseY + 3, 108, theme, seed + 24, { density: 1.05 });
       break;
     }
 
@@ -722,8 +979,8 @@ export function renderProceduralMapObject(
       const glow =
         bType === 'crypt' ? '#4fe3b2' : bType === 'naga_bank' ? '#7ce8ff' : '#ffd666';
       // Vaulted stone dais & pillared mausoleum / conservatory
-      drawIsoBox(ctx, cx, baseY + 2, 46, 36, 9, shadeHex(col, 0.65), ink, 1.2, col);
-      drawIsoBox(ctx, cx, baseY - 7, 38, 28, 34, col, ink, 1.25, litColor(col, 'top'));
+      drawEmbeddedFoundation(ctx, cx, baseY + 3, 48, 36, 9, theme, shadeHex(col, 0.72), seed + 2, { entrancePath: true, stoopWidth: 13 });
+      drawIsoBox(ctx, cx, baseY - 6, 38, 28, 34, col, ink, 1.25, litColor(col, 'top'), { grounded: true, biome: theme, seed });
       // Side buttress columns
       for (const px of [-24, -10, 10, 24]) {
         ctx.fillStyle = px < 0 ? litColor(col, 'left') : litColor(col, 'right');
@@ -752,6 +1009,7 @@ export function renderProceduralMapObject(
       for (const gx of [-4, 0, 4]) {
         ctx.beginPath(); ctx.moveTo(cx + gx, baseY - 30); ctx.lineTo(cx + gx, baseY - 7); ctx.stroke();
       }
+      drawForegroundGroundWrap(ctx, cx, baseY + 3, 98, theme, seed + 27, { density: 1.05 });
       break;
     }
 
@@ -789,6 +1047,7 @@ export function renderProceduralMapObject(
       ctx.moveTo(cx - 7, 56);
       ctx.lineTo(cx + 7, 66);
       ctx.stroke();
+      drawForegroundGroundWrap(ctx, cx, baseY - 1, 64, theme, seed + 30, { density: 0.9 });
       break;
     }
 
@@ -820,12 +1079,14 @@ export function renderProceduralMapObject(
         ctx.arc(cx, 46, 7, 0, Math.PI * 2);
         ctx.fill();
       }
+      drawForegroundGroundWrap(ctx, cx, baseY - 1, 74, theme, seed + 32, { density: 0.95 });
       break;
     }
 
     case 'windmill': {
-      drawGroundApron(ctx, cx, baseY - 2, 46, 14, theme, seed, { tufts: true, intensity: 0.82 });
-      polyPath(ctx, [[cx - 18, baseY - 2], [cx - 12, 48], [cx + 12, 48], [cx + 18, baseY - 2]]);
+      drawGroundApron(ctx, cx, baseY, 48, 16, theme, seed, { yardStyle: 'dirt_yard', tufts: true, intensity: 0.84 });
+      drawEmbeddedFoundation(ctx, cx, baseY + 1, 32, 24, 6, theme, theme.ruinBase, seed + 2, { entrancePath: true, stoopWidth: 10 });
+      polyPath(ctx, [[cx - 18, baseY - 4], [cx - 12, 48], [cx + 12, 48], [cx + 18, baseY - 4]]);
       fillAndInk(ctx, '#d4c9b2', ink, 1.8);
       polyPath(ctx, [[cx - 16, 48], [cx, 26], [cx + 16, 48]]);
       fillAndInk(ctx, '#874826', ink, 1.7);
@@ -841,12 +1102,15 @@ export function renderProceduralMapObject(
         ctx.strokeRect(-3, 0, 12, 34);
       }
       ctx.restore();
+      drawRoofBiomeWeathering(ctx, [[cx, 26]], [[cx - 16, 48], [cx + 16, 48]], theme, seed + 5);
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 76, theme, seed + 34, { density: 1.0 });
       break;
     }
 
     case 'water_wheel': {
-      drawGroundApron(ctx, cx, baseY - 2, 48, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.82 });
-      drawIsoBox(ctx, cx - 8, baseY - 4, 34, 24, 28, '#946b42', ink, 1.7);
+      drawGroundApron(ctx, cx, baseY, 50, 16, theme, seed, { yardStyle: 'dirt_yard', tufts: true, pebbles: true, intensity: 0.84 });
+      drawEmbeddedFoundation(ctx, cx - 8, baseY + 1, 38, 28, 6, theme, theme.ruinBase, seed + 2, { entrancePath: true, stoopWidth: 10 });
+      drawIsoBox(ctx, cx - 8, baseY - 5, 34, 24, 28, '#946b42', ink, 1.7, undefined, { grounded: true, biome: theme, seed });
       polyPath(ctx, [[cx - 38, baseY - 28], [cx - 6, 44], [cx + 28, baseY - 30]]);
       fillAndInk(ctx, '#6e4526', ink, 1.7);
       // Wooden paddle wheel
@@ -856,6 +1120,8 @@ export function renderProceduralMapObject(
       ctx.beginPath();
       ctx.arc(cx + 22, baseY - 18, 12, 0, Math.PI * 2);
       fillAndInk(ctx, theme.waterBase, ink, 1.2);
+      drawRoofBiomeWeathering(ctx, [[cx - 6, 44]], [[cx - 38, baseY - 28], [cx + 28, baseY - 30]], theme, seed + 5);
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 86, theme, seed + 36, { density: 1.0 });
       break;
     }
 
@@ -887,18 +1153,22 @@ export function renderProceduralMapObject(
     }
 
     case 'shipyard': {
-      drawGroundApron(ctx, cx, baseY - 2, 52, 16, theme, seed, { pebbles: true, intensity: 0.8 });
-      drawIsoBox(ctx, cx - 10, baseY - 4, 34, 24, 24, '#946b42', ink, 1.7);
-      polyPath(ctx, [[cx - 38, baseY - 26], [cx - 8, 52], [cx + 24, baseY - 28]]);
+      drawGroundApron(ctx, cx, baseY, 54, 17, theme, seed, { yardStyle: 'dirt_yard', pebbles: true, intensity: 0.84 });
+      drawEmbeddedFoundation(ctx, cx - 10, baseY + 1, 38, 28, 6, theme, theme.ruinBase, seed + 2, { entrancePath: false });
+      drawIsoBox(ctx, cx - 10, baseY - 5, 34, 24, 24, '#946b42', ink, 1.7, undefined, { grounded: true, biome: theme, seed });
+      polyPath(ctx, [[cx - 38, baseY - 27], [cx - 8, 51], [cx + 24, baseY - 29]]);
       fillAndInk(ctx, '#5c3c20', ink, 1.7);
+      drawRoofBiomeWeathering(ctx, [[cx - 8, 51]], [[cx - 38, baseY - 27], [cx + 24, baseY - 29]], theme, seed + 5);
       // Dock pier & timber hull frame
-      drawIsoBox(ctx, cx + 22, baseY - 2, 24, 16, 8, '#7a5230', ink, 1.4);
+      drawIsoBox(ctx, cx + 22, baseY - 1, 24, 16, 8, '#7a5230', ink, 1.4, undefined, { grounded: true, biome: theme });
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 92, theme, seed + 38, { density: 0.9 });
       break;
     }
 
     case 'lighthouse': {
-      drawGroundApron(ctx, cx, baseY - 2, 38, 13, theme, seed, { pebbles: true, intensity: 0.8 });
-      polyPath(ctx, [[cx - 16, baseY - 2], [cx - 10, 42], [cx + 10, 42], [cx + 16, baseY - 2]]);
+      drawGroundApron(ctx, cx, baseY, 42, 15, theme, seed, { yardStyle: 'rock_apron', pebbles: true, intensity: 0.82 });
+      drawEmbeddedFoundation(ctx, cx, baseY + 1, 32, 22, 6, theme, theme.ruinBase, seed + 2, { entrancePath: true, stoopWidth: 10 });
+      polyPath(ctx, [[cx - 16, baseY - 4], [cx - 10, 42], [cx + 10, 42], [cx + 16, baseY - 4]]);
       fillAndInk(ctx, '#e8e4da', ink, 1.8);
       ctx.fillStyle = '#a82c2c';
       ctx.fillRect(cx - 12, 72, 24, 12);
@@ -909,6 +1179,7 @@ export function renderProceduralMapObject(
       ctx.fill();
       polyPath(ctx, [[cx - 11, 30], [cx, 16], [cx + 11, 30]]);
       fillAndInk(ctx, '#3a424d', ink, 1.6);
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 70, theme, seed + 40, { density: 0.95 });
       break;
     }
 
@@ -979,36 +1250,48 @@ export function renderProceduralMapObject(
     // garrison, arena, mercenary_camp, marletto_tower, observation_tower,
     // witch_hut, garden_of_revelation)
     default: {
-      drawGroundApron(ctx, cx, baseY - 2, 48, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.85 });
+      const isStoneSite = type === 'garrison' || type === 'arena' || type === 'marletto_tower' || type === 'observation_tower' || type === 'temple' || type === 'garden_of_revelation';
+      drawGroundApron(ctx, cx, baseY + 1, 52, 17, theme, seed, {
+        yardStyle: isStoneSite ? 'stone_plaza' : 'dirt_yard',
+        tufts: true,
+        pebbles: true,
+        intensity: 0.86,
+      });
       if (type === 'garrison' || type === 'arena' || type === 'marletto_tower' || type === 'observation_tower') {
         const isTower = type === 'marletto_tower' || type === 'observation_tower';
         const h = isTower ? 64 : 36;
         const w = isTower ? 28 : 48;
-        drawIsoBox(ctx, cx, baseY - 4, w, w * 0.72, h, theme.ruinBase, ink, 1.8);
-        drawStoneMasonry(ctx, cx - w * 0.45, baseY - h, w * 0.9, h - 6, theme.ruinBase, ink, seed, 7, 10);
+        drawEmbeddedFoundation(ctx, cx, baseY + 2, w + 6, w * 0.72 + 4, 7, theme, theme.ruinDark, seed + 2, { entrancePath: true, stoopWidth: isTower ? 10 : 16 });
+        drawIsoBox(ctx, cx, baseY - 5, w, w * 0.72, h, theme.ruinBase, ink, 1.6, undefined, { grounded: true, biome: theme, seed });
+        drawStoneMasonry(ctx, cx - w * 0.45, baseY - h - 1, w * 0.9, h - 6, theme.ruinBase, ink, seed, 7, 10);
         if (isTower) {
-          polyPath(ctx, [[cx - 20, baseY - h - 4], [cx, 18], [cx + 20, baseY - h - 4]]);
-          fillAndInk(ctx, type === 'observation_tower' ? '#3b6d8c' : '#574e47', ink, 1.8);
+          polyPath(ctx, [[cx - 20, baseY - h - 5], [cx, 17], [cx + 20, baseY - h - 5]]);
+          fillAndInk(ctx, type === 'observation_tower' ? '#3b6d8c' : '#574e47', ink, 1.6);
+          drawRoofBiomeWeathering(ctx, [[cx, 17]], [[cx - 20, baseY - h - 5], [cx + 20, baseY - h - 5]], theme, seed + 5);
         } else {
           ctx.beginPath();
-          ctx.roundRect(cx - 12, baseY - 26, 24, 22, [10, 10, 0, 0]);
+          ctx.roundRect(cx - 12, baseY - 27, 24, 22, [10, 10, 0, 0]);
           fillAndInk(ctx, '#140f16', '#f2ca52', 1.5);
         }
       } else if (type === 'temple' || type === 'garden_of_revelation') {
-        drawRoundedRect(ctx, cx - 34, baseY - 12, 68, 10, 3);
-        fillAndInk(ctx, theme.ruinLight, ink, 1.6);
+        drawEmbeddedFoundation(ctx, cx, baseY + 2, 60, 28, 9, theme, theme.ruinBase, seed + 2, { entrancePath: true, stoopWidth: 16 });
         for (const px of [-24, -8, 8, 24]) {
           ctx.fillStyle = theme.ruinLight;
-          ctx.fillRect(cx + px - 3, 56, 6, baseY - 68);
-          ctx.strokeRect(cx + px - 3, 56, 6, baseY - 68);
+          ctx.strokeStyle = rgba(ink, 0.72);
+          ctx.lineWidth = 1.0;
+          ctx.fillRect(cx + px - 3, 56, 6, baseY - 66);
+          ctx.strokeRect(cx + px - 3, 56, 6, baseY - 66);
         }
         polyPath(ctx, [[cx - 34, 56], [cx, 32], [cx + 34, 56]]);
-        fillAndInk(ctx, type === 'garden_of_revelation' ? '#6cb878' : '#e0c068', ink, 1.8);
+        fillAndInk(ctx, type === 'garden_of_revelation' ? '#6cb878' : '#e0c068', ink, 1.6);
+        drawRoofBiomeWeathering(ctx, [[cx, 32]], [[cx - 34, 56], [cx + 34, 56]], theme, seed + 5);
       } else if (type === 'witch_hut') {
-        polyPath(ctx, [[cx - 22, baseY - 4], [cx - 18, 66], [cx + 18, 66], [cx + 22, baseY - 4]]);
-        fillAndInk(ctx, '#5c4330', ink, 1.8);
+        drawEmbeddedFoundation(ctx, cx, baseY + 2, 38, 24, 5, theme, theme.groundDark, seed + 2, { entrancePath: true, stoopWidth: 10 });
+        polyPath(ctx, [[cx - 22, baseY - 3], [cx - 18, 66], [cx + 18, 66], [cx + 22, baseY - 3]]);
+        fillAndInk(ctx, '#5c4330', ink, 1.6);
         polyPath(ctx, [[cx - 32, 68], [cx - 4, 22], [cx + 8, 28], [cx + 32, 68]]);
-        fillAndInk(ctx, '#2f524c', ink, 1.8);
+        fillAndInk(ctx, '#2f524c', ink, 1.6);
+        drawRoofBiomeWeathering(ctx, [[cx - 4, 22], [cx + 8, 28]], [[cx - 32, 68], [cx + 32, 68]], theme, seed + 5);
         ctx.fillStyle = '#73f0be';
         ctx.beginPath();
         ctx.arc(cx, 82, 5, 0, Math.PI * 2);
@@ -1023,15 +1306,18 @@ export function renderProceduralMapObject(
               : type === 'stables'
                 ? '#785028'
                 : '#5c524a';
-        drawIsoBox(ctx, cx, baseY - 4, 38, 26, 28, '#c9baa0', ink, 1.8);
-        polyPath(ctx, [[cx - 38, baseY - 30], [cx, 38], [cx + 40, baseY - 32]]);
-        fillAndInk(ctx, roofCol, ink, 1.8);
+        drawEmbeddedFoundation(ctx, cx, baseY + 2, 44, 30, 7, theme, theme.ruinBase, seed + 2, { entrancePath: true, stoopWidth: 13 });
+        drawIsoBox(ctx, cx, baseY - 5, 38, 26, 28, '#c9baa0', ink, 1.6, undefined, { grounded: true, biome: theme, seed });
+        polyPath(ctx, [[cx - 38, baseY - 31], [cx, 37], [cx + 40, baseY - 33]]);
+        fillAndInk(ctx, roofCol, ink, 1.6);
+        drawRoofBiomeWeathering(ctx, [[cx, 37]], [[cx - 38, baseY - 31], [cx + 40, baseY - 33]], theme, seed + 5);
         ctx.fillStyle = '#ffe073';
-        ctx.fillRect(cx - 16, baseY - 22, 8, 9);
+        ctx.fillRect(cx - 16, baseY - 23, 8, 9);
         ctx.strokeStyle = ink;
         ctx.lineWidth = 1.2;
-        ctx.strokeRect(cx - 16, baseY - 22, 8, 9);
+        ctx.strokeRect(cx - 16, baseY - 23, 8, 9);
       }
+      drawForegroundGroundWrap(ctx, cx, baseY + 2, 92, theme, seed + 44, { density: 1.05 });
       break;
     }
   }

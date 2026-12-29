@@ -13,11 +13,13 @@ import {
   drawContactShadow,
   drawCrossHatch,
   drawFoliageCluster,
+  drawForegroundGroundWrap,
   drawGroundApron,
   drawIsoBox,
   drawRockCrag,
   drawRoundedRect,
   drawStoneMasonry,
+  drawTerrainBlendSkirt,
   fillAndInk,
   hashStr,
   lerp,
@@ -303,6 +305,7 @@ export function renderProceduralObstacle(
   kind: MapObstacleKind,
   biomeKey: string,
   variant = 0,
+  neighborMask = 0,
 ): HTMLCanvasElement {
   const S = 128;
   const { canvas, ctx } = createArtCanvas(S, S, 2);
@@ -315,7 +318,14 @@ export function renderProceduralObstacle(
 
   switch (kind) {
     case 'mountain': {
-      drawGroundApron(ctx, 64, baseY - 2, 54, 15, theme, seed, { pebbles: true, intensity: 0.72 });
+      const mMask = neighborMask & 0x0f;
+      drawGroundApron(ctx, 64, baseY, 60, 18, theme, seed, {
+        yardStyle: 'rock_apron',
+        pebbles: true,
+        tufts: true,
+        intensity: 0.78,
+        castShadow: false,
+      });
       const isSnow = biomeKey === 'snow';
       const isAlpine = biomeKey === 'grass' || biomeKey === 'rough';
       const isLava = biomeKey === 'lava';
@@ -323,36 +333,50 @@ export function renderProceduralObstacle(
       const sharp = biomeKey === 'cursed' || biomeKey === 'dirt' || biomeKey === 'lava';
 
       if (isSand) {
-        // Sculpted asymmetric wind-carved sandstone buttes & spires
-        const buttes = [
-          { x: 36 + (v % 2) * 5, w: 46, h: 48 + v * 4, s: 1 },
-          { x: 90 - (v % 2) * 4, w: 42, h: 40 + (v % 2) * 9, s: 2 },
-          { x: 64 + (v - 1.5) * 3, w: 60, h: 70 + (v % 3) * 5, s: 3 },
-        ];
+        // Sculpted asymmetric wind-carved sandstone buttes with open-bottom bases & neighbor shoulders
+        const buttes: Array<{ x: number; w: number; h: number; s: number }> = [];
+        if (mMask & 8) buttes.push({ x: 16, w: 48, h: 42 + (v % 2) * 8, s: 11 });
+        if (mMask & 2) buttes.push({ x: 112, w: 48, h: 40 + ((v + 1) % 2) * 8, s: 12 });
+        if (mMask & 1) buttes.push({ x: 64, w: 68, h: 78 + (v % 2) * 6, s: 13 });
+        buttes.push(
+          { x: 36 + (v % 2) * 5, w: 52, h: 48 + v * 4, s: 1 },
+          { x: 90 - (v % 2) * 4, w: 48, h: 40 + (v % 2) * 9, s: 2 },
+          { x: 64 + (v - 1.5) * 3, w: (mMask & 4) ? 72 : 66, h: 70 + (v % 3) * 5, s: 3 },
+        );
         for (const m of buttes) {
           const br = mulberry32(seed + m.s * 31);
-          const lx = m.x - m.w * 0.54;
-          const rx = m.x + m.w * 0.56;
+          const lx = m.x - m.w * 0.6;
+          const rx = m.x + m.w * 0.62;
           const tlx = m.x - m.w * (0.28 + br() * 0.08);
           const trx = m.x + m.w * (0.26 + br() * 0.1);
           const topY = baseY - m.h;
           const pts: Array<[number, number]> = [
-            [lx, baseY],
-            [lx + 4 + br() * 4, baseY - m.h * 0.36],
+            [lx, baseY + 2],
+            [lx + 6 + br() * 4, baseY - m.h * 0.34],
             [tlx - 3, baseY - m.h * 0.7],
             [tlx, topY + 2],
             [m.x - 4, topY - 2 + br() * 3],
             [trx, topY + 1 + br() * 3],
             [trx + 4, baseY - m.h * 0.65],
-            [rx - 3, baseY - m.h * 0.34],
-            [rx, baseY],
+            [rx - 5, baseY - m.h * 0.32],
+            [rx, baseY + 2],
           ];
           polyPath(ctx, pts);
           const mg = ctx.createLinearGradient(lx, topY, rx, baseY);
           mg.addColorStop(0, '#efc082');
           mg.addColorStop(0.5, theme.rockBase);
           mg.addColorStop(1, mixHex(theme.rockDark, '#3a222b', 0.35));
-          fillAndInk(ctx, mg, ink, 1.3);
+          ctx.fillStyle = mg;
+          ctx.fill();
+          // Open skyward ridge contour only (no closed horizontal bottom line!)
+          ctx.strokeStyle = rgba(ink, 0.85);
+          ctx.lineWidth = 1.3;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let pi = 1; pi < pts.length; pi++) ctx.lineTo(pts[pi][0], pts[pi][1]);
+          ctx.stroke();
 
           // Cool deep umber-violet right shadow cliff plane
           polyPath(ctx, [
@@ -396,17 +420,39 @@ export function renderProceduralObstacle(
           }
         }
       } else {
-        drawRockCrag(ctx, 36 + (v % 2) * 6, baseY, 48, 52 + (v % 3) * 7, theme, seed + 1, {
+        // Interlocking rear & flank ridge shoulders connecting adjacent mountain tiles
+        if (mMask & 1) {
+          drawRockCrag(ctx, 64, baseY - 2, 78, 86 + (v % 2) * 8, theme, seed + 11, {
+            snowCap: isSnow || isAlpine,
+            lavaGlow: isLava,
+            sharp,
+          });
+        }
+        if (mMask & 8) {
+          drawRockCrag(ctx, 16, baseY + 1, 56, 46 + (v % 2) * 9, theme, seed + 12, {
+            snowCap: isSnow || (isAlpine && v % 2 === 0),
+            lavaGlow: isLava,
+            sharp,
+          });
+        }
+        if (mMask & 2) {
+          drawRockCrag(ctx, 112, baseY + 1, 56, 44 + ((v + 1) % 2) * 10, theme, seed + 13, {
+            snowCap: isSnow || (isAlpine && v % 2 === 1),
+            lavaGlow: isLava,
+            sharp,
+          });
+        }
+        drawRockCrag(ctx, 36 + (v % 2) * 6, baseY + 1, 56, 52 + (v % 3) * 7, theme, seed + 1, {
           snowCap: isSnow || isAlpine,
           lavaGlow: isLava,
           sharp,
         });
-        drawRockCrag(ctx, 90 - (v % 2) * 4, baseY + 1, 46, 46 + ((v + 1) % 3) * 8, theme, seed + 2, {
+        drawRockCrag(ctx, 90 - (v % 2) * 4, baseY + 2, 54, 46 + ((v + 1) % 3) * 8, theme, seed + 2, {
           snowCap: isSnow || (isAlpine && v % 2 === 0),
           lavaGlow: isLava,
           sharp,
         });
-        drawRockCrag(ctx, 64 + (v - 1.5) * 3, baseY + 2, 66, 78 + (v % 2) * 10, theme, seed + 3, {
+        drawRockCrag(ctx, 64 + (v - 1.5) * 3, baseY + 3, (mMask & 4) ? 78 : 72, 78 + (v % 2) * 10, theme, seed + 3, {
           snowCap: isSnow || isAlpine,
           lavaGlow: isLava,
           sharp,
@@ -423,14 +469,31 @@ export function renderProceduralObstacle(
           ctx.fill();
         }
       }
+      // Scalloped terrain-bleed skirt & foreground ground wrap so mountains grow out of the map
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 120, 74, theme, seed + 41, {
+        reachPct: isSand || isSnow ? 0.32 : 0.28,
+        intensity: 0.94,
+      });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 114, theme, seed + 42, {
+        density: 1.15,
+        includeScrub: biomeKey === 'grass' || biomeKey === 'rough' || biomeKey === 'swamp',
+      });
       break;
     }
 
     case 'cavern_wall': {
-      drawGroundApron(ctx, 64, baseY, 54, 14, theme, seed, { pebbles: true, intensity: 0.78 });
-      drawRockCrag(ctx, 40, baseY, 50, 68 + v * 4, theme, seed + 1, { sharp: true });
-      drawRockCrag(ctx, 88, baseY, 48, 60 + (v % 2) * 10, theme, seed + 2, { sharp: true });
-      drawRockCrag(ctx, 64, baseY + 2, 64, 86, theme, seed + 3, { sharp: true });
+      const cMask = neighborMask & 0x0f;
+      drawGroundApron(ctx, 64, baseY, 58, 16, theme, seed, {
+        yardStyle: 'rock_apron',
+        pebbles: true,
+        intensity: 0.82,
+        castShadow: false,
+      });
+      if (cMask & 8) drawRockCrag(ctx, 16, baseY + 1, 54, 58 + (v % 2) * 8, theme, seed + 12, { sharp: true });
+      if (cMask & 2) drawRockCrag(ctx, 112, baseY + 1, 54, 56 + ((v + 1) % 2) * 8, theme, seed + 13, { sharp: true });
+      drawRockCrag(ctx, 40, baseY + 1, 56, 68 + v * 4, theme, seed + 1, { sharp: true });
+      drawRockCrag(ctx, 88, baseY + 1, 54, 60 + (v % 2) * 10, theme, seed + 2, { sharp: true });
+      drawRockCrag(ctx, 64, baseY + 3, 72, 86, theme, seed + 3, { sharp: true });
       // Embedded glowing cyan/amethyst cavern crystal veins
       const crystals = [
         { x: 48, y: 80, h: 16, col: '#58e3d6', a: -0.26 },
@@ -459,6 +522,11 @@ export function renderProceduralObstacle(
         ctx.fill();
         ctx.restore();
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 118, 76, theme, seed + 45, {
+        reachPct: 0.28,
+        intensity: 0.92,
+      });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 110, theme, seed + 46, { density: 1.05 });
       break;
     }
 
@@ -513,6 +581,7 @@ export function renderProceduralObstacle(
           else drawBroadleafTree(ctx, jx, jy, sp.s, theme, seed + i * 17, (v + i) % 4 === 0 ? '#e6c260' : undefined);
         }
       }
+      drawForegroundGroundWrap(ctx, 64, baseY + 1, 102, theme, seed + 55, { density: 1.0, includeScrub: true });
       break;
     }
 
@@ -642,6 +711,8 @@ export function renderProceduralObstacle(
         ctx.ellipse(47 + i * 5.6, baseY - 5 + (rng() - 0.5) * 4, 7.5, 4, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 114, 78, theme, seed + 61, { reachPct: 0.24, intensity: 0.72 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 3, 106, theme, seed + 62, { density: 0.95 });
       break;
     }
 
@@ -825,6 +896,7 @@ export function renderProceduralObstacle(
         drawFoliageCluster(ctx, 42, baseY - 12, 13, 8, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink, accent: biomeKey === 'grass' ? '#f5d96b' : undefined }, seed + 8, 6);
         drawFoliageCluster(ctx, 88, baseY - 11, 12, 8, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink }, seed + 9, 5);
       }
+      drawForegroundGroundWrap(ctx, 64, baseY + 1, 86, theme, seed + 65, { density: 0.9 });
       break;
     }
 
@@ -849,12 +921,14 @@ export function renderProceduralObstacle(
         drawRoundedRect(ctx, rx, ry, rw, rh, 1.5);
         fillAndInk(ctx, dCol, rgba(ink, 0.78), 0.9);
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 1, 96, 54, theme, seed + 67, { reachPct: 0.26, intensity: 0.78 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 1, 96, theme, seed + 68, { density: 1.0 });
       break;
     }
 
     case 'ruined_wall': {
       drawGroundApron(ctx, 64, baseY - 1, 56, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.8 });
-      drawIsoBox(ctx, 40, baseY + 1, 18, 18, 62, theme.ruinBase, ink, 1.15, theme.ruinLight);
+      drawIsoBox(ctx, 40, baseY + 1, 18, 18, 62, theme.ruinBase, ink, 1.15, theme.ruinLight, { grounded: true, biome: theme, seed });
       ctx.save();
       ctx.beginPath();
       ctx.rect(31, baseY - 61, 18, 62);
@@ -899,11 +973,13 @@ export function renderProceduralObstacle(
         drawFoliageCluster(ctx, 56, baseY - 4, 19, 9, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink }, seed + 14, 7);
         drawFoliageCluster(ctx, 32, 44, 12, 8, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink }, seed + 15, 5);
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 102, 56, theme, seed + 71, { reachPct: 0.25, intensity: 0.76 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 100, theme, seed + 72, { density: 1.0 });
       break;
     }
 
     case 'crag_arch': {
-      drawGroundApron(ctx, 64, baseY - 1, 56, 15, theme, seed, { pebbles: true, intensity: 0.8 });
+      drawGroundApron(ctx, 64, baseY - 1, 58, 16, theme, seed, { yardStyle: 'rock_apron', pebbles: true, intensity: 0.82, castShadow: false });
       polyPath(ctx, [
         [18, baseY], [24, 58], [38, 38], [54, 24], [78, 26], [96, 44], [106, 62], [110, baseY],
         [86, baseY], [80, 68], [70, 52], [56, 52], [44, 68], [40, baseY],
@@ -916,12 +992,14 @@ export function renderProceduralObstacle(
         polyPath(ctx, [[34, 48], [54, 24], [78, 26], [94, 48], [76, 40], [54, 40]]);
         fillAndInk(ctx, '#eef6fb', rgba(ink, 0.35), 0.8);
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 110, 72, theme, seed + 75, { reachPct: 0.26, intensity: 0.88 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 104, theme, seed + 76, { density: 1.0 });
       break;
     }
 
     case 'sunken_shrine': {
       drawGroundApron(ctx, 64, baseY - 1, 48, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.85 });
-      drawIsoBox(ctx, 64, baseY + 1, 30, 26, 10, theme.ruinDark, ink, 1.15, theme.ruinBase);
+      drawIsoBox(ctx, 64, baseY + 1, 30, 26, 10, theme.ruinDark, ink, 1.15, theme.ruinBase, { grounded: true, biome: theme, seed });
       for (const px of [44, 80]) {
         drawIsoBox(ctx, px, baseY - 8, 7, 7, 38, theme.ruinBase, ink, 1.0, theme.ruinLight);
       }
@@ -939,6 +1017,7 @@ export function renderProceduralObstacle(
       if (biomeKey !== 'lava' && biomeKey !== 'sand') {
         drawFoliageCluster(ctx, 42, 54, 13, 7, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink }, seed + 31, 5);
       }
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 86, theme, seed + 79, { density: 1.0 });
       break;
     }
 
@@ -962,6 +1041,8 @@ export function renderProceduralObstacle(
         ctx.beginPath(); ctx.moveTo(0, -st.h + 16); ctx.lineTo(0, -14); ctx.moveTo(-4, -st.h + 26); ctx.lineTo(4, -st.h + 32); ctx.stroke();
         ctx.restore();
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 1, 92, 54, theme, seed + 81, { reachPct: 0.24, intensity: 0.78 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 1, 92, theme, seed + 82, { density: 0.95 });
       break;
     }
 
@@ -973,6 +1054,8 @@ export function renderProceduralObstacle(
       if (biomeKey !== 'lava' && biomeKey !== 'sand') {
         drawFoliageCluster(ctx, 58, baseY - 28, 15, 6, { light: theme.foliageLight, base: theme.mossColor, dark: theme.foliageDark, ink }, seed + 7, 5);
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 96, 44, theme, seed + 85, { reachPct: 0.28, intensity: 0.88 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 92, theme, seed + 86, { density: 0.95 });
       break;
     }
 
@@ -1007,6 +1090,8 @@ export function renderProceduralObstacle(
         polyPath(ctx, [[ix - 3, 48], [ix + 3, 48], [ix, 62 + rng() * 10]]);
         fillAndInk(ctx, '#e2f6ff', '#275c78', 0.85);
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 108, 68, theme, seed + 89, { reachPct: 0.26, intensity: 0.88 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 104, theme, seed + 90, { density: 1.0 });
       break;
     }
 
@@ -1055,6 +1140,8 @@ export function renderProceduralObstacle(
         ctx.ellipse(tx, baseY - 1 + mr() * 2, 3.0 + mr() * 3.0, 1.8 + mr() * 1.4, (mr() - 0.5) * 0.4, 0, Math.PI * 2);
         ctx.fill(); ctx.stroke();
       }
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 114, 72, theme, seed + 93, { reachPct: 0.3, intensity: 0.92 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 108, theme, seed + 94, { density: 1.0 });
       break;
     }
 
@@ -1087,6 +1174,8 @@ export function renderProceduralObstacle(
       drawRockCrag(ctx, 44, baseY - 2, 26, 54, theme, seed + 1, { sharp: true });
       drawRockCrag(ctx, 84, baseY - 2, 24, 48, theme, seed + 2, { sharp: true });
       drawRockCrag(ctx, 64, baseY, 32, 78, theme, seed + 3, { sharp: true });
+      drawTerrainBlendSkirt(ctx, 64, baseY + 2, 84, 58, theme, seed + 97, { reachPct: 0.26, intensity: 0.86 });
+      drawForegroundGroundWrap(ctx, 64, baseY + 2, 82, theme, seed + 98, { density: 0.9 });
       break;
     }
 

@@ -30,6 +30,8 @@ import {
   isCustomFaction,
 } from '../core/constants';
 import { annotatePlannedPath } from '../map/pathfinding';
+import { CREATURES } from '../data/creatures';
+import type { SeamWrapKind, SitePadKind } from './adventureArt';
 import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
 import { EffectsManager, type DynamicLightSpec } from './effects';
 import {
@@ -41,6 +43,58 @@ import {
 export const ADVENTURE_TILE_SIZE = 64;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.0;
+
+const BIOME_HARMONIZE_TINTS: Record<string, readonly [number, number, number, number]> = {
+  grass: [0xffffff, 0xfaf7ef, 0xf5f8f0, 0xf8f4ea],
+  snow: [0xf2f7ff, 0xeef4fd, 0xf6f9ff, 0xebf2fc],
+  sand: [0xfff6e8, 0xfdf1de, 0xfaf0dc, 0xfff8ed],
+  swamp: [0xedf3ea, 0xe8efe4, 0xf0f4ec, 0xe6eee4],
+  cursed: [0xebe7f2, 0xe6e2ee, 0xefeaf4, 0xe4e0ec],
+  lava: [0xffefe6, 0xfce7dc, 0xf8ebe4, 0xffece0],
+  subterranean: [0xebe9f4, 0xe6e5f2, 0xeeeef6, 0xe4e3f0],
+};
+const DEFAULT_HARMONIZE_TINTS: readonly [number, number, number, number] = [
+  0xf8f4ec, 0xf4efe6, 0xfbf8f2, 0xf1ece3,
+];
+
+function getBiomeHarmonizeTint(biomeKey: string, variant: number): number {
+  const palette = BIOME_HARMONIZE_TINTS[biomeKey] ?? DEFAULT_HARMONIZE_TINTS;
+  return palette[variant & 3];
+}
+
+const GROUNDED_STRUCTURE_TYPES = new Set<string>([
+  'dragon_utopia',
+  'creature_bank',
+  'shipyard',
+  'windmill',
+  'water_wheel',
+  'garrison',
+  'arena',
+  'tavern',
+  'trading_post',
+  'stables',
+  'temple',
+  'lighthouse',
+  'subterranean_gate',
+  'monolith_two_way',
+  'monolith_one_way_in',
+  'monolith_one_way_out',
+  'shrine_1',
+  'shrine_2',
+  'shrine_3',
+  'learning_stone',
+  'magic_well',
+  'fountain_of_youth',
+  'keymaster_tent',
+  'border_guard',
+  'witch_hut',
+  'obelisk',
+  'observation_tower',
+  'garden_of_revelation',
+  'star_axis',
+  'marletto_tower',
+  'mercenary_camp',
+]);
 
 /**
  * Ensures a planned path begins with the hero's current coordinate so 1-step
@@ -128,6 +182,8 @@ export class AdventureCanvasController {
   private readonly waterShimmerLayer = new Container();
   private readonly blendLayer = new Container();
   private readonly shoreLayer = new Container();
+  private readonly groundBlendLayer = new Container();
+  private readonly objectGroundLayer = new Container();
   private readonly bridgeLayer = new Container();
   private readonly roadLayer = new Container();
   private readonly decorLayer = new Container();
@@ -170,16 +226,25 @@ export class AdventureCanvasController {
   private readonly waterShimmerPool: Sprite[] = [];
   private readonly blendPool: Sprite[] = [];
   private readonly shorePool: Sprite[] = [];
+  private readonly groundBlendPool: Sprite[] = [];
   private readonly bridgePool: Sprite[] = [];
   private readonly roadPool: Sprite[] = [];
   private readonly decorPool: Sprite[] = [];
   private readonly obstacleShadowPool: Sprite[] = [];
   private readonly obstaclePool: Sprite[] = [];
+  private readonly obstacleWrapPool: Sprite[] = [];
   private readonly ambientLifePool: Sprite[] = [];
   private readonly fogPool: Sprite[] = [];
   private readonly objectSprites = new Map<
     string,
-    { sprite: Sprite; shadow: Sprite; flag?: Sprite; fortGraphic?: Graphics }
+    {
+      sprite: Sprite;
+      shadow: Sprite;
+      groundPad?: Sprite;
+      groundWrap?: Sprite;
+      flag?: Sprite;
+      fortGraphic?: Graphics;
+    }
   >();
   private readonly heroSprites = new Map<
     string,
@@ -333,6 +398,8 @@ export class AdventureCanvasController {
     this.worldContainer.addChild(this.waterShimmerLayer);
     this.worldContainer.addChild(this.blendLayer);
     this.worldContainer.addChild(this.shoreLayer);
+    this.worldContainer.addChild(this.groundBlendLayer);
+    this.worldContainer.addChild(this.objectGroundLayer);
     this.worldContainer.addChild(this.bridgeLayer);
     this.worldContainer.addChild(this.roadLayer);
     this.worldContainer.addChild(this.decorLayer);
@@ -1101,11 +1168,13 @@ export class AdventureCanvasController {
     let shimmerCount = 0;
     let blendCount = 0;
     let shoreCount = 0;
+    let groundBlendCount = 0;
     let bridgeCount = 0;
     let roadCount = 0;
     let decorCount = 0;
     let obsShadowCount = 0;
     let obstacleCount = 0;
+    let obstacleWrapCount = 0;
     let ambientCount = 0;
     let fogCount = 0;
     this.ambientLifeSpecs.length = 0;
@@ -1308,25 +1377,10 @@ export class AdventureCanvasController {
         if (tile.obstacleKind) {
           const obsHash = ((x * 73856093) ^ (y * 19349663) ^ 0x5f3759df) >>> 0;
           const rand01 = (shift: number) => ((obsHash >>> shift) & 0xff) / 255;
-          const obsKey = this.sprites.getObstacleAssetKey(
-            tile.obstacleKind,
-            tile.terrain,
-            x * 17 + y * 29,
-          );
-          const fallbackTex = () =>
-            this.sprites.getAdventureObstacleTexture(
-              tile.obstacleKind!,
-              biomeKey,
-              obsHash % 4,
-            );
-          const resolvedObs = obsKey
-            ? this.sprites.getIllustratedObjectTexture(obsKey, fallbackTex)
-            : { texture: fallbackTex(), isIllustrated: false };
-          const obsTex = resolvedObs.texture;
-
           const isMountain =
             tile.obstacleKind === 'mountain' || tile.obstacleKind === 'cavern_wall';
           const isForest = tile.obstacleKind === 'forest';
+          const isWoodland = isForest || tile.obstacleKind === 'ancient_oak';
           const isGroundPond = tile.obstacleKind === 'scenic_pond';
           const isTallLandmark =
             tile.obstacleKind === 'waterfall_cliff' ||
@@ -1349,20 +1403,58 @@ export class AdventureCanvasController {
             tile.obstacleKind === 'ruined_wall' ||
             tile.obstacleKind === 'sunken_shrine';
 
-          // Interior mountain peaks rise taller & interior forest canopies overlap lushly
+          // 4-bit cardinal masks (N=1, E=2, S=4, W=8) fuse adjacent mountain/forest floors
+          let mountainMask = 0;
+          let forestMask = 0;
+          let nSame = 0;
+          if (isMountain) {
+            const matchM = (nt?: typeof tile) =>
+              Boolean(nt && (nt.obstacleKind === 'mountain' || nt.obstacleKind === 'cavern_wall'));
+            if (matchM(grid[y - 1]?.[x])) { mountainMask |= 1; nSame++; }
+            if (matchM(row[x + 1])) { mountainMask |= 2; nSame++; }
+            if (matchM(grid[y + 1]?.[x])) { mountainMask |= 4; nSame++; }
+            if (matchM(row[x - 1])) { mountainMask |= 8; nSame++; }
+          } else if (isWoodland) {
+            const matchF = (nt?: typeof tile) =>
+              Boolean(nt && (nt.obstacleKind === 'forest' || nt.obstacleKind === 'ancient_oak'));
+            if (matchF(grid[y - 1]?.[x])) { forestMask |= 1; nSame++; }
+            if (matchF(row[x + 1])) { forestMask |= 2; nSame++; }
+            if (matchF(grid[y + 1]?.[x])) { forestMask |= 4; nSame++; }
+            if (matchF(row[x - 1])) { forestMask |= 8; nSame++; }
+          }
+
+          const obsKey = this.sprites.getObstacleAssetKey(
+            tile.obstacleKind,
+            tile.terrain,
+            x * 17 + y * 29,
+          );
+          const fallbackTex = () =>
+            this.sprites.getAdventureObstacleTexture(
+              tile.obstacleKind!,
+              biomeKey,
+              obsHash % 4,
+              mountainMask,
+            );
+          const resolvedObs = obsKey
+            ? this.sprites.getIllustratedObjectTexture(obsKey, fallbackTex)
+            : { texture: fallbackTex(), isIllustrated: false };
+          const obsTex = resolvedObs.texture;
+
+          // Interior mountain peaks rise taller & shoulder-interlock; forest canopies overlap lushly
           let clusterBoost = 1;
-          if (isMountain || isForest) {
-            let nSame = 0;
-            if (grid[y - 1]?.[x]?.obstacleKind === tile.obstacleKind) nSame++;
-            if (grid[y + 1]?.[x]?.obstacleKind === tile.obstacleKind) nSame++;
-            if (row[x - 1]?.obstacleKind === tile.obstacleKind) nSame++;
-            if (row[x + 1]?.obstacleKind === tile.obstacleKind) nSame++;
-            if (nSame >= 3) clusterBoost = isMountain ? 1.13 : 1.14;
-            else if (nSame === 2) clusterBoost = isMountain ? 1.05 : 1.07;
+          if (isMountain) {
+            if (nSame >= 3) clusterBoost = 1.16;
+            else if (nSame === 2) clusterBoost = 1.08;
+            else if (nSame === 1) clusterBoost = 1.03;
+          } else if (isForest) {
+            if (nSame >= 3) clusterBoost = 1.14;
+            else if (nSame === 2) clusterBoost = 1.07;
           }
 
           const baseSz = isMountain
-            ? 110
+            ? mountainMask !== 0
+              ? 120
+              : 114
             : isForest
               ? 100
               : tile.obstacleKind === 'waterfall_cliff'
@@ -1388,11 +1480,63 @@ export class AdventureCanvasController {
               ? 0.88 + rand01(0) * 0.26
               : 0.92 + rand01(0) * 0.16;
           const sz = Math.round(baseSz * scaleVar * clusterBoost);
-          const jitterX = (rand01(8) - 0.5) * (isFocalProp ? 6 : 10);
-          const jitterY = (rand01(16) - 0.5) * (isFocalProp ? 5 : 8);
+          const jitterX = (rand01(8) - 0.5) * (isMountain && mountainMask !== 0 ? 6 : isFocalProp ? 6 : 10);
+          const jitterY = (rand01(16) - 0.5) * (isMountain && mountainMask !== 0 ? 5 : isFocalProp ? 5 : 8);
           const flipX = !isGroundPond && ((obsHash >>> 24) & 1) === 1;
-          const tintPalette = [0xffffff, 0xf8f4ec, 0xf0f4f7, 0xf4efe5];
-          const obsTint = tintPalette[(obsHash >>> 25) & 3];
+          const obsTint = getBiomeHarmonizeTint(biomeKey, (obsHash >>> 25) & 3);
+
+          // Connected terrain-sampled ground beds beneath mountains, woodlands & focal ruins
+          if (isMountain) {
+            const gsp = this.borrowSprite(
+              this.groundBlendPool,
+              this.groundBlendLayer,
+              groundBlendCount++,
+            );
+            gsp.texture = this.sprites.getMountainFoothillBedTexture(
+              biomeKey,
+              mountainMask,
+              obsHash & 1,
+            );
+            gsp.anchor.set(0.5);
+            gsp.position.set(px + 32, py + 34);
+            const bedSz = Math.round(ADVENTURE_TILE_SIZE * 2.28);
+            gsp.width = bedSz;
+            gsp.height = bedSz;
+            gsp.alpha = fog === 1 ? 0.72 : 0.96;
+          } else if (isWoodland) {
+            const gsp = this.borrowSprite(
+              this.groundBlendPool,
+              this.groundBlendLayer,
+              groundBlendCount++,
+            );
+            gsp.texture = this.sprites.getForestFloorBedTexture(
+              biomeKey,
+              forestMask,
+              obsHash & 1,
+            );
+            gsp.anchor.set(0.5);
+            gsp.position.set(px + 32, py + 38);
+            const bedSz = Math.round(ADVENTURE_TILE_SIZE * 2.05);
+            gsp.width = bedSz;
+            gsp.height = bedSz;
+            gsp.alpha = fog === 1 ? 0.58 : 0.85;
+          } else if (isFocalProp && !isGroundPond) {
+            const gsp = this.borrowSprite(
+              this.groundBlendPool,
+              this.groundBlendLayer,
+              groundBlendCount++,
+            );
+            gsp.texture = this.sprites.getSiteFoundationPadTexture(
+              biomeKey,
+              'ruins',
+              obsHash & 1,
+            );
+            gsp.anchor.set(0.5);
+            gsp.position.set(px + 32 + jitterX * 0.5, py + 46 + jitterY * 0.5);
+            gsp.width = Math.round(sz * 1.12);
+            gsp.height = Math.round(sz * 0.74);
+            gsp.alpha = fog === 1 ? 0.62 : 0.88;
+          }
 
           if (!isGroundPond) {
             const sh = this.borrowSprite(
@@ -1402,13 +1546,24 @@ export class AdventureCanvasController {
             );
             sh.texture = shadowTex;
             sh.anchor.set(0.5);
-            sh.position.set(
-              px + ADVENTURE_TILE_SIZE / 2 + jitterX,
-              py + ADVENTURE_TILE_SIZE * 0.84 + jitterY,
-            );
-            sh.width = sz * 0.68;
-            sh.height = sz * 0.24;
-            sh.alpha = fog === 1 ? 0.3 : 0.45;
+            if (isMountain) {
+              // Subtle directional SE ambient slope shadow instead of a floating dark oval coaster
+              sh.position.set(
+                px + ADVENTURE_TILE_SIZE / 2 + jitterX + 12,
+                py + ADVENTURE_TILE_SIZE * 0.84 + jitterY + 4,
+              );
+              sh.width = sz * 0.74;
+              sh.height = sz * 0.2;
+              sh.alpha = fog === 1 ? 0.1 : 0.18;
+            } else {
+              sh.position.set(
+                px + ADVENTURE_TILE_SIZE / 2 + jitterX + 6,
+                py + ADVENTURE_TILE_SIZE * 0.84 + jitterY + 2,
+              );
+              sh.width = sz * 0.66;
+              sh.height = sz * 0.22;
+              sh.alpha = fog === 1 ? 0.2 : 0.3;
+            }
           }
 
           const osp = this.borrowSprite(this.obstaclePool, this.obstacleLayer, obstacleCount++);
@@ -1429,6 +1584,26 @@ export class AdventureCanvasController {
             Math.round(jitterY) +
             (isGroundPond ? 8 : isMountain || isTallLandmark ? 25 : isForest ? 22 : 20);
           osp.alpha = fog === 1 ? 0.75 : 1;
+
+          // Foreground real-terrain seam wrap over the bottom cutout edge of mountains & trees
+          if (isMountain || isWoodland) {
+            const wsp = this.borrowSprite(
+              this.obstacleWrapPool,
+              this.obstacleLayer,
+              obstacleWrapCount++,
+            );
+            wsp.texture = this.sprites.getTerrainSeamWrapTexture(
+              biomeKey,
+              isMountain ? 'mountain' : 'forest',
+              obsHash % 3,
+            );
+            wsp.anchor.set(0.5, isMountain ? 0.72 : 0.74);
+            wsp.position.set(osp.x, osp.y + sz * (isMountain ? 0.04 : 0.03));
+            wsp.width = Math.round(sz * (isMountain ? 1.06 : 0.84));
+            wsp.height = Math.round(sz * (isMountain ? 0.46 : 0.36));
+            wsp.zIndex = osp.zIndex + 0.5;
+            wsp.alpha = fog === 1 ? (isMountain ? 0.74 : 0.64) : isMountain ? 0.96 : 0.88;
+          }
         }
 
         // Crisp world-space biome ambient life specks (fireflies, snow flurries, waterfall mist, lava embers, cavern spores)
@@ -1516,11 +1691,13 @@ export class AdventureCanvasController {
     this.activeWaterShimmerCount = shimmerCount;
     this.hideUnused(this.blendPool, blendCount);
     this.hideUnused(this.shorePool, shoreCount);
+    this.hideUnused(this.groundBlendPool, groundBlendCount);
     this.hideUnused(this.bridgePool, bridgeCount);
     this.hideUnused(this.roadPool, roadCount);
     this.hideUnused(this.decorPool, decorCount);
     this.hideUnused(this.obstacleShadowPool, obsShadowCount);
     this.hideUnused(this.obstaclePool, obstacleCount);
+    this.hideUnused(this.obstacleWrapPool, obstacleWrapCount);
     this.hideUnused(this.ambientLifePool, ambientCount);
     this.hideUnused(this.fogPool, fogCount);
 
@@ -1824,20 +2001,148 @@ export class AdventureCanvasController {
       const isMajorLandmark =
         obj.type === 'town' || obj.type === 'dragon_utopia' || obj.type === 'creature_bank';
 
+      const tileObjTerrain = state.map.layers[this.activeLayer]?.[obj.coord.y]?.[obj.coord.x]?.terrain;
+      const tileBiomeKey = this.getTileBiomeKey(obj.coord.x, obj.coord.y);
+      const isWaterTile = tileObjTerrain === 'water';
+
+      let padKind: SitePadKind | null = null;
+      let wrapKind: SeamWrapKind | null = null;
+      if (!isWaterTile) {
+        if (obj.type === 'town') {
+          padKind = 'town';
+          wrapKind = 'town';
+        } else if (obj.type === 'dwelling') {
+          const cid = obj.data.creatureId;
+          const cDef = cid ? CREATURES[cid] : undefined;
+          const rawFaction = cDef?.faction ?? 'neutral';
+          const effFaction = isCustomFaction(rawFaction)
+            ? getFactionMeta(rawFaction).visualTemplate ?? 'castle'
+            : rawFaction;
+          padKind =
+            effFaction === 'rampart' || effFaction === 'neutral'
+              ? 'dwelling_earth'
+              : 'dwelling_stone';
+          wrapKind = 'dwelling';
+        } else if (obj.type === 'mine') {
+          padKind = 'mine';
+          wrapKind = 'mine';
+        } else if (GROUNDED_STRUCTURE_TYPES.has(obj.type)) {
+          padKind = 'structure';
+          wrapKind = 'structure';
+        }
+      }
+
       entry.sprite.width = w;
       entry.sprite.height = h;
       entry.sprite.position.set(wx, wy);
       entry.sprite.zIndex =
         obj.coord.y * 100 + (obj.type === 'town' ? 60 : isMajorLandmark ? 50 : isPickup ? 28 : 40);
       entry.sprite.alpha = fog === 1 ? 0.72 : 1;
+      entry.sprite.tint =
+        padKind && obj.type !== 'town' ? getBiomeHarmonizeTint(tileBiomeKey, 0) : 0xffffff;
 
-      // Grounded elliptical contact shadow scaled proportionally to object footprint
-      const shadowWidthFactor = obj.type === 'town' ? 0.78 : isMajorLandmark ? 0.74 : isPickup ? 0.58 : 0.66;
-      const shadowHeightFactor = obj.type === 'town' ? 0.25 : isMajorLandmark ? 0.24 : isPickup ? 0.2 : 0.22;
-      entry.shadow.position.set(wx + (isMajorLandmark ? 4 : 2), wy - (isPickup ? 4 : 7));
+      // Prepared site foundation pad beneath buildings (sits below roadLayer so roads join plazas)
+      if (padKind) {
+        const padTex = this.sprites.getSiteFoundationPadTexture(
+          tileBiomeKey,
+          padKind,
+          (obj.coord.x * 7 + obj.coord.y * 13) & 1,
+        );
+        if (!entry.groundPad) {
+          entry.groundPad = new Sprite(padTex);
+          entry.groundPad.anchor.set(0.5, 0.56);
+          this.objectGroundLayer.addChild(entry.groundPad);
+        } else {
+          entry.groundPad.texture = padTex;
+        }
+        entry.groundPad.visible = true;
+        entry.groundPad.position.set(wx, wy - h * 0.04);
+        const padWf =
+          obj.type === 'town'
+            ? 1.18
+            : obj.type === 'dwelling'
+              ? 1.24
+              : obj.type === 'mine'
+                ? 1.22
+                : 1.14;
+        const padHf =
+          obj.type === 'town'
+            ? 0.68
+            : obj.type === 'dwelling'
+              ? 0.66
+              : obj.type === 'mine'
+                ? 0.68
+                : 0.62;
+        entry.groundPad.width = Math.round(w * padWf);
+        entry.groundPad.height = Math.round(h * padHf);
+        entry.groundPad.alpha = fog === 1 ? 0.66 : 0.94;
+      } else if (entry.groundPad) {
+        entry.groundPad.visible = false;
+      }
+
+      // Foreground real-terrain seam wrap hugging outer base corners while keeping doorways clear
+      if (wrapKind) {
+        const wrapTex = this.sprites.getTerrainSeamWrapTexture(
+          tileBiomeKey,
+          wrapKind,
+          (obj.coord.x * 5 + obj.coord.y * 11) % 3,
+        );
+        if (!entry.groundWrap) {
+          entry.groundWrap = new Sprite(wrapTex);
+          entry.groundWrap.anchor.set(0.5, 0.72);
+          this.objectLayer.addChild(entry.groundWrap);
+        } else {
+          entry.groundWrap.texture = wrapTex;
+        }
+        entry.groundWrap.visible = true;
+        entry.groundWrap.position.set(wx, wy + h * 0.02);
+        const wrapWf =
+          obj.type === 'town'
+            ? 0.94
+            : obj.type === 'dwelling'
+              ? 0.96
+              : obj.type === 'mine'
+                ? 1.02
+                : 0.9;
+        const wrapHf =
+          obj.type === 'town'
+            ? 0.34
+            : obj.type === 'dwelling'
+              ? 0.38
+              : obj.type === 'mine'
+                ? 0.4
+                : 0.34;
+        entry.groundWrap.width = Math.round(w * wrapWf);
+        entry.groundWrap.height = Math.round(h * wrapHf);
+        entry.groundWrap.zIndex =
+          obj.type === 'town' ? entry.sprite.zIndex + 1.5 : entry.sprite.zIndex + 0.5;
+        entry.groundWrap.alpha = fog === 1 ? 0.68 : 0.92;
+      } else if (entry.groundWrap) {
+        entry.groundWrap.visible = false;
+      }
+
+      // Grounded directional SE contact shadow scaled proportionally to object footprint
+      const shadowWidthFactor =
+        obj.type === 'town' ? 0.8 : padKind ? 0.72 : isMajorLandmark ? 0.74 : isPickup ? 0.58 : 0.66;
+      const shadowHeightFactor =
+        padKind ? 0.22 : isMajorLandmark ? 0.24 : isPickup ? 0.2 : 0.22;
+      entry.shadow.position.set(
+        wx + (obj.type === 'town' ? 12 : padKind ? 8 : isMajorLandmark ? 4 : 2),
+        wy - (padKind ? 3 : isPickup ? 4 : 7),
+      );
       entry.shadow.width = w * shadowWidthFactor;
       entry.shadow.height = h * shadowHeightFactor;
-      entry.shadow.alpha = fog === 1 ? 0.34 : isMajorLandmark ? 0.68 : isPickup ? 0.52 : 0.6;
+      entry.shadow.alpha = padKind
+        ? fog === 1
+          ? 0.16
+          : obj.type === 'town'
+            ? 0.3
+            : 0.26
+        : fog === 1
+          ? 0.26
+          : isPickup
+            ? 0.36
+            : 0.44;
 
       // Progressive Town Fortifications (Village -> Town/Fort -> City/Citadel -> Capitol/Castle + Grail)
       if (obj.type === 'town' && town) {
@@ -1883,6 +2188,8 @@ export class AdventureCanvasController {
       if (!activeObjectIds.has(id)) {
         entry.sprite.destroy();
         entry.shadow.destroy();
+        entry.groundPad?.destroy();
+        entry.groundWrap?.destroy();
         entry.flag?.destroy();
         entry.fortGraphic?.destroy();
         this.objectSprites.delete(id);
@@ -2441,11 +2748,13 @@ export class AdventureCanvasController {
     this.activeWaterShimmerCount = 0;
     this.blendPool.length = 0;
     this.shorePool.length = 0;
+    this.groundBlendPool.length = 0;
     this.bridgePool.length = 0;
     this.roadPool.length = 0;
     this.decorPool.length = 0;
     this.obstacleShadowPool.length = 0;
     this.obstaclePool.length = 0;
+    this.obstacleWrapPool.length = 0;
     this.ambientLifePool.length = 0;
     this.ambientLifeSpecs.length = 0;
     this.fogPool.length = 0;

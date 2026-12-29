@@ -680,9 +680,12 @@ export function drawContactShadow(
   ctx.restore();
 }
 
+export type GroundYardStyle = 'natural' | 'dirt_yard' | 'stone_plaza' | 'rock_apron';
+
 /**
- * Integrated biome-matched earth/moss/snow/ash blending skirt beneath structures,
- * statues, ruins, and mountains so objects feel rooted into the terrain.
+ * Integrated biome-matched earth/moss/snow/ash blending patch beneath structures,
+ * statues, ruins, and mountains so objects feel rooted into the terrain rather
+ * than floating over a dark centered oval saucer.
  */
 export function drawGroundApron(
   ctx: CanvasRenderingContext2D,
@@ -692,25 +695,138 @@ export function drawGroundApron(
   ry: number,
   biome: BiomeArtTheme,
   seed: number,
-  opts?: { tufts?: boolean; pebbles?: boolean; intensity?: number },
+  opts?: {
+    tufts?: boolean;
+    pebbles?: boolean;
+    intensity?: number;
+    yardStyle?: GroundYardStyle;
+    castShadow?: boolean;
+  },
 ): void {
   const rng = mulberry32(seed);
   const intensity = opts?.intensity ?? 0.65;
+  const yardStyle: GroundYardStyle = opts?.yardStyle ?? 'natural';
 
-  // Soft feathered biome-toned earth halo
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(1, Math.max(0.2, ry / Math.max(1, rx)));
-  const g = ctx.createRadialGradient(0, 0, rx * 0.18, 0, 0, rx);
-  g.addColorStop(0, rgba(mixHex(biome.groundDark, biome.shadowTint, 0.35), 0.72 * intensity));
-  g.addColorStop(0.58, rgba(biome.groundBase, 0.42 * intensity));
-  g.addColorStop(0.84, rgba(biome.groundLight, 0.15 * intensity));
-  g.addColorStop(1, rgba(biome.groundBase, 0));
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, rx, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  // Soft directional southeast ambient shadow (never a dark centered saucer)
+  if (opts?.castShadow !== false) {
+    ctx.save();
+    ctx.translate(cx + rx * 0.16, cy + ry * 0.14);
+    ctx.scale(1, Math.max(0.2, (ry * 0.92) / Math.max(1, rx * 0.92)));
+    const sg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx * 0.92);
+    sg.addColorStop(0, rgba(biome.shadowTint, 0.28 * intensity));
+    sg.addColorStop(0.55, rgba(biome.shadowTint, 0.14 * intensity));
+    sg.addColorStop(1, rgba(biome.shadowTint, 0));
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Multi-lobe organic biome-blended base patch fading smoothly to 0 alpha
+  const lobes = 5;
+  for (let i = 0; i < lobes; i++) {
+    const a = (i / lobes) * Math.PI * 2 + rng() * 0.7;
+    const ox = i === 0 ? 0 : Math.cos(a) * rx * (0.24 + rng() * 0.14);
+    const oy = i === 0 ? 0 : Math.sin(a) * ry * (0.22 + rng() * 0.14);
+    const lrx = rx * (i === 0 ? 0.92 : 0.48 + rng() * 0.22);
+    const lry = ry * (i === 0 ? 0.92 : 0.50 + rng() * 0.22);
+    ctx.save();
+    ctx.translate(cx + ox, cy + oy);
+    ctx.scale(1, Math.max(0.2, lry / Math.max(1, lrx)));
+    const coreTone =
+      yardStyle === 'dirt_yard'
+        ? mixHex(biome.groundBase, biome.roadDirt, 0.55)
+        : yardStyle === 'stone_plaza'
+          ? mixHex(biome.groundBase, biome.roadCobble, 0.42)
+          : yardStyle === 'rock_apron'
+            ? mixHex(biome.groundBase, biome.rockBase, 0.52)
+            : i % 2 === 0
+              ? biome.groundBase
+              : mixHex(biome.groundBase, biome.groundLight, 0.45);
+    const g = ctx.createRadialGradient(0, 0, lrx * 0.12, 0, 0, lrx);
+    g.addColorStop(0, rgba(coreTone, (i === 0 ? 0.62 : 0.42) * intensity));
+    g.addColorStop(0.55, rgba(mixHex(coreTone, biome.groundBase, 0.5), 0.30 * intensity));
+    g.addColorStop(1, rgba(biome.groundBase, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, lrx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Painterly curved brush dabs matching terrainArt.ts texture language
+  const dabCount = yardStyle === 'natural' ? 8 : 11;
+  for (let i = 0; i < dabCount; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = 0.25 + rng() * 0.55;
+    const dx = cx + Math.cos(a) * rx * dist;
+    const dy = cy + Math.sin(a) * ry * dist;
+    const len = 5 + rng() * 7;
+    ctx.save();
+    ctx.strokeStyle = rgba(
+      i % 3 === 0 ? biome.groundLight : i % 3 === 1 ? biome.groundDark : biome.mossColor,
+      0.24 * intensity,
+    );
+    ctx.lineWidth = 1.6 + rng() * 1.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(dx - len * 0.5, dy);
+    ctx.quadraticCurveTo(dx, dy + (rng() - 0.5) * 3.5, dx + len * 0.5, dy + (rng() - 0.5) * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Yard surface treatment (compacted earth forecourt or irregular flagstones)
+  if (yardStyle === 'dirt_yard' || yardStyle === 'stone_plaza') {
+    const pathTone =
+      yardStyle === 'dirt_yard'
+        ? mixHex(biome.groundBase, biome.roadDirt, 0.62)
+        : mixHex(biome.groundBase, biome.roadCobble, 0.48);
+    ctx.save();
+    ctx.translate(cx, cy + ry * 0.34);
+    ctx.scale(1, Math.max(0.28, (ry * 0.62) / Math.max(1, rx * 0.54)));
+    const pg = ctx.createRadialGradient(0, 0, rx * 0.06, 0, 0, rx * 0.54);
+    pg.addColorStop(0, rgba(pathTone, 0.58 * intensity));
+    pg.addColorStop(0.65, rgba(pathTone, 0.28 * intensity));
+    pg.addColorStop(1, rgba(pathTone, 0));
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx * 0.54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (yardStyle === 'stone_plaza') {
+      const stoneCount = 7 + Math.floor(rng() * 5);
+      for (let i = 0; i < stoneCount; i++) {
+        const a = rng() * Math.PI * 2;
+        const dist = 0.14 + rng() * 0.42;
+        const sx = cx + Math.cos(a) * rx * dist;
+        const sy = cy + ry * 0.18 + Math.sin(a) * ry * dist * 0.72;
+        const sw = 4.2 + rng() * 4.2;
+        const sh = 2.0 + rng() * 1.8;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, sw, sh, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
+        fillAndInk(
+          ctx,
+          i % 3 === 0 ? biome.ruinLight : i % 3 === 1 ? biome.ruinBase : biome.roadCobble,
+          rgba(biome.roadCobbleMortar, 0.48),
+          0.5,
+        );
+      }
+    }
+  } else if (yardStyle === 'rock_apron') {
+    const spurCount = 5;
+    for (let i = 0; i < spurCount; i++) {
+      const a = (i / spurCount) * Math.PI * 2 + rng() * 0.5;
+      const sx = cx + Math.cos(a) * rx * (0.42 + rng() * 0.25);
+      const sy = cy + Math.sin(a) * ry * (0.35 + rng() * 0.28);
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 6 + rng() * 6, 2.5 + rng() * 2.2, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(mixHex(biome.rockBase, biome.groundBase, 0.48), 0.42 * intensity);
+      ctx.fill();
+    }
+  }
 
   if (opts?.pebbles !== false) {
     const pCount = Math.floor(4 + rng() * 5);
@@ -719,14 +835,14 @@ export function drawGroundApron(
       const dist = 0.45 + rng() * 0.42;
       const px = cx + Math.cos(a) * rx * dist;
       const py = cy + Math.sin(a) * ry * dist;
-      const pr = 1.6 + rng() * 2.5;
+      const pr = 1.6 + rng() * 2.4;
       ctx.beginPath();
-      ctx.ellipse(px, py, pr * 1.25, pr * 0.7, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+      ctx.ellipse(px, py, pr * 1.25, pr * 0.68, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
       fillAndInk(
         ctx,
         i % 2 === 0 ? biome.rockLight : biome.rockBase,
-        rgba(biome.inkColor, 0.52),
-        0.55,
+        rgba(biome.inkColor, 0.44),
+        0.5,
       );
     }
   }
@@ -746,6 +862,435 @@ export function drawGroundApron(
         ctx.stroke();
       }
     }
+  }
+}
+
+/**
+ * Scalloped terrain-bleed skirt drawn AFTER mountain crags, cliffs, mesas, and
+ * rocky outcrops so the lower 22–34% melts organically into the map surface.
+ */
+export function drawTerrainBlendSkirt(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  width: number,
+  height: number,
+  biome: BiomeArtTheme,
+  seed: number,
+  opts?: { reachPct?: number; intensity?: number },
+): void {
+  const rng = mulberry32(seed);
+  const reachPct = clamp(opts?.reachPct ?? 0.28, 0.16, 0.42);
+  const intensity = opts?.intensity ?? 0.9;
+  const hw = width * 0.54;
+  const skirtH = Math.max(10, height * reachPct);
+  const topY = baseY - skirtH;
+
+  // Determine biome-matched skirt hues (snowdrifts, sand tongues, ash, moss/grass)
+  const skirtMain =
+    biome.key === 'snow'
+      ? '#dce6ee'
+      : biome.key === 'sand'
+        ? '#d9a85e'
+        : biome.key === 'lava'
+          ? '#3b2c2a'
+          : mixHex(biome.groundBase, biome.mossColor, 0.35);
+  const skirtLight =
+    biome.key === 'snow'
+      ? '#eef5fa'
+      : biome.key === 'sand'
+        ? '#efc782'
+        : biome.key === 'lava'
+          ? '#593d35'
+          : biome.groundLight;
+  const skirtDark =
+    biome.key === 'snow'
+      ? '#9fb4c7'
+      : biome.key === 'sand'
+        ? '#a87638'
+        : biome.key === 'lava'
+          ? '#1e1615'
+          : mixHex(biome.groundDark, biome.shadowTint, 0.32);
+
+  // Scalloped vertical fade polygon climbing lower rock crevices
+  const segs = 10;
+  const ridgePts: Array<[number, number]> = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const x = lerp(cx - hw, cx + hw, t);
+    const arch = Math.sin(t * Math.PI);
+    const climb = (0.35 + arch * 0.65) * (0.55 + rng() * 0.65);
+    ridgePts.push([x, baseY - skirtH * climb]);
+  }
+  const poly: Array<[number, number]> = [
+    ...ridgePts,
+    [cx + hw * 1.06, baseY + 5],
+    [cx - hw * 1.06, baseY + 5],
+  ];
+
+  ctx.save();
+  polyPath(ctx, poly);
+  const g = ctx.createLinearGradient(cx, topY, cx, baseY + 6);
+  g.addColorStop(0, rgba(skirtMain, 0));
+  g.addColorStop(0.32, rgba(skirtLight, 0.42 * intensity));
+  g.addColorStop(0.68, rgba(skirtMain, 0.78 * intensity));
+  g.addColorStop(0.9, rgba(skirtDark, 0.46 * intensity));
+  g.addColorStop(1, rgba(skirtMain, 0));
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.restore();
+
+  // Upward-creeping biome tendrils (mossy shoulders, snowdrifts, sand ripples, ash cracks)
+  const tendrilCount = biome.key === 'snow' || biome.key === 'sand' ? 4 : 5;
+  for (let i = 0; i < tendrilCount; i++) {
+    const t = (i + 0.5) / tendrilCount + (rng() - 0.5) * 0.14;
+    const tx = lerp(cx - hw * 0.76, cx + hw * 0.76, clamp(t, 0.08, 0.92));
+    const th = skirtH * (0.45 + rng() * 0.55);
+    const tw = 9 + rng() * 10;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(tx - tw, baseY + 2);
+    ctx.quadraticCurveTo(tx - tw * 0.35, baseY - th * 0.72, tx, baseY - th);
+    ctx.quadraticCurveTo(tx + tw * 0.38, baseY - th * 0.6, tx + tw, baseY + 2);
+    ctx.closePath();
+    const tg = ctx.createLinearGradient(tx, baseY - th, tx, baseY + 3);
+    tg.addColorStop(0, rgba(skirtLight, 0.08 * intensity));
+    tg.addColorStop(0.45, rgba(skirtLight, 0.46 * intensity));
+    tg.addColorStop(0.85, rgba(skirtMain, 0.62 * intensity));
+    tg.addColorStop(1, rgba(skirtMain, 0));
+    ctx.fillStyle = tg;
+    ctx.fill();
+    ctx.restore();
+
+    if (biome.key === 'lava' && i % 2 === 0) {
+      ctx.strokeStyle = rgba('#ff6e24', 0.42 * intensity);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(tx - 2, baseY - th * 0.65);
+      ctx.lineTo(tx + 3, baseY - th * 0.2);
+      ctx.lineTo(tx - 1, baseY + 1);
+      ctx.stroke();
+    } else if (biome.key === 'sand') {
+      ctx.strokeStyle = rgba('#f7dc9c', 0.4 * intensity);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(tx - tw * 0.65, baseY - th * 0.28);
+      ctx.quadraticCurveTo(tx, baseY - th * 0.42, tx + tw * 0.65, baseY - th * 0.22);
+      ctx.stroke();
+    }
+  }
+}
+
+/**
+ * Overlapping foreground tufts, pebbles, moss puffs, snowbanks, or sand wisps
+ * painted LAST over the bottom seam of mountains, dwellings, towns, and ruins.
+ */
+export function drawForegroundGroundWrap(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  width: number,
+  biome: BiomeArtTheme,
+  seed: number,
+  opts?: { density?: number; includeScrub?: boolean },
+): void {
+  const rng = mulberry32(seed);
+  const density = opts?.density ?? 1;
+  const hw = width * 0.5;
+  const count = Math.max(4, Math.round((width / 14) * density));
+
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) / count + (rng() - 0.5) * (0.65 / count);
+    const x = lerp(cx - hw, cx + hw, clamp(t, 0.02, 0.98));
+    const y = baseY - 2 + (rng() - 0.35) * 6;
+
+    if (biome.key === 'snow') {
+      const rx = 5 + rng() * 7;
+      const ry = 2.4 + rng() * 2.4;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, (rng() - 0.5) * 0.22, 0, Math.PI * 2);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(240,247,252,0.88)' : 'rgba(202,218,232,0.82)';
+      ctx.fill();
+      ctx.strokeStyle = rgba(biome.inkColor, 0.2);
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    } else if (biome.key === 'sand') {
+      ctx.beginPath();
+      ctx.ellipse(x, y, 6 + rng() * 8, 2.0 + rng() * 2.0, (rng() - 0.5) * 0.16, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(i % 2 === 0 ? '#e8bd76' : '#c9944c', 0.65);
+      ctx.fill();
+      if (i % 4 === 0) {
+        ctx.beginPath();
+        ctx.ellipse(x + 2, y + 1, 2.2 + rng() * 2.2, 1.3 + rng() * 1.1, 0, 0, Math.PI * 2);
+        fillAndInk(ctx, biome.rockBase, rgba(biome.inkColor, 0.45), 0.5);
+      }
+    } else if (biome.key === 'lava') {
+      const r = 2.4 + rng() * 3.4;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 1.3, r * 0.72, (rng() - 0.5) * 0.35, 0, Math.PI * 2);
+      fillAndInk(
+        ctx,
+        i % 3 === 0 ? biome.rockLight : biome.rockDark,
+        rgba(biome.inkColor, 0.55),
+        0.55,
+      );
+      if (i % 5 === 0) {
+        ctx.fillStyle = 'rgba(255, 118, 36, 0.52)';
+        ctx.beginPath();
+        ctx.arc(x, y - 0.5, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Overlapping biome stone/moss mound or grass blade cluster
+      if (i % 3 === 0) {
+        const pr = 2.2 + rng() * 3.0;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 0.5, pr * 1.3, pr * 0.68, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+        fillAndInk(ctx, i % 2 === 0 ? biome.rockLight : biome.rockBase, rgba(biome.inkColor, 0.48), 0.55);
+      } else {
+        if (biome.key === 'grass' || biome.key === 'swamp' || biome.key === 'cursed' || biome.key === 'rough') {
+          ctx.beginPath();
+          ctx.ellipse(x, y + 1, 5.2 + rng() * 3.5, 2.5 + rng() * 1.4, 0, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(biome.mossColor, 0.58);
+          ctx.fill();
+        }
+        for (let b = -1; b <= 1; b++) {
+          const bh = 4.5 + rng() * 4.2 + (opts?.includeScrub && i % 4 === 1 ? 2.5 : 0);
+          ctx.beginPath();
+          ctx.moveTo(x + b * 1.6, y + 1);
+          ctx.quadraticCurveTo(x + b * 3.4, y - bh * 0.55, x + b * 4.6 + (rng() - 0.5) * 1.5, y - bh);
+          ctx.strokeStyle = b === 0 ? biome.foliageLight : biome.foliageBase;
+          ctx.lineWidth = 1.25;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Irregular stepped stone/fieldstone foundation terrace slightly wider than a
+ * building so structures feel physically excavated and built upon the ground.
+ * Intentionally omits a hard bottom cutout outline.
+ */
+export function drawEmbeddedFoundation(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  wx: number,
+  wy: number,
+  plinthH: number,
+  biome: BiomeArtTheme,
+  stoneColor: string,
+  seed: number,
+  opts?: { entrancePath?: boolean; stoopWidth?: number },
+): void {
+  const rng = mulberry32(seed);
+  const fx = (wx + 8) * 0.5;
+  const fy = (wy + 6) * 0.22;
+  const h = Math.max(4, plinthH);
+
+  // Subtle dirt/mortar bedding skirt around the foundation foot
+  ctx.save();
+  ctx.translate(cx, baseY + 1);
+  ctx.scale(1, Math.max(0.24, (fy * 1.5) / Math.max(1, fx * 1.18)));
+  const bg = ctx.createRadialGradient(0, 0, fx * 0.35, 0, 0, fx * 1.18);
+  bg.addColorStop(0, rgba(mixHex(biome.groundDark, biome.shadowTint, 0.28), 0.52));
+  bg.addColorStop(0.7, rgba(biome.groundBase, 0.24));
+  bg.addColorStop(1, rgba(biome.groundBase, 0));
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(0, 0, fx * 1.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Optional worn approach path tapering forward (+y) into terrain
+  if (opts?.entrancePath !== false) {
+    const sw = opts?.stoopWidth ?? Math.max(10, wx * 0.26);
+    const pGrad = ctx.createLinearGradient(cx, baseY - 2, cx, baseY + 13);
+    pGrad.addColorStop(0, rgba(mixHex(stoneColor, biome.roadCobble, 0.5), 0.85));
+    pGrad.addColorStop(0.55, rgba(mixHex(biome.roadDirt, biome.groundBase, 0.35), 0.52));
+    pGrad.addColorStop(1, rgba(biome.groundBase, 0));
+    polyPath(ctx, [
+      [cx - sw * 0.72, baseY - 1],
+      [cx + sw * 0.72, baseY - 1],
+      [cx + sw * 1.18, baseY + 13],
+      [cx - sw * 1.18, baseY + 13],
+    ]);
+    ctx.fillStyle = pGrad;
+    ctx.fill();
+    // 2 flat stepping flagstones at entrance stoop
+    for (let s = 0; s < 2; s++) {
+      ctx.beginPath();
+      ctx.ellipse(cx + (s === 0 ? -2 : 2.5), baseY + 2 + s * 4.2, sw * (0.48 - s * 0.1), 2.1, (rng() - 0.5) * 0.2, 0, Math.PI * 2);
+      fillAndInk(ctx, mixHex(stoneColor, biome.ruinLight, 0.28), rgba(biome.inkColor, 0.38), 0.55);
+    }
+  }
+
+  // Stepped isometric masonry terrace (left sunlit, right cool shaded, open bottom)
+  const pLeft: [number, number] = [cx - fx, baseY - fy];
+  const pBot: [number, number] = [cx, baseY + 2];
+  const pRight: [number, number] = [cx + fx, baseY - fy];
+  const pBack: [number, number] = [cx, baseY - fy * 2];
+
+  const tLeft: [number, number] = [pLeft[0], pLeft[1] - h];
+  const tBot: [number, number] = [pBot[0], pBot[1] - h];
+  const tRight: [number, number] = [pRight[0], pRight[1] - h];
+  const tBack: [number, number] = [pBack[0], pBack[1] - h];
+
+  // Top stone terrace face
+  polyPath(ctx, [tLeft, tBot, tRight, tBack]);
+  ctx.fillStyle = mixHex(stoneColor, biome.groundLight, 0.16);
+  ctx.fill();
+
+  // Left sunlit face with rising soil dampness
+  const lg = ctx.createLinearGradient(pLeft[0], tLeft[1], pBot[0], pBot[1]);
+  lg.addColorStop(0, litColor(stoneColor, 'left'));
+  lg.addColorStop(0.62, stoneColor);
+  lg.addColorStop(1, mixHex(stoneColor, biome.groundDark, 0.52));
+  polyPath(ctx, [pLeft, pBot, tBot, tLeft]);
+  ctx.fillStyle = lg;
+  ctx.fill();
+
+  // Right shaded face with rising soil dampness
+  const rg = ctx.createLinearGradient(pBot[0], tBot[1], pRight[0], pRight[1]);
+  rg.addColorStop(0, litColor(stoneColor, 'right'));
+  rg.addColorStop(0.6, shadeHex(stoneColor, 0.68));
+  rg.addColorStop(1, mixHex(biome.groundDark, biome.shadowTint, 0.45));
+  polyPath(ctx, [pBot, pRight, tRight, tBot]);
+  ctx.fillStyle = rg;
+  ctx.fill();
+
+  // Individual fieldstone joint strokes across front faces
+  ctx.strokeStyle = rgba(biome.inkColor, 0.34);
+  ctx.lineWidth = 0.7;
+  for (let i = 1; i <= 4; i++) {
+    const t = i / 5;
+    const lx = lerp(pLeft[0], pBot[0], t);
+    const ly = lerp(pLeft[1], pBot[1], t);
+    ctx.beginPath();
+    ctx.moveTo(lx, ly - h + 0.5);
+    ctx.lineTo(lx, ly - 1.5);
+    ctx.stroke();
+
+    const rx2 = lerp(pBot[0], pRight[0], t);
+    const ry2 = lerp(pBot[1], pRight[1], t);
+    ctx.beginPath();
+    ctx.moveTo(rx2, ry2 - h + 0.5);
+    ctx.lineTo(rx2, ry2 - 1.5);
+    ctx.stroke();
+  }
+
+  // Ink ONLY top perimeter and vertical corners — NO hard bottom cutout line!
+  ctx.strokeStyle = rgba(biome.inkColor, 0.68);
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(pLeft[0], pLeft[1] - 1);
+  ctx.lineTo(tLeft[0], tLeft[1]);
+  ctx.lineTo(tBot[0], tBot[1]);
+  ctx.lineTo(tRight[0], tRight[1]);
+  ctx.lineTo(pRight[0], pRight[1] - 1);
+  ctx.moveTo(tBot[0], tBot[1]);
+  ctx.lineTo(pBot[0], pBot[1] - 1);
+  ctx.stroke();
+
+  // Mossy corner stones tucking terrace flanks into terrain
+  for (let i = 0; i < 4; i++) {
+    const side = i < 2 ? -1 : 1;
+    const sx = cx + side * fx * (0.48 + rng() * 0.48);
+    const sy = baseY - fy * (0.15 + rng() * 0.65) + 1.5;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 3.0 + rng() * 2.5, 1.8 + rng() * 1.1, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
+    fillAndInk(ctx, mixHex(stoneColor, biome.mossColor, 0.25), rgba(biome.inkColor, 0.38), 0.5);
+  }
+}
+
+/**
+ * Adds subtle biome-reactive weathering along pitched roofs and eaves:
+ * drifted snow + icicles on snow, clinging moss on grass/swamp, sand dust on
+ * sand, and warm ash/ember highlights on lava.
+ */
+export function drawRoofBiomeWeathering(
+  ctx: CanvasRenderingContext2D,
+  ridgePts: ReadonlyArray<[number, number]>,
+  eavePts: ReadonlyArray<[number, number]>,
+  biome: BiomeArtTheme,
+  seed: number,
+): void {
+  if (ridgePts.length === 0 || eavePts.length < 2) return;
+  const rng = mulberry32(seed);
+  if (biome.key === 'snow') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(242, 248, 255, 0.9)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(eavePts[0][0], eavePts[0][1] - 1);
+    for (const p of ridgePts) ctx.lineTo(p[0], p[1] + 0.5);
+    ctx.lineTo(eavePts[eavePts.length - 1][0], eavePts[eavePts.length - 1][1] - 1);
+    ctx.stroke();
+
+    // Small glistening snow puffs along eave line
+    for (let i = 0; i < eavePts.length - 1; i++) {
+      const a = eavePts[i];
+      const b = eavePts[i + 1];
+      const steps = 3;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = lerp(a[0], b[0], t);
+        const py = lerp(a[1], b[1], t);
+        ctx.fillStyle = 'rgba(235, 245, 255, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3.2 + rng() * 2.2, 1.8 + rng() * 1.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (rng() > 0.55) {
+          ctx.fillStyle = 'rgba(186, 224, 245, 0.78)';
+          ctx.beginPath();
+          ctx.moveTo(px - 1, py + 1);
+          ctx.lineTo(px + 1, py + 1);
+          ctx.lineTo(px, py + 4 + rng() * 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  } else if (biome.key === 'grass' || biome.key === 'swamp' || biome.key === 'cursed') {
+    const mossCol = biome.key === 'swamp' ? '#567834' : biome.key === 'cursed' ? '#3d5c4c' : '#5e8034';
+    for (let i = 0; i < eavePts.length - 1; i++) {
+      const a = eavePts[i];
+      const b = eavePts[i + 1];
+      for (let s = 0; s < 3; s++) {
+        const t = 0.15 + rng() * 0.7;
+        const px = lerp(a[0], b[0], t);
+        const py = lerp(a[1], b[1], t) - rng() * 4;
+        ctx.fillStyle = rgba(mossCol, biome.key === 'swamp' ? 0.65 : 0.42);
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3.5 + rng() * 3.0, 1.8 + rng() * 1.4, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (biome.key === 'sand') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(235, 198, 132, 0.42)';
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(eavePts[0][0], eavePts[0][1] - 1);
+    for (const p of ridgePts) ctx.lineTo(p[0], p[1] + 1);
+    ctx.stroke();
+    ctx.restore();
+  } else if (biome.key === 'lava') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 122, 42, 0.34)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(eavePts[0][0], eavePts[0][1]);
+    ctx.lineTo(eavePts[eavePts.length - 1][0], eavePts[eavePts.length - 1][1]);
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -940,21 +1485,29 @@ export function drawRockCrag(
   height: number,
   biome: BiomeArtTheme,
   seed: number,
-  opts?: { snowCap?: boolean; lavaGlow?: boolean; sharp?: boolean },
+  opts?: {
+    snowCap?: boolean;
+    lavaGlow?: boolean;
+    sharp?: boolean;
+    openBase?: boolean;
+    foothillBlend?: boolean;
+  },
 ): void {
   const rng = mulberry32(seed);
+  const openBase = opts?.openBase !== false;
+  const foothillBlend = opts?.foothillBlend !== false;
   const hw = width * 0.5;
   const peakX = cx + (rng() - 0.5) * width * 0.22;
   const peakY = baseY - height;
   const ridgeBias = (rng() - 0.4) * width * 0.1;
 
-  // Build asymmetric craggy silhouette (11 vertices)
-  const l1x = cx - hw * (0.94 + rng() * 0.12);
-  const l2x = cx - hw * (0.72 + rng() * 0.1);
+  // Build asymmetric craggy silhouette with gently flared foothill shoulders
+  const l1x = cx - hw * (1.02 + rng() * 0.14);
+  const l2x = cx - hw * (0.76 + rng() * 0.1);
   const l2y = baseY - height * (0.28 + rng() * 0.12);
   const l3x = cx - hw * (0.48 + rng() * 0.12);
   const l3y = baseY - height * (0.56 + rng() * 0.14);
-  const l4x = lerp(l3x, peakX, 0.52) - (rng() * 5);
+  const l4x = lerp(l3x, peakX, 0.52) - rng() * 5;
   const l4y = lerp(l3y, peakY, 0.56) + (opts?.sharp ? -2 : 2);
   const pLeft: [number, number] = [peakX - (opts?.sharp ? 1.5 : hw * 0.11), peakY];
   const pRight: [number, number] = [peakX + (opts?.sharp ? 2.0 : hw * 0.14), peakY + (opts?.sharp ? 2 : 5)];
@@ -962,11 +1515,11 @@ export function drawRockCrag(
   const r4y = lerp(pRight[1], baseY - height * 0.5, 0.5) - rng() * 4;
   const r3x = cx + hw * (0.52 + rng() * 0.14);
   const r3y = baseY - height * (0.46 + rng() * 0.16);
-  const r2x = cx + hw * (0.8 + rng() * 0.12);
+  const r2x = cx + hw * (0.82 + rng() * 0.12);
   const r2y = baseY - height * (0.2 + rng() * 0.12);
-  const r1x = cx + hw * (0.96 + rng() * 0.1);
+  const r1x = cx + hw * (1.04 + rng() * 0.12);
 
-  const basePts: Array<[number, number]> = [
+  const skyPts: Array<[number, number]> = [
     [l1x, baseY],
     [l2x, l2y],
     [l3x, l3y],
@@ -977,21 +1530,25 @@ export function drawRockCrag(
     [r3x, r3y],
     [r2x, r2y],
     [r1x, baseY],
-    [cx + hw * 0.25, baseY + 2],
-    [cx - hw * 0.3, baseY + 2],
+  ];
+  const basePts: Array<[number, number]> = [
+    ...skyPts,
+    [cx + hw * 0.25, baseY + 3],
+    [cx - hw * 0.3, baseY + 3],
   ];
 
   // Winding center ridge polyline
   const rm1: [number, number] = [lerp(peakX, cx, 0.3) + ridgeBias, lerp(peakY, baseY, 0.32)];
   const rm2: [number, number] = [lerp(peakX, cx, 0.65) - ridgeBias * 0.6, lerp(peakY, baseY, 0.66)];
-  const rBot: [number, number] = [cx - hw * 0.08 + ridgeBias, baseY + 1];
+  const rBot: [number, number] = [cx - hw * 0.08 + ridgeBias, baseY + 2];
 
-  // Base fill
+  // Base fill (without stroking closed bottom edge)
   polyPath(ctx, basePts);
-  fillAndInk(ctx, biome.rockDark, rgba(biome.inkColor, 0.85), 1.35);
+  ctx.fillStyle = biome.rockDark;
+  ctx.fill();
 
   // Sunlit left face (gradient warm top-left -> rockBase)
-  polyPath(ctx, [[l1x, baseY], [l2x, l2y], [l3x, l3y], [l4x, l4y], pLeft, rm1, rm2, rBot, [cx - hw * 0.3, baseY + 2]]);
+  polyPath(ctx, [[l1x, baseY], [l2x, l2y], [l3x, l3y], [l4x, l4y], pLeft, rm1, rm2, rBot, [cx - hw * 0.3, baseY + 3]]);
   const lg = ctx.createLinearGradient(l3x, peakY, rm2[0], baseY);
   lg.addColorStop(0, mixHex(biome.rockLight, '#fff0d0', 0.18));
   lg.addColorStop(0.5, biome.rockLight);
@@ -1014,7 +1571,7 @@ export function drawRockCrag(
   ctx.stroke();
 
   // Cool violet-slate shaded right face
-  polyPath(ctx, [pLeft, pRight, [r4x, r4y], [r3x, r3y], [r2x, r2y], [r1x, baseY], [cx + hw * 0.25, baseY + 2], rBot, rm2, rm1]);
+  polyPath(ctx, [pLeft, pRight, [r4x, r4y], [r3x, r3y], [r2x, r2y], [r1x, baseY], [cx + hw * 0.25, baseY + 3], rBot, rm2, rm1]);
   const rg = ctx.createLinearGradient(peakX, peakY, r1x, baseY);
   rg.addColorStop(0, litColor(biome.rockBase, 'right'));
   rg.addColorStop(0.58, biome.rockDark);
@@ -1047,14 +1604,14 @@ export function drawRockCrag(
   ctx.lineTo(lerp(rm1[0], r2x, 0.48), lerp(rm1[1], r2y, 0.55));
   ctx.stroke();
 
-  // Winding dark-umber center crest line
-  ctx.strokeStyle = rgba(biome.inkColor, 0.75);
+  // Winding dark-umber center crest line (fades out gently near base)
+  ctx.strokeStyle = rgba(biome.inkColor, 0.72);
   ctx.lineWidth = 1.15;
   ctx.beginPath();
   ctx.moveTo(pLeft[0], pLeft[1] + 1);
   ctx.lineTo(rm1[0], rm1[1]);
   ctx.lineTo(rm2[0], rm2[1]);
-  ctx.lineTo(rBot[0], rBot[1]);
+  ctx.lineTo(lerp(rm2[0], rBot[0], 0.65), lerp(rm2[1], rBot[1], 0.65));
   ctx.stroke();
 
   if (opts?.snowCap) {
@@ -1090,19 +1647,49 @@ export function drawRockCrag(
     ctx.stroke();
   }
 
+  // Earth-to-rock foothill blend across bottom 26% so crags grow organically from terrain
+  if (foothillBlend) {
+    const earthTint =
+      biome.key === 'snow'
+        ? '#d8e4ee'
+        : biome.key === 'sand'
+          ? '#d6a458'
+          : mixHex(biome.groundBase, biome.mossColor, 0.35);
+    ctx.save();
+    polyPath(ctx, basePts);
+    ctx.clip();
+    const bg = ctx.createLinearGradient(cx, baseY - height * 0.28, cx, baseY + 3);
+    bg.addColorStop(0, rgba(earthTint, 0));
+    bg.addColorStop(0.58, rgba(mixHex(biome.rockBase, earthTint, 0.55), 0.45));
+    bg.addColorStop(1, rgba(earthTint, 0.82));
+    ctx.fillStyle = bg;
+    ctx.fillRect(l1x - 4, baseY - height * 0.3, r1x - l1x + 8, height * 0.36 + 6);
+    ctx.restore();
+  }
+
   // Scree & talus stones grounding the base into terrain
   for (let i = 0; i < 6; i++) {
-    const sx = cx + (rng() - 0.5) * width * 0.85;
+    const sx = cx + (rng() - 0.5) * width * 0.92;
     const sy = baseY - 2 + (rng() - 0.5) * 6;
     ctx.beginPath();
     ctx.ellipse(sx, sy, 3 + rng() * 5, 1.8 + rng() * 2.4, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
-    fillAndInk(ctx, i % 2 === 0 ? biome.rockLight : biome.rockBase, rgba(biome.inkColor, 0.45), 0.6);
+    fillAndInk(ctx, i % 2 === 0 ? biome.rockLight : biome.rockBase, rgba(biome.inkColor, 0.42), 0.55);
   }
 
-  // Fine outer contour re-ink
-  polyPath(ctx, basePts);
-  ctx.strokeStyle = rgba(biome.inkColor, 0.86);
-  ctx.lineWidth = 1.4;
+  // Re-ink skyward & flank contour ONLY when openBase is true (no hard bottom cut!)
+  ctx.strokeStyle = rgba(biome.inkColor, 0.84);
+  ctx.lineWidth = 1.35;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (openBase) {
+    ctx.moveTo(skyPts[0][0], skyPts[0][1]);
+    for (let i = 1; i < skyPts.length; i++) {
+      ctx.lineTo(skyPts[i][0], skyPts[i][1]);
+    }
+  } else {
+    polyPath(ctx, basePts);
+  }
   ctx.stroke();
 }
 
@@ -1137,6 +1724,7 @@ export function drawIsoBox(
   inkColor = '#1a1216',
   lineWidth = 1.2,
   topOverride?: string,
+  opts?: { grounded?: boolean; biome?: BiomeArtTheme; seed?: number },
 ): void {
   const fx = wx * 0.86;
   const fy = wx * 0.42;
@@ -1153,19 +1741,62 @@ export function drawIsoBox(
   const tRight: [number, number] = [pRight[0], pRight[1] - h];
   const tBack: [number, number] = [pBack[0], pBack[1] - h];
 
-  // Left (sunlit) face
   const lg = ctx.createLinearGradient(pLeft[0], tLeft[1], pBot[0], pBot[1]);
   lg.addColorStop(0, litColor(baseColor, 'top'));
   lg.addColorStop(1, litColor(baseColor, 'left'));
-  polyPath(ctx, [pLeft, pBot, tBot, tLeft]);
-  fillAndInk(ctx, lg, inkColor, lineWidth);
-  // Right (cool shadow) face
   const rg = ctx.createLinearGradient(pBot[0], tBot[1], pRight[0], pRight[1]);
   rg.addColorStop(0, litColor(baseColor, 'right'));
   rg.addColorStop(1, litColor(baseColor, 'deep'));
+
+  if (opts?.grounded) {
+    // Left (sunlit) & right (cool shadow) faces filled cleanly with rising soil weathering
+    polyPath(ctx, [pLeft, pBot, tBot, tLeft]);
+    ctx.fillStyle = lg;
+    ctx.fill();
+
+    polyPath(ctx, [pBot, pRight, tRight, tBot]);
+    ctx.fillStyle = rg;
+    ctx.fill();
+
+    if (opts.biome) {
+      const soilTop = Math.min(tLeft[1], tRight[1]) + h * 0.72;
+      const wg = ctx.createLinearGradient(cx, soilTop, cx, bottomY + 1);
+      wg.addColorStop(0, rgba(opts.biome.groundDark, 0));
+      wg.addColorStop(1, rgba(mixHex(opts.biome.groundDark, opts.biome.shadowTint, 0.3), 0.42));
+      ctx.save();
+      polyPath(ctx, [pLeft, pBot, pRight, tRight, tBot, tLeft]);
+      ctx.clip();
+      ctx.fillStyle = wg;
+      ctx.fillRect(pLeft[0] - 2, soilTop, pRight[0] - pLeft[0] + 4, bottomY - soilTop + 4);
+      ctx.restore();
+    }
+
+    // Top face
+    polyPath(ctx, [tLeft, tBot, tRight, tBack]);
+    fillAndInk(ctx, topOverride ?? litColor(baseColor, 'top'), inkColor, lineWidth);
+
+    // Stroke vertical edges, top perimeter, and center crease — NO hard bottom V-cutout!
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = lineWidth;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pLeft[0], pLeft[1] - 1);
+    ctx.lineTo(tLeft[0], tLeft[1]);
+    ctx.lineTo(tBot[0], tBot[1]);
+    ctx.lineTo(tRight[0], tRight[1]);
+    ctx.lineTo(pRight[0], pRight[1] - 1);
+    ctx.moveTo(tBot[0], tBot[1]);
+    ctx.lineTo(pBot[0], pBot[1] - 1);
+    ctx.stroke();
+    return;
+  }
+
+  // Standard closed box (pickups, chests, floating crates, props)
+  polyPath(ctx, [pLeft, pBot, tBot, tLeft]);
+  fillAndInk(ctx, lg, inkColor, lineWidth);
   polyPath(ctx, [pBot, pRight, tRight, tBot]);
   fillAndInk(ctx, rg, inkColor, lineWidth);
-  // Top face
   polyPath(ctx, [tLeft, tBot, tRight, tBack]);
   fillAndInk(ctx, topOverride ?? litColor(baseColor, 'top'), inkColor, lineWidth);
 }

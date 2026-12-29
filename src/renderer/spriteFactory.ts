@@ -51,14 +51,20 @@ import {
   renderProceduralCreature,
   renderProceduralDecor,
   renderProceduralFogTile,
+  renderProceduralForestBed,
   renderProceduralHero,
   renderProceduralMapObject,
+  renderProceduralMountainBed,
   renderProceduralObstacle,
   renderProceduralRoadTile,
   renderProceduralShoreline,
+  renderProceduralSitePad,
   renderProceduralTerrainAtlas,
   renderProceduralTown,
   renderProceduralWaterShimmer,
+  renderTerrainSeamWrap,
+  type SeamWrapKind,
+  type SitePadKind,
 } from './adventureArt';
 import {
   getRegisteredCustomFactions,
@@ -5027,14 +5033,53 @@ export class SpriteFactory {
     }
   }
 
+  private ensureBlendImageLoaded(terrainKey: string): HTMLImageElement | null {
+    const img = this.terrainImages.get(terrainKey) ?? null;
+    if (!img) {
+      const url = manifestResolveUrl(activeManifest.terrainTextures, terrainKey, '/assets/terrain');
+      if (url) {
+        this.loadTerrainImageForBlending(terrainKey, url);
+      }
+    }
+    return img;
+  }
+
+  private ensureRoadImageLoaded(roadKey: 'road_dirt' | 'road_cobble'): HTMLImageElement | null {
+    const img = this.roadImages.get(roadKey) ?? null;
+    if (!img) {
+      const url = manifestResolveUrl(activeManifest.terrainTextures, roadKey, '/assets/terrain');
+      if (url && !illustratedImagePending.has(url)) {
+        void loadHtmlImage(url).then((loaded) => {
+          if (!loaded) return;
+          this.roadImages.set(roadKey, loaded);
+          // Drop stale fallback site pads without destroying live GPU sources mid-frame
+          for (const k of Array.from(this.textureCache.keys())) {
+            if (k.startsWith('site_pad:')) {
+              this.textureCache.delete(k);
+            }
+          }
+          this.notifyAssetsUpdated();
+        });
+      }
+    }
+    return img;
+  }
+
   private loadTerrainImageForBlending(terrainKey: string, url: string): void {
     if (this.terrainImages.has(terrainKey) || illustratedImagePending.has(url)) return;
     void loadHtmlImage(url).then((img) => {
       if (!img) return;
       this.terrainImages.set(terrainKey, img);
-      // Drop fallback :0 cache entries without destroying them mid-frame while live sprites reference them
+      // Drop fallback cache entries without destroying them mid-frame while live sprites reference them
       for (const k of Array.from(this.textureCache.keys())) {
         if (k.startsWith(`biome_edge:${terrainKey}:`) && k.endsWith(':0')) {
+          this.textureCache.delete(k);
+        } else if (
+          k.startsWith('mountain_bed:') ||
+          k.startsWith('forest_bed:') ||
+          k.startsWith('site_pad:') ||
+          k.startsWith('seam_wrap:')
+        ) {
           this.textureCache.delete(k);
         }
       }
@@ -5078,6 +5123,8 @@ export class SpriteFactory {
           for (const k of Array.from(this.textureCache.keys())) {
             if (k.startsWith('org_road:')) {
               this.textureCache.get(k)?.destroy(true);
+              this.textureCache.delete(k);
+            } else if (k.startsWith('site_pad:')) {
               this.textureCache.delete(k);
             }
           }
@@ -5264,19 +5311,27 @@ export class SpriteFactory {
         const def = cid ? CREATURES[cid] : undefined;
         if (def) {
           const isHigh = def.tier >= 5;
-          if (def.faction === 'rampart') {
+          let effFaction = def.faction;
+          if (isCustomFaction(effFaction)) {
+            ensureCustomVisualsSubscribed();
+            if (customMapObjectUrls.has(`dwelling_${effFaction}`)) {
+              return `dwelling_${effFaction}`;
+            }
+            effFaction = resolveCoreTemplateFaction(effFaction);
+          }
+          if (effFaction === 'rampart') {
             return isHigh ? 'dwelling_rampart_high' : 'dwelling_rampart';
           }
-          if (def.faction === 'tower') {
+          if (effFaction === 'tower') {
             return isHigh ? 'dwelling_tower_high' : 'dwelling_tower';
           }
-          if (def.faction === 'inferno') {
+          if (effFaction === 'inferno') {
             return isHigh ? 'dwelling_inferno_high' : 'dwelling_inferno';
           }
-          if (def.faction === 'necropolis') {
+          if (effFaction === 'necropolis') {
             return 'dwelling_necropolis';
           }
-          if (def.faction === 'castle') {
+          if (effFaction === 'castle') {
             return 'dwelling_castle';
           }
           return 'dwelling_neutral';
@@ -5605,10 +5660,90 @@ export class SpriteFactory {
     kind: MapObstacleKind,
     biomeKey: string,
     variant = 0,
+    neighborMask = 0,
   ): Texture {
     const v = ((variant % 4) + 4) % 4;
-    return this.getOrCreateTexture(`adv_obs:${kind}:${biomeKey}:${v}`, () =>
-      renderProceduralObstacle(kind, biomeKey, v),
+    const isConnected = kind === 'mountain' || kind === 'cavern_wall';
+    const mask = isConnected ? neighborMask & 0x0f : 0;
+    const key = isConnected
+      ? `adv_obs:${kind}:${biomeKey}:${v}:${mask}`
+      : `adv_obs:${kind}:${biomeKey}:${v}`;
+    return this.getOrCreateTexture(key, () =>
+      renderProceduralObstacle(kind, biomeKey, v, mask),
+    );
+  }
+
+  public getMountainFoothillBedTexture(
+    biomeKey: string,
+    neighborMask: number,
+    variant = 0,
+  ): Texture {
+    const m = neighborMask & 0x0f;
+    const v = variant & 1;
+    const rockKey =
+      biomeKey === 'lava' ? 'lava' : biomeKey === 'subterranean' ? 'subterranean' : 'rock';
+    const biomeImg = this.ensureBlendImageLoaded(biomeKey);
+    const rockImg = this.ensureBlendImageLoaded(rockKey);
+    const texMask = (biomeImg ? 1 : 0) | (rockImg ? 2 : 0);
+    return this.getOrCreateTexture(`mountain_bed:${biomeKey}:${m}:${v}:${texMask}`, () =>
+      renderProceduralMountainBed(biomeKey, m, v, { biomeImg, rockImg }),
+    );
+  }
+
+  public getForestFloorBedTexture(
+    biomeKey: string,
+    neighborMask: number,
+    variant = 0,
+  ): Texture {
+    const m = neighborMask & 0x0f;
+    const v = variant & 1;
+    const biomeImg = this.ensureBlendImageLoaded(biomeKey);
+    const dirtImg = this.ensureBlendImageLoaded('dirt');
+    const texMask = (biomeImg ? 1 : 0) | (dirtImg ? 2 : 0);
+    return this.getOrCreateTexture(`forest_bed:${biomeKey}:${m}:${v}:${texMask}`, () =>
+      renderProceduralForestBed(biomeKey, m, v, { biomeImg, dirtImg }),
+    );
+  }
+
+  public getSiteFoundationPadTexture(
+    biomeKey: string,
+    kind: SitePadKind,
+    variant = 0,
+  ): Texture {
+    const v = variant & 1;
+    const biomeImg = this.ensureBlendImageLoaded(biomeKey);
+    const rockImg = this.ensureBlendImageLoaded('rock');
+    const dirtImg = this.ensureBlendImageLoaded('dirt');
+    const roadDirtImg = this.ensureRoadImageLoaded('road_dirt');
+    const cobbleImg = this.ensureRoadImageLoaded('road_cobble');
+    const texMask =
+      (biomeImg ? 1 : 0) |
+      (rockImg ? 2 : 0) |
+      (dirtImg ? 4 : 0) |
+      (roadDirtImg ? 8 : 0) |
+      (cobbleImg ? 16 : 0);
+    return this.getOrCreateTexture(`site_pad:${biomeKey}:${kind}:${v}:${texMask}`, () =>
+      renderProceduralSitePad(biomeKey, kind, v, {
+        biomeImg,
+        rockImg,
+        dirtImg,
+        roadDirtImg,
+        cobbleImg,
+      }),
+    );
+  }
+
+  public getTerrainSeamWrapTexture(
+    biomeKey: string,
+    kind: SeamWrapKind,
+    variant = 0,
+  ): Texture {
+    const v = ((variant % 3) + 3) % 3;
+    const biomeImg = this.ensureBlendImageLoaded(biomeKey);
+    const rockImg = biomeKey === 'lava' ? this.ensureBlendImageLoaded('rock') : null;
+    const texMask = (biomeImg ? 1 : 0) | (rockImg ? 2 : 0);
+    return this.getOrCreateTexture(`seam_wrap:${biomeKey}:${kind}:${v}:${texMask}`, () =>
+      renderTerrainSeamWrap(biomeKey, kind, v, { biomeImg, rockImg }),
     );
   }
 

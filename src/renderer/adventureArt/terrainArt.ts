@@ -865,3 +865,914 @@ export function renderProceduralFogTile(
   ctx.globalCompositeOperation = 'source-over';
   return canvas;
 }
+
+export type SitePadKind =
+  | 'town'
+  | 'dwelling'
+  | 'dwelling_stone'
+  | 'dwelling_earth'
+  | 'mine'
+  | 'structure'
+  | 'ruins';
+
+export type SeamWrapKind =
+  | 'mountain'
+  | 'dwelling'
+  | 'town'
+  | 'mine'
+  | 'structure'
+  | 'forest';
+
+export interface GroundBlendTextures {
+  biomeImg?: HTMLImageElement | null;
+  rockImg?: HTMLImageElement | null;
+  dirtImg?: HTMLImageElement | null;
+  roadDirtImg?: HTMLImageElement | null;
+  cobbleImg?: HTMLImageElement | null;
+}
+
+function fillWithPatternOrColor(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  img: HTMLImageElement | null | undefined,
+  fallbackColor: string,
+  ox = 0,
+  oy = 0,
+): boolean {
+  if (img && typeof ctx.createPattern === 'function') {
+    const pat = ctx.createPattern(img, 'repeat');
+    if (pat) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.fillStyle = pat;
+      ctx.fillRect(-ox, -oy, w, h);
+      ctx.restore();
+      return true;
+    }
+  }
+  ctx.fillStyle = fallbackColor;
+  ctx.fillRect(0, 0, w, h);
+  return false;
+}
+
+function applyFeatheredMask(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  drawMask: (mctx: CanvasRenderingContext2D) => void,
+): void {
+  const { canvas: maskCanvas, ctx: maskCtx } = createArtCanvas(w, h, 2);
+  drawMask(maskCtx);
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(maskCanvas, 0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.restore();
+}
+
+function paintRadialLobe(
+  ctx: CanvasRenderingContext2D,
+  lx: number,
+  ly: number,
+  rx: number,
+  ry: number,
+  color: string,
+  alpha: number,
+  innerRatio = 0.14,
+): void {
+  ctx.save();
+  ctx.translate(lx, ly);
+  ctx.scale(1, Math.max(0.2, ry / Math.max(1, rx)));
+  const g = ctx.createRadialGradient(0, 0, rx * innerRatio, 0, 0, rx);
+  g.addColorStop(0, rgba(color, alpha));
+  g.addColorStop(0.55, rgba(color, alpha * 0.54));
+  g.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function paintMaskLobe(
+  mctx: CanvasRenderingContext2D,
+  lx: number,
+  ly: number,
+  rx: number,
+  ry: number,
+  alpha: number,
+  innerRatio = 0.18,
+): void {
+  mctx.save();
+  mctx.translate(lx, ly);
+  mctx.scale(1, Math.max(0.18, ry / Math.max(1, rx)));
+  const g = mctx.createRadialGradient(0, 0, rx * innerRatio, 0, 0, rx);
+  g.addColorStop(0, `rgba(0,0,0,${alpha})`);
+  g.addColorStop(0.58, `rgba(0,0,0,${(alpha * 0.55).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  mctx.fillStyle = g;
+  mctx.beginPath();
+  mctx.arc(0, 0, rx, 0, Math.PI * 2);
+  mctx.fill();
+  mctx.restore();
+}
+
+/**
+ * Generates a 144x144 (dpr=2) feathered elevated foothill & bedrock layer
+ * composited from real HD terrain/rock PNG textures when loaded so adjacent
+ * mountain peaks fuse into one unbroken highland floor with zero grass trenches.
+ */
+export function renderProceduralMountainBed(
+  biomeKey: string,
+  neighborMask: number,
+  variant = 0,
+  textures?: GroundBlendTextures,
+): HTMLCanvasElement {
+  const S = 144;
+  const { canvas, ctx } = createArtCanvas(S, S, 2);
+  const theme = resolveBiomeTheme(biomeKey);
+  const m = neighborMask & 0x0f;
+  const v = variant & 1;
+  const seed = hashStr(`mbed:${theme.key}:${m}:${v}`);
+  const rng = mulberry32(seed);
+  const cx = S / 2;
+  const cy = S / 2;
+
+  const isSnow = biomeKey === 'snow';
+  const isSand = biomeKey === 'sand';
+  const isLava = biomeKey === 'lava';
+  const isSub = biomeKey === 'subterranean';
+  const soilOuter = isSnow
+    ? '#c3d2df'
+    : isSand
+      ? '#c89249'
+      : isLava
+        ? '#2c201e'
+        : isSub
+          ? '#3a3444'
+          : mixHex(theme.groundBase, theme.rockBase, 0.46);
+  const rockCore = isSnow
+    ? '#7e93a8'
+    : isSand
+      ? '#a46c3a'
+      : isLava
+        ? '#362520'
+        : isSub
+          ? '#2f2b3a'
+          : mixHex(theme.rockBase, theme.groundDark, 0.36);
+
+  const drawConnectedBedMask = (
+    mctx: CanvasRenderingContext2D,
+    padScale: number,
+    coreAlpha: number,
+  ) => {
+    paintMaskLobe(mctx, cx, cy, 56 * padScale, 50 * padScale, coreAlpha, 0.24);
+    paintMaskLobe(
+      mctx,
+      cx + (v ? -9 : 9),
+      cy + 4,
+      44 * padScale,
+      36 * padScale,
+      coreAlpha * 0.85,
+      0.16,
+    );
+    paintMaskLobe(
+      mctx,
+      cx + (v ? 10 : -10),
+      cy - 5,
+      40 * padScale,
+      34 * padScale,
+      coreAlpha * 0.8,
+      0.16,
+    );
+
+    // Broad cardinal bedrock saddles reaching canvas edges for connected ranges
+    if (m & 1) paintMaskLobe(mctx, cx, 10, 56 * padScale, 46 * padScale, coreAlpha, 0.22);
+    if (m & 2) paintMaskLobe(mctx, S - 10, cy, 46 * padScale, 54 * padScale, coreAlpha, 0.22);
+    if (m & 4) paintMaskLobe(mctx, cx, S - 10, 56 * padScale, 46 * padScale, coreAlpha, 0.22);
+    if (m & 8) paintMaskLobe(mctx, 10, cy, 46 * padScale, 54 * padScale, coreAlpha, 0.22);
+
+    // Irregular perimeter feather dabs so edges dissolve organically into map terrain
+    const dabRng = mulberry32(seed ^ 0x4b1d);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + (dabRng() - 0.5) * 0.32;
+      const dist = (34 + dabRng() * 16) * padScale;
+      paintMaskLobe(
+        mctx,
+        cx + Math.cos(a) * dist,
+        cy + Math.sin(a) * dist * 0.88,
+        16 + dabRng() * 11,
+        13 + dabRng() * 9,
+        0.52 * coreAlpha,
+        0.1,
+      );
+    }
+  };
+
+  // Layer 1: Soft outer biome skirt feather easing terrain into rock bed
+  const { canvas: skirtCanvas, ctx: skirtCtx } = createArtCanvas(S, S, 2);
+  fillWithPatternOrColor(
+    skirtCtx,
+    S,
+    S,
+    textures?.biomeImg,
+    soilOuter,
+    seed & 63,
+    (seed >>> 6) & 63,
+  );
+  skirtCtx.fillStyle = rgba(soilOuter, 0.42);
+  skirtCtx.fillRect(0, 0, S, S);
+  applyFeatheredMask(skirtCtx, S, S, (mctx) => drawConnectedBedMask(mctx, 1.12, 0.58));
+  ctx.drawImage(skirtCanvas, 0, 0, S, S);
+
+  // Layer 2: Primary highland bedrock sampled from real rock/biome HD texture
+  const { canvas: rockCanvas, ctx: rockCtx } = createArtCanvas(S, S, 2);
+  const primaryImg = isLava || isSnow || isSand ? (textures?.biomeImg ?? textures?.rockImg) : (textures?.rockImg ?? textures?.biomeImg);
+  fillWithPatternOrColor(
+    rockCtx,
+    S,
+    S,
+    primaryImg,
+    rockCore,
+    (seed >>> 3) & 63,
+    (seed >>> 9) & 63,
+  );
+  // Subtle blend toward rock tone so snow/sand/grass highlands feel stone-cored
+  rockCtx.fillStyle = rgba(rockCore, isLava || isSub ? 0.28 : isSnow || isSand ? 0.34 : 0.42);
+  rockCtx.fillRect(0, 0, S, S);
+  applyFeatheredMask(rockCtx, S, S, (mctx) => drawConnectedBedMask(mctx, 0.96, 0.94));
+  ctx.drawImage(rockCanvas, 0, 0, S, S);
+
+  // Layer 3: Topographic relief — warm top-left sunlight & cool SE slope shade
+  paintRadialLobe(ctx, cx - 16, cy - 14, 46, 36, '#fff4da', isSnow ? 0.14 : 0.1, 0.08);
+  paintRadialLobe(ctx, cx + 16, cy + 14, 54, 44, '#100e1a', 0.26, 0.1);
+
+  // Painterly elevation contour dabs & subtle rocky brush strokes
+  for (let i = 0; i < 18; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = 12 + rng() * 40;
+    const px = cx + Math.cos(a) * dist;
+    const py = cy + Math.sin(a) * dist * 0.86;
+    const len = 8 + rng() * 14;
+    ctx.strokeStyle = rgba(
+      i % 3 === 0 ? theme.rockLight : i % 3 === 1 ? theme.rockDark : soilOuter,
+      0.2 + rng() * 0.14,
+    );
+    ctx.lineWidth = 1.8 + rng() * 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(px - len * 0.5, py + (rng() - 0.5) * 3);
+    ctx.quadraticCurveTo(px, py - 2 + rng() * 4, px + len * 0.5, py + (rng() - 0.5) * 3);
+    ctx.stroke();
+  }
+
+  // Scattered talus scree pebbles along exposed foothill margins
+  for (let i = 0; i < 14; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = 20 + rng() * 36;
+    const sx = cx + Math.cos(a) * dist;
+    const sy = cy + Math.sin(a) * dist * 0.84;
+    const pr = 1.5 + rng() * 2.4;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, pr * 1.25, pr * 0.7, (rng() - 0.5) * 0.6, 0, Math.PI * 2);
+    fillAndInk(
+      ctx,
+      i % 2 === 0 ? theme.rockLight : theme.rockBase,
+      rgba(theme.inkColor, 0.34),
+      0.48,
+    );
+  }
+
+  // Subtle magma fissure glow on volcanic foothills
+  if (isLava) {
+    ctx.strokeStyle = rgba('#ff7224', 0.38);
+    ctx.lineWidth = 1.15;
+    for (let i = 0; i < 3; i++) {
+      const lx = cx + (rng() - 0.5) * 48;
+      const ly = cy + (rng() - 0.5) * 40;
+      ctx.beginPath();
+      ctx.moveTo(lx - 9, ly + 4);
+      ctx.lineTo(lx, ly - 2);
+      ctx.lineTo(lx + 10, ly + 3);
+      ctx.stroke();
+    }
+  }
+
+  return canvas;
+}
+
+/**
+ * Generates a 144x144 (dpr=2) connected woodland floor duff/moss bed beneath
+ * forest & ancient oak tiles so tree clusters share a continuous shaded floor.
+ */
+export function renderProceduralForestBed(
+  biomeKey: string,
+  neighborMask: number,
+  variant = 0,
+  textures?: GroundBlendTextures,
+): HTMLCanvasElement {
+  const S = 144;
+  const { canvas, ctx } = createArtCanvas(S, S, 2);
+  const theme = resolveBiomeTheme(biomeKey);
+  const m = neighborMask & 0x0f;
+  const v = variant & 1;
+  const seed = hashStr(`fbed:${theme.key}:${m}:${v}`);
+  const rng = mulberry32(seed);
+  const cx = S / 2;
+  const cy = S / 2;
+
+  const isSnow = biomeKey === 'snow';
+  const isLava = biomeKey === 'lava';
+  const isSwamp = biomeKey === 'swamp';
+  const duffColor = isSnow
+    ? '#aebfc9'
+    : isLava
+      ? '#2b201e'
+      : isSwamp
+        ? '#39462f'
+        : mixHex(theme.groundDark, theme.mossColor, 0.42);
+
+  const { canvas: floorCanvas, ctx: floorCtx } = createArtCanvas(S, S, 2);
+  const floorImg = isSnow || isLava ? (textures?.biomeImg ?? textures?.dirtImg) : (textures?.dirtImg ?? textures?.biomeImg);
+  fillWithPatternOrColor(
+    floorCtx,
+    S,
+    S,
+    floorImg,
+    duffColor,
+    seed & 63,
+    (seed >>> 6) & 63,
+  );
+  floorCtx.fillStyle = rgba(duffColor, isSnow ? 0.28 : 0.46);
+  floorCtx.fillRect(0, 0, S, S);
+
+  applyFeatheredMask(floorCtx, S, S, (mctx) => {
+    paintMaskLobe(mctx, cx, cy, 48, 42, 0.86, 0.18);
+    paintMaskLobe(mctx, cx + (v ? -8 : 8), cy + 5, 36, 30, 0.72, 0.16);
+    if (m & 1) paintMaskLobe(mctx, cx, 14, 44, 40, 0.82, 0.18);
+    if (m & 2) paintMaskLobe(mctx, S - 14, cy, 40, 44, 0.82, 0.18);
+    if (m & 4) paintMaskLobe(mctx, cx, S - 14, 44, 40, 0.82, 0.18);
+    if (m & 8) paintMaskLobe(mctx, 14, cy, 40, 44, 0.82, 0.18);
+  });
+  ctx.drawImage(floorCanvas, 0, 0, S, S);
+
+  // Dappled woodland canopy shadow
+  paintRadialLobe(ctx, cx + 6, cy + 8, 46, 36, isSnow ? '#4a5e70' : '#0c120c', 0.22, 0.12);
+
+  // Sparse fallen leaves, moss flecks, or frost powder
+  const speckColor = isSnow
+    ? '#e6f0f7'
+    : isLava
+      ? '#4a322b'
+      : biomeKey === 'cursed'
+        ? '#5b5266'
+        : mixHex(theme.foliageLight, theme.mossColor, 0.5);
+  for (let i = 0; i < 16; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = 10 + rng() * 36;
+    const sx = cx + Math.cos(a) * dist;
+    const sy = cy + Math.sin(a) * dist * 0.82;
+    ctx.fillStyle = rgba(i % 3 === 0 ? speckColor : theme.groundDark, 0.26 + rng() * 0.18);
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 2.2 + rng() * 2.8, 1.3 + rng() * 1.4, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvas;
+}
+
+/**
+ * Generates a 144x112 (dpr=2) feathered site-preparation ground pad rendered on
+ * objectGroundLayer (or groundBlendLayer for ruins) below roadLayer so towns,
+ * dwellings, mines, and landmarks look physically excavated & built on the map.
+ */
+export function renderProceduralSitePad(
+  biomeKey: string,
+  kind: SitePadKind,
+  variant = 0,
+  textures?: GroundBlendTextures,
+): HTMLCanvasElement {
+  const W = 144;
+  const H = 112;
+  const { canvas, ctx } = createArtCanvas(W, H, 2);
+  const theme = resolveBiomeTheme(biomeKey);
+  const effKind = kind === 'dwelling' ? 'dwelling_stone' : kind;
+  const v = variant & 1;
+  const seed = hashStr(`pad:${effKind}:${theme.key}:${v}`);
+  const rng = mulberry32(seed);
+  const cx = W / 2;
+  const cy = H * 0.52;
+
+  const isSnow = biomeKey === 'snow';
+  const isLava = biomeKey === 'lava';
+  const isSand = biomeKey === 'sand';
+
+  const earthTone =
+    effKind === 'mine' || effKind === 'ruins'
+      ? mixHex(theme.groundBase, theme.rockBase, 0.55)
+      : effKind === 'town'
+        ? mixHex(theme.groundBase, theme.roadCobble, 0.45)
+        : mixHex(theme.groundBase, theme.roadDirt, 0.54);
+  const centerTone =
+    effKind === 'town' || effKind === 'dwelling_stone'
+      ? mixHex(theme.roadCobble, theme.groundDark, 0.24)
+      : effKind === 'mine' || effKind === 'ruins'
+        ? mixHex(theme.rockBase, theme.groundDark, 0.34)
+        : mixHex(theme.roadDirt, theme.groundBase, 0.26);
+
+  // 1. Directional southeast ambient slope shade
+  paintRadialLobe(
+    ctx,
+    cx + 10,
+    cy + 7,
+    effKind === 'town' ? 60 : 52,
+    effKind === 'town' ? 34 : 29,
+    theme.shadowTint,
+    effKind === 'ruins' ? 0.18 : 0.22,
+    0.1,
+  );
+
+  // 2. Outer feathered cleared-earth verge sampled from real dirt/road PNG
+  const padRX =
+    effKind === 'town'
+      ? 64
+      : effKind === 'mine'
+        ? 60
+        : effKind === 'ruins'
+          ? 58
+          : 58;
+  const padRY =
+    effKind === 'town'
+      ? 40
+      : effKind === 'mine'
+        ? 36
+        : effKind === 'ruins'
+          ? 35
+          : 34;
+
+  const { canvas: vergeCanvas, ctx: vergeCtx } = createArtCanvas(W, H, 2);
+  const vergeImg =
+    effKind === 'mine' || effKind === 'ruins'
+      ? (textures?.rockImg ?? textures?.dirtImg ?? textures?.biomeImg)
+      : (textures?.dirtImg ?? textures?.roadDirtImg ?? textures?.biomeImg);
+  fillWithPatternOrColor(
+    vergeCtx,
+    W,
+    H,
+    vergeImg,
+    earthTone,
+    seed & 63,
+    (seed >>> 6) & 63,
+  );
+  vergeCtx.fillStyle = rgba(earthTone, isSnow || isSand || isLava ? 0.3 : 0.38);
+  vergeCtx.fillRect(0, 0, W, H);
+  applyFeatheredMask(vergeCtx, W, H, (mctx) => {
+    paintMaskLobe(mctx, cx, cy, padRX, padRY, 0.88, 0.18);
+    const dabRng = mulberry32(seed ^ 0x2f19);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + (dabRng() - 0.5) * 0.28;
+      paintMaskLobe(
+        mctx,
+        cx + Math.cos(a) * padRX * 0.64,
+        cy + Math.sin(a) * padRY * 0.64,
+        18 + dabRng() * 9,
+        11 + dabRng() * 6,
+        0.54,
+        0.1,
+      );
+    }
+  });
+  ctx.drawImage(vergeCanvas, 0, 0, W, H);
+
+  // 3. Southern approach footpath/causeway taper blending into surrounding map
+  if (effKind !== 'ruins') {
+    const pathW = effKind === 'town' ? 24 : effKind === 'mine' ? 18 : 16;
+    const { canvas: pathCanvas, ctx: pathCtx } = createArtCanvas(W, H, 2);
+    const pathImg =
+      effKind === 'town'
+        ? (textures?.cobbleImg ?? textures?.roadDirtImg ?? textures?.dirtImg)
+        : (textures?.roadDirtImg ?? textures?.dirtImg);
+    fillWithPatternOrColor(pathCtx, W, H, pathImg, centerTone, 12, 8);
+    pathCtx.fillStyle = rgba(centerTone, 0.25);
+    pathCtx.fillRect(0, 0, W, H);
+    applyFeatheredMask(pathCtx, W, H, (mctx) => {
+      const pGrad = mctx.createLinearGradient(cx, cy + 4, cx, H - 3);
+      pGrad.addColorStop(0, 'rgba(0,0,0,0.82)');
+      pGrad.addColorStop(0.58, 'rgba(0,0,0,0.46)');
+      pGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      polyPath(mctx, [
+        [cx - pathW * 0.72, cy + 4],
+        [cx + pathW * 0.72, cy + 4],
+        [cx + pathW * 1.48, H - 3],
+        [cx - pathW * 1.48, H - 3],
+      ]);
+      mctx.fillStyle = pGrad;
+      mctx.fill();
+    });
+    ctx.drawImage(pathCanvas, 0, 0, W, H);
+  }
+
+  // 4. Inner foundation terrace matching structure architecture
+  if (effKind === 'town' || effKind === 'dwelling_stone' || effKind === 'structure') {
+    const dx = effKind === 'town' ? 48 : effKind === 'dwelling_stone' ? 37 : 32;
+    const dy = effKind === 'town' ? 25 : effKind === 'dwelling_stone' ? 20 : 17;
+    const diamond: Array<[number, number]> = [
+      [cx, cy - dy],
+      [cx + dx, cy + 1],
+      [cx, cy + dy + 2],
+      [cx - dx, cy + 1],
+    ];
+    const { canvas: plazaCanvas, ctx: plazaCtx } = createArtCanvas(W, H, 2);
+    const plazaImg =
+      effKind === 'town'
+        ? (textures?.cobbleImg ?? textures?.rockImg ?? textures?.dirtImg)
+        : effKind === 'dwelling_stone'
+          ? (textures?.cobbleImg ?? textures?.rockImg ?? textures?.roadDirtImg)
+          : (textures?.roadDirtImg ?? textures?.cobbleImg ?? textures?.dirtImg);
+    fillWithPatternOrColor(
+      plazaCtx,
+      W,
+      H,
+      plazaImg,
+      centerTone,
+      (seed >>> 4) & 63,
+      (seed >>> 10) & 63,
+    );
+    plazaCtx.fillStyle = rgba(centerTone, effKind === 'town' ? 0.24 : 0.28);
+    plazaCtx.fillRect(0, 0, W, H);
+    applyFeatheredMask(plazaCtx, W, H, (mctx) => {
+      polyPath(mctx, diamond);
+      mctx.fillStyle = 'rgba(0,0,0,0.86)';
+      mctx.fill();
+      paintMaskLobe(mctx, cx, cy + 1, dx * 1.05, dy * 1.08, 0.55, 0.35);
+    });
+    ctx.drawImage(plazaCanvas, 0, 0, W, H);
+
+    // Subtle warm-TL / cool-SE terrace rim bevel + irregular curb stones
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = rgba('#fff2d6', 0.2);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(diamond[3][0], diamond[3][1]);
+    ctx.lineTo(diamond[0][0], diamond[0][1]);
+    ctx.lineTo(diamond[1][0], diamond[1][1]);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(theme.inkColor, 0.34);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(diamond[3][0], diamond[3][1]);
+    ctx.lineTo(diamond[2][0], diamond[2][1]);
+    ctx.lineTo(diamond[1][0], diamond[1][1]);
+    ctx.stroke();
+    ctx.restore();
+
+    const curbCount = effKind === 'town' ? 14 : 9;
+    for (let i = 0; i < curbCount; i++) {
+      const t = i / curbCount;
+      const seg = Math.floor(t * 4);
+      const localT = t * 4 - seg;
+      const p0 = diamond[seg];
+      const p1 = diamond[(seg + 1) % 4];
+      const sx = lerp(p0[0], p1[0], localT) + (rng() - 0.5) * 3.5;
+      const sy = lerp(p0[1], p1[1], localT) + (rng() - 0.5) * 2.5;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 3.6 + rng() * 3.0, 1.8 + rng() * 1.3, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+      fillAndInk(
+        ctx,
+        i % 3 === 0 ? theme.ruinLight : i % 3 === 1 ? theme.roadCobble : theme.ruinBase,
+        rgba(theme.roadCobbleMortar, 0.42),
+        0.48,
+      );
+    }
+
+    if (effKind === 'dwelling_stone') {
+      for (let i = 0; i < 5; i++) {
+        const sx = cx + (rng() - 0.5) * 14;
+        const sy = cy + dy - 2 + i * 5.2;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 4.2 + rng() * 2.4, 2.0 + rng() * 1.1, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
+        fillAndInk(ctx, i % 2 === 0 ? theme.ruinBase : theme.roadCobble, rgba(theme.inkColor, 0.34), 0.46);
+      }
+    }
+  } else if (effKind === 'dwelling_earth') {
+    // Organic compacted woodland/earth yard with rustic fieldstones & mossy border
+    const { canvas: yardCanvas, ctx: yardCtx } = createArtCanvas(W, H, 2);
+    fillWithPatternOrColor(
+      yardCtx,
+      W,
+      H,
+      textures?.roadDirtImg ?? textures?.dirtImg,
+      centerTone,
+      (seed >>> 2) & 63,
+      (seed >>> 8) & 63,
+    );
+    yardCtx.fillStyle = rgba(centerTone, 0.28);
+    yardCtx.fillRect(0, 0, W, H);
+    applyFeatheredMask(yardCtx, W, H, (mctx) => {
+      paintMaskLobe(mctx, cx, cy + 1, 42, 24, 0.86, 0.24);
+    });
+    ctx.drawImage(yardCanvas, 0, 0, W, H);
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + rng() * 0.35;
+      const sx = cx + Math.cos(a) * (31 + rng() * 8);
+      const sy = cy + Math.sin(a) * (17 + rng() * 5);
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 3.2 + rng() * 2.8, 1.8 + rng() * 1.2, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+      fillAndInk(ctx, i % 2 === 0 ? theme.rockLight : theme.rockBase, rgba(theme.inkColor, 0.38), 0.48);
+    }
+    for (let i = 0; i < 5; i++) {
+      const sx = cx + (rng() - 0.5) * 14;
+      const sy = cy + 12 + i * 5.2;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 4.0 + rng() * 2.4, 1.9 + rng() * 1.0, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
+      fillAndInk(ctx, i % 2 === 0 ? theme.ruinBase : theme.roadDirt, rgba(theme.inkColor, 0.34), 0.45);
+    }
+  } else if (effKind === 'mine') {
+    // Excavated quarry shelf, crushed gravel fan & twin weathered cart-wheel ruts
+    const { canvas: shelfCanvas, ctx: shelfCtx } = createArtCanvas(W, H, 2);
+    fillWithPatternOrColor(
+      shelfCtx,
+      W,
+      H,
+      textures?.rockImg ?? textures?.dirtImg,
+      centerTone,
+      (seed >>> 5) & 63,
+      (seed >>> 11) & 63,
+    );
+    shelfCtx.fillStyle = rgba(centerTone, 0.32);
+    shelfCtx.fillRect(0, 0, W, H);
+    applyFeatheredMask(shelfCtx, W, H, (mctx) => {
+      paintMaskLobe(mctx, cx, cy - 1, 46, 25, 0.88, 0.2);
+      paintMaskLobe(mctx, cx, cy + 14, 34, 22, 0.62, 0.14);
+    });
+    ctx.drawImage(shelfCanvas, 0, 0, W, H);
+
+    ctx.strokeStyle = rgba(theme.groundDark, 0.44);
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy + 2);
+    ctx.quadraticCurveTo(cx - 8, cy + 18, cx - 10, cy + 36);
+    ctx.moveTo(cx + 7, cy + 2);
+    ctx.quadraticCurveTo(cx + 8, cy + 18, cx + 10, cy + 36);
+    ctx.stroke();
+    for (let i = 0; i < 16; i++) {
+      const a = rng() * Math.PI * 2;
+      const dist = 0.2 + rng() * 0.66;
+      const sx = cx + Math.cos(a) * padRX * dist;
+      const sy = cy + Math.sin(a) * padRY * dist;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 2.0 + rng() * 2.8, 1.3 + rng() * 1.4, (rng() - 0.5) * 0.6, 0, Math.PI * 2);
+      fillAndInk(ctx, i % 2 === 0 ? theme.rockLight : theme.rockBase, rgba(theme.inkColor, 0.36), 0.45);
+    }
+  } else {
+    // Ruins / focal landmark rock-and-earth scatter bed
+    for (let i = 0; i < 12; i++) {
+      const a = rng() * Math.PI * 2;
+      const dist = 0.22 + rng() * 0.58;
+      const sx = cx + Math.cos(a) * padRX * dist;
+      const sy = cy + Math.sin(a) * padRY * dist;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 2.4 + rng() * 3.2, 1.5 + rng() * 1.5, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+      fillAndInk(
+        ctx,
+        i % 3 === 0 ? theme.ruinLight : i % 2 === 0 ? theme.rockBase : theme.ruinBase,
+        rgba(theme.inkColor, 0.34),
+        0.46,
+      );
+    }
+  }
+
+  // 5. Soft perimeter moss/grass transition flecks tying pad rim into surrounding tile
+  const fleckColor = isSnow
+    ? '#d9e5ee'
+    : isSand
+      ? '#c89b5a'
+      : isLava
+        ? '#45302a'
+        : theme.mossColor;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + rng() * 0.4;
+    const fx = cx + Math.cos(a) * padRX * (0.72 + rng() * 0.2);
+    const fy = cy + Math.sin(a) * padRY * (0.72 + rng() * 0.2);
+    ctx.strokeStyle = rgba(fleckColor, 0.34);
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fx - 3, fy + 1);
+    ctx.quadraticCurveTo(fx, fy - 4, fx + 3, fy - 2.5);
+    ctx.stroke();
+  }
+
+  return canvas;
+}
+
+/**
+ * Generates a 128x64 (dpr=2) foreground terrain seam-wrap fringe drawn directly
+ * in front of the bottom edge of chroma-keyed HD PNG sprites (zIndex + 0.5) so
+ * mountains, dwellings, towns, mines, and trees visually emerge from the map.
+ * Buildings use a U-shaped flank-hugging mask leaving front doorways crystal clear.
+ */
+export function renderTerrainSeamWrap(
+  biomeKey: string,
+  kind: SeamWrapKind,
+  variant = 0,
+  textures?: GroundBlendTextures,
+): HTMLCanvasElement {
+  const W = 128;
+  const H = 64;
+  const { canvas, ctx } = createArtCanvas(W, H, 2);
+  const theme = resolveBiomeTheme(biomeKey);
+  const v = ((variant % 3) + 3) % 3;
+  const seed = hashStr(`swrap:${kind}:${theme.key}:${v}`);
+  const rng = mulberry32(seed);
+
+  const isSnow = biomeKey === 'snow';
+  const isSand = biomeKey === 'sand';
+  const isLava = biomeKey === 'lava';
+  const isLush = biomeKey === 'grass' || biomeKey === 'rough' || biomeKey === 'swamp';
+
+  // Step A: Fill with real HD biome terrain texture (fallback biome ground gradient)
+  const { canvas: turfCanvas, ctx: turfCtx } = createArtCanvas(W, H, 2);
+  const drewPattern = fillWithPatternOrColor(
+    turfCtx,
+    W,
+    H,
+    textures?.biomeImg ?? (isLava ? textures?.rockImg : undefined),
+    theme.groundBase,
+    seed & 63,
+    (seed >>> 6) & 63,
+  );
+  if (!drewPattern) {
+    const bg = turfCtx.createLinearGradient(0, 12, 0, H);
+    bg.addColorStop(0, theme.groundLight);
+    bg.addColorStop(0.5, theme.groundBase);
+    bg.addColorStop(1, theme.groundDark);
+    turfCtx.fillStyle = bg;
+    turfCtx.fillRect(0, 0, W, H);
+  } else {
+    // Lightly seat the fringe tone so it hugs the base shadow without looking flat-pasted
+    turfCtx.fillStyle = rgba(isSnow ? '#dce7f0' : theme.groundDark, isSnow ? 0.08 : 0.14);
+    turfCtx.fillRect(0, 0, W, H);
+  }
+
+  // Step B: Sculpted feather mask (full-width wavy ridge for mountains; U-shaped flank wrap for buildings/mines)
+  applyFeatheredMask(turfCtx, W, H, (mctx) => {
+    const dabRng = mulberry32(seed ^ 0x71e3);
+    if (kind === 'mountain') {
+      const count = 11;
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const x = 14 + t * 100 + (dabRng() - 0.5) * 6;
+        const arcDrop = Math.pow((t - 0.5) * 2, 2) * 8;
+        const y = 39 - arcDrop + Math.sin(t * Math.PI * 3 + v) * 3.5;
+        paintMaskLobe(mctx, x, y, 16 + dabRng() * 7, 11 + dabRng() * 5, 0.88, 0.16);
+      }
+      // Rising organic tongues climbing slightly over the mountain's bottom rim
+      for (let i = 0; i < 6; i++) {
+        const x = 22 + i * 16 + (dabRng() - 0.5) * 8;
+        paintMaskLobe(mctx, x, 27 + dabRng() * 6, 9 + dabRng() * 5, 11 + dabRng() * 4, 0.62, 0.12);
+      }
+    } else if (kind === 'forest') {
+      for (let i = 0; i < 7; i++) {
+        const t = i / 6;
+        const x = 26 + t * 76 + (dabRng() - 0.5) * 5;
+        const y = 40 + (dabRng() - 0.5) * 5;
+        paintMaskLobe(mctx, x, y, 14 + dabRng() * 6, 9 + dabRng() * 4, 0.78, 0.14);
+      }
+    } else if (kind === 'mine') {
+      // Shoulder-hugging rock/turf flanks keeping tunnel adit & cart track clear
+      for (const side of [-1, 1]) {
+        const baseX = side < 0 ? 25 : W - 25;
+        for (let i = 0; i < 4; i++) {
+          paintMaskLobe(
+            mctx,
+            baseX + side * (i * 4 - 4) + (dabRng() - 0.5) * 4,
+            30 + i * 5.2,
+            15 + dabRng() * 6,
+            10 + dabRng() * 4,
+            0.88,
+            0.16,
+          );
+        }
+      }
+    } else {
+      // U-shaped flank-hugging wrap for towns, dwellings & structures — doorway center stays crisp
+      const span = kind === 'town' ? 30 : 28;
+      for (const side of [-1, 1]) {
+        const startX = side < 0 ? 18 : W - 18;
+        for (let i = 0; i < 4; i++) {
+          const frac = i / 3;
+          const x = startX - side * frac * span + (dabRng() - 0.5) * 4;
+          const y = 30 + frac * 11 + (dabRng() - 0.5) * 3;
+          paintMaskLobe(mctx, x, y, 14 + dabRng() * 5, 9 + dabRng() * 4, 0.84 - frac * 0.16, 0.15);
+        }
+      }
+    }
+    // Guarantee top and bottom edges feather cleanly to zero alpha (zero seam line)
+    mctx.globalCompositeOperation = 'destination-in';
+    const vFade = mctx.createLinearGradient(0, 12, 0, H - 3);
+    vFade.addColorStop(0, 'rgba(0,0,0,0)');
+    vFade.addColorStop(0.24, 'rgba(0,0,0,1)');
+    vFade.addColorStop(0.74, 'rgba(0,0,0,1)');
+    vFade.addColorStop(1, 'rgba(0,0,0,0)');
+    mctx.fillStyle = vFade;
+    mctx.fillRect(0, 0, W, H);
+    mctx.globalCompositeOperation = 'source-over';
+  });
+
+  ctx.drawImage(turfCanvas, 0, 0, W, H);
+
+  // Step C: Subtle dark-fantasy micro-foreground details matching HD ink weight
+  const pickSlotX = (): number => {
+    if (kind === 'mountain') return 16 + rng() * 96;
+    if (kind === 'forest') return 28 + rng() * 72;
+    if (kind === 'mine') {
+      return rng() < 0.5 ? 14 + rng() * 26 : W - 40 + rng() * 26;
+    }
+    return rng() < 0.5 ? 16 + rng() * 28 : W - 44 + rng() * 28;
+  };
+
+  const detailCount = kind === 'mountain' ? 12 : kind === 'forest' ? 7 : 8;
+  for (let i = 0; i < detailCount; i++) {
+    const x = pickSlotX();
+    const y = 31 + rng() * 16;
+    if (isSnow) {
+      // Soft windswept snowdrift pillow or frosted pebble
+      if (i % 3 === 0) {
+        const pr = 1.8 + rng() * 2.0;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 1, pr * 1.3, pr * 0.65, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+        fillAndInk(ctx, '#8aa0b4', rgba(theme.inkColor, 0.32), 0.45);
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(x, y, 5.5 + rng() * 4.5, 2.5 + rng() * 1.5, 0, 0, Math.PI * 2);
+        ctx.fillStyle = rgba('#e4eff7', 0.66);
+        ctx.fill();
+      }
+    } else if (isSand) {
+      if (i % 3 === 0) {
+        const pr = 1.7 + rng() * 2.2;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 1, pr * 1.25, pr * 0.65, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+        fillAndInk(ctx, '#b98249', rgba(theme.inkColor, 0.3), 0.42);
+      } else {
+        ctx.strokeStyle = rgba('#e4bc78', 0.5);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x - 5, y + 1);
+        ctx.quadraticCurveTo(x, y - 2, x + 6, y + 0.5);
+        ctx.stroke();
+      }
+    } else if (isLava) {
+      const pr = 2.0 + rng() * 2.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1, pr * 1.25, pr * 0.72, (rng() - 0.5) * 0.6, 0, Math.PI * 2);
+      fillAndInk(ctx, i % 2 === 0 ? '#3b2b27' : '#241a18', rgba('#0f0a0a', 0.52), 0.55);
+      if (i % 4 === 0) {
+        ctx.strokeStyle = rgba('#ff7224', 0.38);
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x - 3, y + 2);
+        ctx.lineTo(x + 3, y - 1);
+        ctx.stroke();
+      }
+    } else if (i % 3 === 0) {
+      // Small low-contrast talus pebble
+      const pr = 1.8 + rng() * 2.4;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1, pr * 1.25, pr * 0.65, (rng() - 0.5) * 0.45, 0, Math.PI * 2);
+      fillAndInk(
+        ctx,
+        i % 2 === 0 ? theme.rockLight : theme.rockBase,
+        rgba(theme.inkColor, 0.36),
+        0.48,
+      );
+    } else {
+      // Soft olive/mossy tuft + restrained grass/scrub wisps
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1, 4.4 + rng() * 2.8, 2.0 + rng() * 1.1, 0, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(isLush ? theme.mossColor : theme.groundDark, 0.46);
+      ctx.fill();
+      for (let b = -1; b <= 1; b++) {
+        const bh = 3.2 + rng() * 3.0 + (kind === 'mountain' && isLush && i % 4 === 1 ? 1.8 : 0);
+        ctx.beginPath();
+        ctx.moveTo(x + b * 1.5, y + 1);
+        ctx.quadraticCurveTo(x + b * 2.8, y - bh * 0.55, x + b * 3.8, y - bh);
+        ctx.strokeStyle = rgba(
+          b === 0 ? mixHex(theme.foliageLight, theme.groundBase, 0.45) : theme.foliageDark,
+          0.66,
+        );
+        ctx.lineWidth = 1.1;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+    }
+  }
+
+  return canvas;
+}
+
