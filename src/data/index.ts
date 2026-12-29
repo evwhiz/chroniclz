@@ -1,6 +1,7 @@
 export {
   CREATURES,
   CREATURE_LIST,
+  syncCreatureList,
   getCreature,
   getFactionCreatures,
 } from './creatures';
@@ -8,6 +9,7 @@ export {
 export {
   HEROES,
   HERO_LIST,
+  syncHeroList,
   getHeroTemplate,
   getFactionHeroes,
 } from './heroes';
@@ -22,6 +24,7 @@ export {
 export {
   SPELLS,
   SPELL_LIST,
+  syncSpellList,
   getSpellDef,
   getSpellsByTier,
   getSpellsBySchool,
@@ -30,6 +33,7 @@ export {
 export {
   ARTIFACTS,
   ARTIFACT_LIST,
+  syncArtifactList,
   getArtifactDef,
   getArtifactsByRarity,
 } from './artifacts';
@@ -42,9 +46,19 @@ export {
   TOWER_BUILDINGS,
   INFERNO_BUILDINGS,
   BUILDINGS_BY_FACTION,
+  createCommonBuildingsForFaction,
   getBuildingDef,
   getFactionBuildings,
 } from './buildings';
+
+export {
+  registerCustomFaction,
+  unregisterCustomFaction,
+  syncCustomFactions,
+  getRegisteredCustomFactions,
+  getCustomFactionBundle,
+  subscribeCustomFactions,
+} from './customFactionRegistry';
 
 export {
   MAP_OBJECTS,

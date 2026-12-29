@@ -7,7 +7,6 @@ import {
   ARTIFACT_SLOT_TO_TYPE,
   BASE_BOAT_MOVEMENT,
   BASE_SCOUTING_RADIUS,
-  FACTION_META,
   MAX_ARMY_SLOTS,
   MAX_LUCK,
   MAX_MORALE,
@@ -19,6 +18,7 @@ import {
   TOWN_HALL_DAILY_GOLD,
   createEmptyResources,
   getBaseMovementForSpeed,
+  getFactionMeta,
 } from '../core';
 import type {
   Army,
@@ -449,14 +449,14 @@ export function getHeroMorale(
     morale += sumArtifactEffect(hero, 'morale');
     morale += hero.temporaryBonuses.moraleUntilNextBattle;
 
-    // Castle Grail (Colossus) gives +2 morale to all allied heroes
+    // Grail bonuses (+2 Morale for Castle or any custom morale Grail)
     const ownerTowns = Object.values(state.towns).filter(
       (t) => t.ownerId === hero.ownerId,
     );
-    if (ownerTowns.some((t) => t.faction === 'castle' && t.hasGrail)) {
+    if (ownerTowns.some((t) => t.hasGrail && getFactionMeta(t.faction).grailBonusKind === 'morale')) {
       morale += 2;
     }
-    // Brotherhood of the Sword gives +2 morale when defending in that town (handled in combat)
+    // Brotherhood of the Sword & custom allied_morale_aura handled in combat
   }
 
   // Army faction composition
@@ -503,20 +503,25 @@ export function getHeroMorale(
 export function getGrailHeroStatBonuses(
   state: GameState,
   ownerId: string | null | undefined,
-): { attack: number; power: number } {
-  if (!ownerId) return { attack: 0, power: 0 };
+): { attack: number; defense: number; power: number } {
+  if (!ownerId) return { attack: 0, defense: 0, power: 0 };
   let attack = 0;
+  let defense = 0;
   let power = 0;
-  let hasTowerGrail = false;
-  let hasInfernoGrail = false;
+  let hasPowerGrail = false;
+  let hasAttackGrail = false;
+  let hasDefenseGrail = false;
   for (const town of Object.values(state.towns)) {
     if (town.ownerId !== ownerId || !town.hasGrail) continue;
-    if (town.faction === 'tower') hasTowerGrail = true;
-    if (town.faction === 'inferno') hasInfernoGrail = true;
+    const kind = getFactionMeta(town.faction).grailBonusKind;
+    if (kind === 'spell_power' || town.faction === 'tower') hasPowerGrail = true;
+    if (kind === 'attack' || town.faction === 'inferno') hasAttackGrail = true;
+    if (kind === 'defense') hasDefenseGrail = true;
   }
-  if (hasTowerGrail) power += 2; // Skyship: +2 Spell Power to all owned heroes
-  if (hasInfernoGrail) attack += 2; // Deity of Fire: +2 Attack to all owned heroes
-  return { attack, power };
+  if (hasPowerGrail) power += 2; // Skyship / Spell Power Grail: +2 Spell Power to all owned heroes
+  if (hasAttackGrail) attack += 2; // Deity of Fire / Attack Grail: +2 Attack to all owned heroes
+  if (hasDefenseGrail) defense += 3; // Defense Grail: +3 Defense to all owned heroes
+  return { attack, defense, power };
 }
 
 export function getHeroLuck(
@@ -529,12 +534,15 @@ export function getHeroLuck(
   luck += sumArtifactEffect(hero, 'luck');
   luck += hero.temporaryBonuses.luckUntilNextBattle;
 
-  // Rampart Grail (Spirit Guardian) gives +2 luck to all owned heroes
+  // Rampart Grail (Spirit Guardian) or custom luck Grail gives +2 luck to all owned heroes
   if (state) {
-    const hasRampartGrail = Object.values(state.towns).some(
-      (t) => t.ownerId === hero.ownerId && t.faction === 'rampart' && t.hasGrail,
+    const hasLuckGrail = Object.values(state.towns).some(
+      (t) =>
+        t.ownerId === hero.ownerId &&
+        t.hasGrail &&
+        (t.faction === 'rampart' || getFactionMeta(t.faction).grailBonusKind === 'luck'),
     );
-    if (hasRampartGrail) luck += 2;
+    if (hasLuckGrail) luck += 2;
   }
 
   return Math.max(MIN_LUCK, Math.min(MAX_LUCK, luck));
@@ -559,13 +567,16 @@ export function getHeroNecromancyPercent(
   const artBonus = sumArtifactEffect(hero, 'necromancy_pct');
   pct += artBonus <= 1 && artBonus > 0 ? artBonus * 100 : artBonus;
 
-  // Owned Necropolis towns with Necromancy Amplifier (+10% each) & Soul Prison Grail (+20%)
+  // Owned Necropolis towns with Necromancy Amplifier (+10% each) & Soul Prison / custom necromancy Grail (+20%)
   for (const town of Object.values(state.towns)) {
     if (town.ownerId !== hero.ownerId) continue;
     if (town.buildings.includes('necromancy_amplifier')) {
       pct += 10;
     }
-    if (town.faction === 'necropolis' && town.hasGrail) {
+    if (
+      town.hasGrail &&
+      (town.faction === 'necropolis' || getFactionMeta(town.faction).grailBonusKind === 'necromancy')
+    ) {
       pct += 20;
     }
   }
@@ -619,7 +630,7 @@ export function getPlayerDailyIncome(
       if (siloDef?.dailyResourceIncome) {
         addResources(income, siloDef.dailyResourceIncome);
       } else {
-        const meta = FACTION_META[town.faction];
+        const meta = getFactionMeta(town.faction);
         income[meta.resourceSiloResource] += meta.resourceSiloAmount;
       }
     }

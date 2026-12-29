@@ -37,6 +37,8 @@ import {
   PLAYER_COLOR_HEX,
   RESOURCE_META,
   SPELL_SCHOOL_META,
+  getFactionMeta,
+  isCustomFaction,
 } from '../core/constants';
 import { ARTIFACTS } from '../data/artifacts';
 import { CREATURES } from '../data/creatures';
@@ -55,6 +57,92 @@ import {
   renderProceduralTown,
   renderProceduralWaterShimmer,
 } from './adventureArt';
+import {
+  getRegisteredCustomFactions,
+  subscribeCustomFactions,
+} from '../data/customFactionRegistry';
+import type { CustomFactionBundle } from '../core/customFaction';
+import {
+  clearCustomArtTextures,
+  customArtToDataUrl,
+  getCachedCustomArtTexture,
+  loadCustomArtTexture,
+} from './customArtRenderer';
+
+// -----------------------------------------------------------------------------
+// Runtime Custom Faction Visual Maps (zero-404 data URLs)
+// -----------------------------------------------------------------------------
+
+const customCrestUrls = new Map<string, string>();
+const customTownPanoramaUrls = new Map<string, string>();
+const customCombatArenaUrls = new Map<string, string>();
+const customMapObjectUrls = new Map<string, string>();
+const customCreatureSpriteUrls = new Map<string, string>();
+const customCreaturePortraitUrls = new Map<string, string>();
+const customHeroPortraitUrls = new Map<string, string>();
+const customSpellIconUrls = new Map<string, string>();
+const customBuildingIconUrls = new Map<string, string>();
+const customArtifactIconUrls = new Map<string, string>();
+let customVisualsHooked = false;
+
+export function syncCustomFactionVisuals(bundles: CustomFactionBundle[]): void {
+  customCrestUrls.clear();
+  customTownPanoramaUrls.clear();
+  customCombatArenaUrls.clear();
+  customMapObjectUrls.clear();
+  customCreatureSpriteUrls.clear();
+  customCreaturePortraitUrls.clear();
+  customHeroPortraitUrls.clear();
+  customSpellIconUrls.clear();
+  customBuildingIconUrls.clear();
+  customArtifactIconUrls.clear();
+  clearCustomArtTextures('custom:');
+
+  for (const b of bundles) {
+    const crest = customArtToDataUrl(b.assets.crest);
+    if (crest) customCrestUrls.set(b.id, crest);
+    const pano = customArtToDataUrl(b.assets.townPanorama);
+    if (pano) customTownPanoramaUrls.set(b.id, pano);
+    const arena = customArtToDataUrl(b.assets.combatArena);
+    if (arena) customCombatArenaUrls.set(`arena_siege_${b.id}`, arena);
+    const townIcon = customArtToDataUrl(b.assets.townMapIcon);
+    if (townIcon) customMapObjectUrls.set(`town_${b.id}`, townIcon);
+
+    for (const [id, asset] of Object.entries(b.assets.creatureSprites ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customCreatureSpriteUrls.set(id, u);
+    }
+    for (const [id, asset] of Object.entries(b.assets.creaturePortraits ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customCreaturePortraitUrls.set(id, u);
+    }
+    for (const [id, asset] of Object.entries(b.assets.heroPortraits ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customHeroPortraitUrls.set(id.toLowerCase(), u);
+    }
+    for (const [id, asset] of Object.entries(b.assets.spellIcons ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customSpellIconUrls.set(id, u);
+    }
+    for (const [id, asset] of Object.entries(b.assets.buildingIcons ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customBuildingIconUrls.set(`${b.id}:${id}`, u);
+    }
+    for (const [id, asset] of Object.entries(b.assets.artifactIcons ?? {})) {
+      const u = customArtToDataUrl(asset);
+      if (u) customArtifactIconUrls.set(id, u);
+    }
+  }
+}
+
+function ensureCustomVisualsSubscribed(): void {
+  if (customVisualsHooked) return;
+  customVisualsHooked = true;
+  syncCustomFactionVisuals(getRegisteredCustomFactions());
+  subscribeCustomFactions(() => {
+    syncCustomFactionVisuals(getRegisteredCustomFactions());
+  });
+}
 
 // -----------------------------------------------------------------------------
 // Illustrated Asset Manifest Adapter & Async PixiJS v8 Loader
@@ -133,7 +221,9 @@ export async function loadIllustratedTexture(
 
   const promise = (async () => {
     try {
-      const loaded = await Assets.load<Texture>(url);
+      const loaded = url.startsWith('data:')
+        ? await loadCustomArtTexture(`custom:${url.slice(0, 48)}:${url.length}`, url, 1536, 864)
+        : await Assets.load<Texture>(url);
       if (loaded && loaded.width > 1 && loaded.height > 1) {
         illustratedTextureCache.set(url, loaded);
         return loaded;
@@ -185,6 +275,13 @@ export function getChroniclzCrestUrl(): string {
 }
 
 export function getFactionCrestUrl(faction: FactionId): string {
+  ensureCustomVisualsSubscribed();
+  if (isCustomFaction(faction)) {
+    return (
+      customCrestUrls.get(faction) ??
+      resolveAssetUrl(`/assets/icons/factions/${getFactionMeta(faction).visualTemplate ?? 'castle'}.png`)
+    );
+  }
   return resolveAssetUrl(`/assets/icons/factions/${faction}.png`);
 }
 
@@ -5061,6 +5158,13 @@ export class SpriteFactory {
   ): string {
     switch (type) {
       case 'town':
+        if (isCustomFaction(faction)) {
+          ensureCustomVisualsSubscribed();
+          if (customMapObjectUrls.has(`town_${faction}`)) {
+            return `town_${faction}`;
+          }
+          faction = getFactionMeta(faction).visualTemplate ?? 'castle';
+        }
         switch (faction) {
           case 'necropolis':
             return 'town_necropolis';
@@ -5456,6 +5560,18 @@ export class SpriteFactory {
     hasGrail: boolean,
     biomeKey: string,
   ): Texture {
+    ensureCustomVisualsSubscribed();
+    if (isCustomFaction(faction)) {
+      const customUrl = customMapObjectUrls.get(`town_${faction}`);
+      if (customUrl) {
+        const cacheKey = `custom:adv_town:${faction}`;
+        const cached = getCachedCustomArtTexture(cacheKey);
+        if (cached && cached !== Texture.EMPTY) return cached;
+        void loadCustomArtTexture(cacheKey, customUrl, 256, 256).then((tex) => {
+          if (tex && tex !== Texture.EMPTY) this.notifyAssetsUpdated();
+        });
+      }
+    }
     return this.getOrCreateTexture(
       `adv_town:${faction}:${tier}:${hasGrail ? 1 : 0}:${biomeKey}`,
       () => renderProceduralTown(faction, tier, hasGrail, biomeKey),
@@ -5491,6 +5607,18 @@ export class SpriteFactory {
   }
 
   public getAdventureCreatureTexture(creatureId: string): Texture {
+    ensureCustomVisualsSubscribed();
+    if (creatureId.startsWith('custom_')) {
+      const customUrl = customCreatureSpriteUrls.get(creatureId);
+      if (customUrl) {
+        const cacheKey = `custom:adv_cr:${creatureId}`;
+        const cached = getCachedCustomArtTexture(cacheKey);
+        if (cached && cached !== Texture.EMPTY) return cached;
+        void loadCustomArtTexture(cacheKey, customUrl, 256, 256).then((tex) => {
+          if (tex && tex !== Texture.EMPTY) this.notifyAssetsUpdated();
+        });
+      }
+    }
     return this.getOrCreateTexture(`adv_cr:${creatureId}`, () =>
       renderProceduralCreature(creatureId),
     );
@@ -5539,7 +5667,10 @@ export class SpriteFactory {
           return 'hero_castle';
       }
     }
-    switch (faction) {
+    const eff = isCustomFaction(faction)
+      ? getFactionMeta(faction).visualTemplate ?? 'castle'
+      : faction;
+    switch (eff) {
       case 'necropolis':
         return 'hero_necropolis';
       case 'rampart':
@@ -5557,6 +5688,17 @@ export class SpriteFactory {
     objectKey: string,
     fallback: () => Texture,
   ): { texture: Texture; isIllustrated: boolean } {
+    ensureCustomVisualsSubscribed();
+    const customObjUrl = customMapObjectUrls.get(objectKey);
+    if (customObjUrl) {
+      const ck = `custom:obj:${objectKey}`;
+      const cached = getCachedCustomArtTexture(ck);
+      if (cached) return { texture: cached, isIllustrated: true };
+      void loadCustomArtTexture(ck, customObjUrl, 256, 256).then(() => {
+        this.notifyAssetsUpdated();
+      });
+      return { texture: fallback(), isIllustrated: false };
+    }
     const url = manifestResolveUrl(activeManifest.mapObjects, objectKey, '/assets/objects');
     if (url) {
       const cached = illustratedTextureCache.get(url);
@@ -5572,18 +5714,34 @@ export class SpriteFactory {
 
   /**
    * Returns a full-body transparent illustrated monster sprite (facing RIGHT)
-   * from `/assets/sprites/creatures/<id>.png` if available, falling back cleanly
-   * to the hand-inked procedural creature sprite until loaded.
+   * from `/assets/sprites/creatures/<id>.png` or registered custom faction art,
+   * falling back cleanly to the hand-inked procedural creature sprite until loaded.
    */
   public getIllustratedCreatureSpriteTexture(
     creatureId: CreatureId | string,
     fallbackFacing: 'right' | 'left' = 'right',
   ): { texture: Texture; isIllustrated: boolean } {
-    const url = manifestResolveUrl(
-      activeManifest.creatureSprites,
-      creatureId,
-      '/assets/sprites/creatures',
-    );
+    ensureCustomVisualsSubscribed();
+    const customUrl = customCreatureSpriteUrls.get(creatureId);
+    if (customUrl) {
+      const ck = `custom:csprite:${creatureId}`;
+      const cached = getCachedCustomArtTexture(ck);
+      if (cached) return { texture: cached, isIllustrated: true };
+      void loadCustomArtTexture(ck, customUrl, 256, 256).then(() => {
+        this.notifyAssetsUpdated();
+      });
+      return {
+        texture: this.getCreatureTexture(creatureId, fallbackFacing),
+        isIllustrated: false,
+      };
+    }
+    const url = creatureId.startsWith('custom_')
+      ? null
+      : manifestResolveUrl(
+          activeManifest.creatureSprites,
+          creatureId,
+          '/assets/sprites/creatures',
+        );
     if (url) {
       const cached = illustratedTextureCache.get(url);
       if (cached) return { texture: cached, isIllustrated: true };
@@ -5609,8 +5767,11 @@ export class SpriteFactory {
     faction: FactionId | string,
     pose: 'idle' | 'cast' = 'idle',
   ): { texture: Texture; isIllustrated: boolean } {
-    const key = `${faction}_${pose}`;
-    const fallbackKey = `${faction}_idle`;
+    const eff = isCustomFaction(faction)
+      ? getFactionMeta(faction).visualTemplate ?? 'castle'
+      : faction;
+    const key = `${eff}_${pose}`;
+    const fallbackKey = `${eff}_idle`;
     const col = activeManifest.heroBattleSprites;
     const url =
       (col && manifestResolveUrl(col, key, '/assets/sprites/heroes')) ||
@@ -5752,6 +5913,12 @@ export class SpriteFactory {
   // --- Manifest-Backed Illustrated Icon & Portrait URLs (ZERO 404s!) ---
 
   public getCreaturePortraitUrl(creatureId: CreatureId | string): string {
+    ensureCustomVisualsSubscribed();
+    const customUrl = customCreaturePortraitUrls.get(creatureId);
+    if (customUrl) return customUrl;
+    if (creatureId.startsWith('custom_')) {
+      return this.getFallbackCreaturePortraitUrl(creatureId);
+    }
     const url = manifestResolveUrl(
       activeManifest.creaturePortraits,
       creatureId,
@@ -5761,6 +5928,10 @@ export class SpriteFactory {
   }
 
   public getCreatureSpriteUrl(creatureId: CreatureId | string): string | null {
+    ensureCustomVisualsSubscribed();
+    const customUrl = customCreatureSpriteUrls.get(creatureId);
+    if (customUrl) return customUrl;
+    if (creatureId.startsWith('custom_')) return null;
     return manifestResolveUrl(
       activeManifest.creatureSprites,
       creatureId,
@@ -5779,7 +5950,13 @@ export class SpriteFactory {
     faction?: FactionId,
     palette?: [string, string, string],
   ): string {
+    ensureCustomVisualsSubscribed();
     const normalized = heroTemplateId.toLowerCase();
+    const customUrl = customHeroPortraitUrls.get(normalized);
+    if (customUrl) return customUrl;
+    if (normalized.startsWith('custom_')) {
+      return this.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
+    }
     const url = manifestResolveUrl(
       activeManifest.heroPortraits,
       normalized,
@@ -5805,11 +5982,16 @@ export class SpriteFactory {
     slotType: ArtifactSlotType = 'misc',
     rarity: ArtifactRarity = 'minor',
   ): string {
-    const url = manifestResolveUrl(
-      activeManifest.artifactIcons,
-      artifactId,
-      '/assets/icons/artifacts',
-    );
+    ensureCustomVisualsSubscribed();
+    const customUrl = customArtifactIconUrls.get(artifactId);
+    if (customUrl) return customUrl;
+    const url = artifactId.startsWith('custom_')
+      ? null
+      : manifestResolveUrl(
+          activeManifest.artifactIcons,
+          artifactId,
+          '/assets/icons/artifacts',
+        );
     if (url) return url;
     return this.getOrCreateDataUrl(
       `url:artifact:${artifactId}:${slotType}:${rarity}`,
@@ -5818,11 +6000,16 @@ export class SpriteFactory {
   }
 
   public getSpellIconUrl(spellId: SpellId, school?: SpellSchool): string {
-    const url = manifestResolveUrl(
-      activeManifest.spellIcons,
-      spellId,
-      '/assets/icons/spells',
-    );
+    ensureCustomVisualsSubscribed();
+    const customUrl = customSpellIconUrls.get(spellId);
+    if (customUrl) return customUrl;
+    const url = spellId.startsWith('custom_')
+      ? null
+      : manifestResolveUrl(
+          activeManifest.spellIcons,
+          spellId,
+          '/assets/icons/spells',
+        );
     if (url) return url;
     return this.getOrCreateDataUrl(`url:spell:${spellId}:${school ?? 'auto'}`, () =>
       renderSpellIconCanvas(spellId, school),
@@ -5844,25 +6031,39 @@ export class SpriteFactory {
   }
 
   public getBuildingIconUrl(buildingId: BuildingId, faction: FactionId = 'castle'): string {
-    // Support both faction-specific (`castle_dwelling_1`) and common (`town_hall`) icon keys
-    const factionUrl = manifestResolveUrl(
-      activeManifest.buildingIcons,
-      `${faction}_${buildingId}`,
-      '/assets/icons/buildings',
-    );
-    if (factionUrl) return factionUrl;
-    const commonUrl = manifestResolveUrl(
-      activeManifest.buildingIcons,
-      buildingId,
-      '/assets/icons/buildings',
-    );
-    if (commonUrl) return commonUrl;
-    return this.getOrCreateDataUrl(`url:building:${faction}:${buildingId}`, () =>
-      renderBuildingIconCanvas(buildingId, faction),
+    ensureCustomVisualsSubscribed();
+    const customUrl = customBuildingIconUrls.get(`${faction}:${buildingId}`);
+    if (customUrl) return customUrl;
+    const lookupFaction = isCustomFaction(faction)
+      ? getFactionMeta(faction).visualTemplate ?? 'castle'
+      : faction;
+    if (!buildingId.startsWith('custom_bldg_')) {
+      const factionUrl = manifestResolveUrl(
+        activeManifest.buildingIcons,
+        `${lookupFaction}_${buildingId}`,
+        '/assets/icons/buildings',
+      );
+      if (factionUrl) return factionUrl;
+      const commonUrl = manifestResolveUrl(
+        activeManifest.buildingIcons,
+        buildingId,
+        '/assets/icons/buildings',
+      );
+      if (commonUrl) return commonUrl;
+    }
+    return this.getOrCreateDataUrl(`url:building:${lookupFaction}:${buildingId}`, () =>
+      renderBuildingIconCanvas(buildingId, lookupFaction),
     );
   }
 
   public getTownPanoramaUrl(faction: FactionId): string | null {
+    ensureCustomVisualsSubscribed();
+    if (isCustomFaction(faction)) {
+      const customUrl = customTownPanoramaUrls.get(faction);
+      if (customUrl) return customUrl;
+      const tpl = getFactionMeta(faction).visualTemplate ?? 'castle';
+      return this.getTownPanoramaUrl(tpl);
+    }
     const col = activeManifest.townPanoramas;
     if (col) {
       return (
@@ -5878,6 +6079,9 @@ export class SpriteFactory {
   }
 
   public getCombatArenaUrl(arenaKey: string): string | null {
+    ensureCustomVisualsSubscribed();
+    const customUrl = customCombatArenaUrls.get(arenaKey);
+    if (customUrl) return customUrl;
     const col = activeManifest.combatArenas;
     if (col) {
       return manifestResolveUrl(col, arenaKey, '/assets/arenas');

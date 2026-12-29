@@ -8,7 +8,7 @@ import {
   IconUsers,
 } from './FantasyIcons';
 import {
-  FACTION_META,
+  getFactionMeta,
   PLAYER_COLOR_HEX,
   type ChatMessage,
   type PlayerState,
@@ -208,7 +208,7 @@ export const OnlineTurnBanner: React.FC<OnlineTurnBannerProps> = ({
       <span>
         Waiting for{' '}
         <strong style={{ color: colorInfo.light }}>{activePlayer.name}</strong> (
-        {FACTION_META[activePlayer.faction].name})…
+        {getFactionMeta(activePlayer.faction).name})…
       </span>
       {remoteCombat && (
         <span

@@ -4,7 +4,6 @@
 
 import {
   CASTLE_CREATURE_IDS,
-  FACTION_META,
   FORTIFICATION_GROWTH_MULTIPLIER,
   INFERNO_CREATURE_IDS,
   MAX_ARMY_SLOTS,
@@ -19,6 +18,7 @@ import {
   createDefaultTemporaryBonuses,
   createDefaultWarMachines,
   createEmptyEquipment,
+  getFactionMeta,
   getRequiredWisdomForSpell,
   heroMeetsWisdomForSpell,
 } from '../core';
@@ -26,6 +26,7 @@ import type {
   Army,
   BuildingDefinition,
   BuildingId,
+  CoreFactionId,
   CreatureId,
   FactionId,
   GameState,
@@ -41,7 +42,14 @@ import type {
   WarMachineType,
   WeekEvent,
 } from '../core';
-import { CREATURES, HEROES, SPELLS, getBuildingDef, getFactionBuildings } from '../data';
+import {
+  CREATURES,
+  HEROES,
+  SPELLS,
+  getBuildingDef,
+  getFactionBuildings,
+  getFactionCreatures,
+} from '../data';
 import { applyCoverOfDarkness, updateFogOfWar } from '../map';
 import {
   addArmyToSlots,
@@ -105,7 +113,7 @@ export function getTownBuildingsForFaction(faction: FactionId): BuildingDefiniti
   return getFactionBuildings(faction);
 }
 
-const FACTION_CREATURE_LISTS: Record<FactionId, readonly CreatureId[]> = {
+const FACTION_CREATURE_LISTS: Record<CoreFactionId, readonly CreatureId[]> = {
   castle: CASTLE_CREATURE_IDS,
   necropolis: NECROPOLIS_CREATURE_IDS,
   rampart: RAMPART_CREATURE_IDS,
@@ -118,9 +126,13 @@ export function getDwellingCreatureForTown(
   tier: number,
   upgraded: boolean,
 ): CreatureId {
-  const list = FACTION_CREATURE_LISTS[faction] ?? CASTLE_CREATURE_IDS;
+  const customMatch = getFactionCreatures(faction).find(
+    (c) => c.tier === tier && c.upgraded === upgraded,
+  );
+  if (customMatch) return customMatch.id;
+  const list = FACTION_CREATURE_LISTS[faction as CoreFactionId] ?? CASTLE_CREATURE_IDS;
   const idx = (tier - 1) * 2 + (upgraded ? 1 : 0);
-  return list[idx];
+  return list[idx] ?? CASTLE_CREATURE_IDS[idx];
 }
 
 export function getActiveDwellingCreature(
@@ -267,9 +279,18 @@ export function generateMageGuildLevelSpells(
   level: number,
 ): SpellId[] {
   const baseCount = MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1;
-  const hasLibrary = town.faction === 'tower' && town.buildings.includes('library');
+  const hasLibrary = town.buildings.some(
+    (bId) =>
+      (town.faction === 'tower' && bId === 'library') ||
+      getBuildingDef(bId, town.faction)?.specialEffect?.kind === 'mage_guild_extra_spell',
+  );
   const count = baseCount + (hasLibrary ? 1 : 0);
-  const allSpells = Object.values(SPELLS).filter((s) => s.tier === level);
+  const activeCustomIds = new Set((state.customFactions ?? []).map((b) => b.id));
+  const allSpells = Object.values(SPELLS).filter((s) => {
+    if (s.tier !== level) return false;
+    if (!s.id.startsWith('custom_spell_')) return true;
+    return s.factionAffinity === town.faction || (s.factionAffinity ? activeCustomIds.has(s.factionAffinity) : false);
+  });
 
   // Authentic HoMM III guild affinity across the 5 factions
   const filtered = allSpells.filter((s) => {
@@ -287,26 +308,35 @@ export function generateMageGuildLevelSpells(
 
   const pool = filtered.length >= count ? filtered : allSpells;
   const shuffled = shuffleDeterministic(state, pool);
+  const chosen: SpellId[] = [];
+
+  // Prioritize custom faction's own signature spells for this tier
+  for (const s of shuffled) {
+    if (chosen.length >= count) break;
+    if (s.factionAffinity === town.faction) chosen.push(s.id);
+  }
 
   // Level 1 Mage Guild guarantees at least 1 iconic Combat spell AND 1 Adventure utility spell
   if (level === 1 && count >= 2) {
-    const chosen: SpellId[] = [];
     const combatCandidates = shuffled.filter(
       (s) => s.context === 'combat' && ICONIC_L1_COMBAT_SPELLS.includes(s.id),
     );
     const advCandidates = shuffled.filter(
       (s) => s.context === 'adventure' && ICONIC_L1_ADVENTURE_SPELLS.includes(s.id),
     );
-    if (combatCandidates.length > 0) chosen.push(combatCandidates[0].id);
-    if (advCandidates.length > 0) chosen.push(advCandidates[0].id);
-    for (const s of shuffled) {
-      if (chosen.length >= count) break;
-      if (!chosen.includes(s.id)) chosen.push(s.id);
+    if (chosen.length < count && combatCandidates.length > 0 && !chosen.includes(combatCandidates[0].id)) {
+      chosen.push(combatCandidates[0].id);
     }
-    return chosen;
+    if (chosen.length < count && advCandidates.length > 0 && !chosen.includes(advCandidates[0].id)) {
+      chosen.push(advCandidates[0].id);
+    }
+  }
+  for (const s of shuffled) {
+    if (chosen.length >= count) break;
+    if (!chosen.includes(s.id)) chosen.push(s.id);
   }
 
-  return shuffled.slice(0, count).map((s) => s.id);
+  return chosen;
 }
 
 export function applyTownSpecialVisitBonuses(
@@ -338,6 +368,47 @@ export function applyTownSpecialVisitBonuses(
       'hero',
       hero.ownerId,
     );
+  }
+
+  // Custom faction special buildings with visit effects
+  for (const bId of town.buildings) {
+    if (!bId.startsWith('custom_bldg_')) continue;
+    const bDef = getBuildingDef(bId, town.faction);
+    const fx = bDef?.specialEffect;
+    if (!fx) continue;
+
+    if (fx.kind === 'visit_stat_bonus') {
+      const visitKey = `town_special:${town.id}:${bId}`;
+      hero.visitedTownSpecials = hero.visitedTownSpecials ?? [];
+      if (hero.visitedTownSpecials.includes(visitKey)) continue;
+      hero.visitedTownSpecials.push(visitKey);
+      hero.stats[fx.stat] += fx.amount;
+      if (fx.stat === 'knowledge') hero.maxMana = getHeroMaxMana(hero);
+      addLogEntry(
+        state,
+        `${hero.name} visited ${town.name}'s ${bDef.name} (+${fx.amount} ${fx.stat}).`,
+        'hero',
+        hero.ownerId,
+      );
+    } else if (fx.kind === 'visit_movement_bonus') {
+      const weekKey = `town_week:${state.date.month}:${state.date.week}:${town.id}:${bId}`;
+      hero.visitedTownSpecials = hero.visitedTownSpecials ?? [];
+      if (hero.visitedTownSpecials.includes(weekKey)) continue;
+      hero.visitedTownSpecials.push(weekKey);
+      hero.temporaryBonuses.movementBonusThisWeek += fx.amount;
+      hero.movement += fx.amount;
+      addLogEntry(state, `${hero.name} gained +${fx.amount} movement from ${bDef.name}.`, 'hero', hero.ownerId);
+    } else if (fx.kind === 'visit_morale_bonus') {
+      hero.temporaryBonuses.moraleUntilNextBattle = Math.max(
+        hero.temporaryBonuses.moraleUntilNextBattle,
+        fx.amount,
+      );
+    } else if (fx.kind === 'visit_luck_bonus') {
+      hero.temporaryBonuses.luckUntilNextBattle = Math.max(
+        hero.temporaryBonuses.luckUntilNextBattle,
+        fx.amount,
+      );
+    }
   }
 }
 
@@ -400,7 +471,7 @@ export function canBuildStructure(
   if (!def) return { ok: false, reason: 'Unknown building.' };
 
   if (def.faction !== 'common' && def.faction !== town.faction) {
-    return { ok: false, reason: `Not available for ${FACTION_META[town.faction].name}.` };
+    return { ok: false, reason: `Not available for ${getFactionMeta(town.faction).name}.` };
   }
 
   if (town.buildings.includes(buildingId)) {
@@ -511,8 +582,12 @@ export function buildStructure(
     refreshTavernForTown(state, town);
   }
 
-  // Handle Tower Library (+1 bonus spell per built Mage Guild tier)
-  if (buildingId === 'library') {
+  // Handle Tower Library & custom mage_guild_extra_spell (+1 bonus spell per built Mage Guild tier)
+  if (
+    buildingId === 'library' ||
+    def.specialEffect?.kind === 'mage_guild_extra_spell'
+  ) {
+    const activeCustomIds = new Set((state.customFactions ?? []).map((b) => b.id));
     for (let idx = 0; idx < town.mageGuildSpells.length; idx++) {
       const level = idx + 1;
       const maxForLevel = (MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1) + 1;
@@ -520,7 +595,12 @@ export function buildStructure(
         const candidates = shuffleDeterministic(
           state,
           Object.values(SPELLS).filter(
-            (s) => s.tier === level && !town.mageGuildSpells[idx].includes(s.id),
+            (s) =>
+              s.tier === level &&
+              !town.mageGuildSpells[idx].includes(s.id) &&
+              (!s.id.startsWith('custom_spell_') ||
+                s.factionAffinity === town.faction ||
+                (s.factionAffinity ? activeCustomIds.has(s.factionAffinity) : false)),
           ),
         );
         if (candidates.length > 0) {
@@ -536,8 +616,15 @@ export function buildStructure(
     }
   }
 
-  // Handle once-per-hero visiting stat buildings (Wall of Knowledge, Order of Fire)
-  if (buildingId === 'wall_of_knowledge' || buildingId === 'order_of_fire') {
+  // Handle once-per-hero / weekly visiting stat buildings
+  const isVisitSpecial =
+    buildingId === 'wall_of_knowledge' ||
+    buildingId === 'order_of_fire' ||
+    def.specialEffect?.kind === 'visit_stat_bonus' ||
+    def.specialEffect?.kind === 'visit_movement_bonus' ||
+    def.specialEffect?.kind === 'visit_morale_bonus' ||
+    def.specialEffect?.kind === 'visit_luck_bonus';
+  if (isVisitSpecial) {
     if (town.visitingHeroId && state.heroes[town.visitingHeroId]) {
       applyTownSpecialVisitBonuses(state, town, state.heroes[town.visitingHeroId]);
     }
@@ -551,8 +638,11 @@ export function buildStructure(
     applyCoverOfDarkness(state, town);
   }
 
-  // Handle Tower Lookout Tower fog reveal
-  if (buildingId === 'lookout_tower') {
+  // Handle Lookout Tower / custom scouting_radius_bonus fog reveal
+  if (
+    buildingId === 'lookout_tower' ||
+    def.specialEffect?.kind === 'scouting_radius_bonus'
+  ) {
     updateFogOfWar(state, player.id);
   }
 
@@ -565,13 +655,16 @@ export function buildStructure(
       const idx = h.backpack.indexOf('grail');
       if (idx >= 0) h.backpack.splice(idx, 1);
     }
-    // Tower Skyship reveals the entire adventure map
-    if (town.faction === 'tower') {
+    // Tower Skyship or custom spell_power Grail reveals the entire adventure map
+    if (
+      town.faction === 'tower' ||
+      getFactionMeta(town.faction).grailBonusKind === 'spell_power'
+    ) {
       updateFogOfWar(state, player.id);
     }
     addLogEntry(
       state,
-      `${player.name} constructed the ${FACTION_META[town.faction].grailBuildingName} (Grail) in ${town.name}!`,
+      `${player.name} constructed the ${getFactionMeta(town.faction).grailBuildingName} (Grail) in ${town.name}!`,
       'quest',
       player.id,
     );
@@ -1001,6 +1094,7 @@ export function spawnHeroFromTemplate(
     title: tpl.title,
     faction: tpl.faction,
     heroClass: tpl.heroClass,
+    heroClassLabel: tpl.heroClassLabel,
     ownerId,
     level: 1,
     xp: 0,

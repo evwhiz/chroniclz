@@ -6,8 +6,9 @@
 // warm top-left key light, cool slate-violet shadows, metallic plate gradients,
 // layered wing feathers, heraldic barding, and glowing runeblades/auras).
 
-import { PLAYER_COLOR_HEX } from '../../core/constants';
+import { PLAYER_COLOR_HEX, getFactionMeta, isCoreFaction } from '../../core/constants';
 import type {
+  CoreFactionId,
   FactionId,
   HeroClassId,
   PlayerColor,
@@ -54,15 +55,16 @@ function getHeroStyle(
   playerColor: PlayerColor,
 ): HeroStyleSpec {
   const pc = PLAYER_COLOR_HEX[playerColor] ?? PLAYER_COLOR_HEX.blue;
+  const vf: CoreFactionId = isCoreFaction(faction) ? faction : (getFactionMeta(faction).visualTemplate ?? 'castle');
   const cls =
     heroClass ??
-    (faction === 'necropolis'
+    (vf === 'necropolis'
       ? 'death_knight'
-      : faction === 'rampart'
+      : vf === 'rampart'
         ? 'ranger'
-        : faction === 'tower'
+        : vf === 'tower'
           ? 'wizard'
-          : faction === 'inferno'
+          : vf === 'inferno'
             ? 'demoniac'
             : 'knight');
 
@@ -644,6 +646,7 @@ export function renderProceduralHero(
   const { canvas, ctx } = createArtCanvas(S, S, 2);
   const ink = '#171014';
   const pc = PLAYER_COLOR_HEX[playerColor] ?? PLAYER_COLOR_HEX.blue;
+  const vf: CoreFactionId = isCoreFaction(faction) ? faction : (getFactionMeta(faction).visualTemplate ?? 'castle');
   const style = getHeroStyle(faction, heroClass, playerColor);
   const phase = (frame % 4) * (Math.PI * 0.5);
 
@@ -657,9 +660,9 @@ export function renderProceduralHero(
 
     // 3/4 planked caravel hull + elevated stern cabin
     const hullG = ctx.createLinearGradient(20, 68, 106, 106);
-    hullG.addColorStop(0, faction === 'necropolis' ? '#635375' : '#bf7c44');
-    hullG.addColorStop(0.55, faction === 'necropolis' ? '#362c42' : '#7a4822');
-    hullG.addColorStop(1, faction === 'necropolis' ? '#18121f' : '#3a1f0e');
+    hullG.addColorStop(0, vf === 'necropolis' ? '#635375' : '#bf7c44');
+    hullG.addColorStop(0.55, vf === 'necropolis' ? '#362c42' : '#7a4822');
+    hullG.addColorStop(1, vf === 'necropolis' ? '#18121f' : '#3a1f0e');
     polyPath(ctx, [[16, 74], [24, 64], [42, 66], [46, 74], [108, 72], [116, 66], [102, 96], [64, 105], [26, 97]]);
     fillAndInk(ctx, hullG, ink, 1.45);
     ctx.strokeStyle = rgba(ink, 0.36); ctx.lineWidth = 0.85;
@@ -714,8 +717,8 @@ export function renderProceduralHero(
       armor: style.armor,
       armorShadow: style.armorShadow,
       armoredHead: true,
-      eyeColor: faction === 'inferno' ? '#ff9c33' : faction === 'necropolis' ? '#58f0bc' : '#f2ede4',
-      emberHooves: faction === 'inferno',
+      eyeColor: vf === 'inferno' ? '#ff9c33' : vf === 'necropolis' ? '#58f0bc' : '#f2ede4',
+      emberHooves: vf === 'inferno',
       stride,
       showSaddle: true,
       reins: true,
@@ -781,7 +784,7 @@ export function renderProceduralHero(
   if (style.hooded) {
     polyPath(ctx, [[49, 34], [52, 18], [61, 11], [69, 18], [71, 34]]);
     fillAndInk(ctx, cloakG, ink, 1.2);
-    if (faction === 'necropolis') {
+    if (vf === 'necropolis') {
       ctx.fillStyle = '#0d1014';
       ctx.beginPath(); ctx.ellipse(62, 26, 5.2, 6.2, 0, 0, Math.PI * 2); ctx.fill();
       if (style.glow) {

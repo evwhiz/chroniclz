@@ -29,8 +29,9 @@ import type {
   StatusEffectType,
   TerrainType,
 } from '../core/types';
-import { COMBAT_GRID_COLS, COMBAT_GRID_ROWS } from '../core/constants';
+import { COMBAT_GRID_COLS, COMBAT_GRID_ROWS, getFactionMeta, isCoreFaction, isCustomFaction } from '../core/constants';
 import { CREATURES } from '../data/creatures';
+import { loadCustomArtTexture } from './customArtRenderer';
 import {
   SpriteFactory,
   loadIllustratedTexture,
@@ -1219,7 +1220,13 @@ export class CombatCanvasController {
 
   private resolveArenaAssetUrl(combat: CombatState): string | null {
     if (combat.siege) {
-      switch (combat.siege.townFaction) {
+      const f = combat.siege.townFaction;
+      if (isCustomFaction(f)) {
+        const customUrl = this.sprites.getCombatArenaUrl(`arena_siege_${f}`);
+        if (customUrl) return customUrl;
+      }
+      const eff = isCoreFaction(f) ? f : getFactionMeta(f).visualTemplate ?? 'castle';
+      switch (eff) {
         case 'necropolis':
           return this.sprites.getCombatArenaUrl('arena_siege_necropolis');
         case 'rampart':
@@ -1265,13 +1272,16 @@ export class CombatCanvasController {
       this.backdropSprite.texture = getCombatBackdropTexture(theme);
       this.updateSceneFit(this.viewW, this.viewH);
       if (arenaUrl) {
-        void loadIllustratedTexture(arenaUrl, () => getCombatBackdropTexture(theme)).then(
-          (tex) => {
-            if (this.destroyed || !this.mounted || this.loadedArenaKey !== arenaKey) return;
+        const loader = arenaUrl.startsWith('data:')
+          ? loadCustomArtTexture(`custom:arena:${arenaKey.slice(0, 64)}`, arenaUrl, 1536, 864)
+          : loadIllustratedTexture(arenaUrl, () => getCombatBackdropTexture(theme));
+        void loader.then((tex) => {
+          if (this.destroyed || !this.mounted || this.loadedArenaKey !== arenaKey) return;
+          if (tex !== Texture.EMPTY) {
             this.backdropSprite.texture = tex;
             this.updateSceneFit(this.viewW, this.viewH);
-          },
-        );
+          }
+        });
       }
     }
 

@@ -12,7 +12,7 @@ import {
   IconZap,
 } from './FantasyIcons';
 import {
-  FACTION_META,
+  getFactionMeta,
   MAX_ARMY_SLOTS,
   MINE_DAILY_YIELD,
   PLAYER_COLOR_HEX,
@@ -571,7 +571,7 @@ export const HeroTooltipBody: React.FC<{
   moveCost,
   isEnemy = false,
 }) => {
-  const factionMeta = FACTION_META[hero.faction];
+  const factionMeta = getFactionMeta(hero.faction);
   const effective = getHeroEffectiveStats(hero, artifactsById);
   const dmgRange = computeHeroArmyDamageRange(hero.army, creaturesById);
   const movePct = Math.max(0, Math.min(100, (hero.movement / Math.max(1, hero.maxMovement)) * 100));
@@ -618,7 +618,7 @@ export const HeroTooltipBody: React.FC<{
             </span>
           </div>
           <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-            {humanizeId(hero.heroClass)} · {hero.specialty.label}
+            {hero.heroClassLabel ?? humanizeId(hero.heroClass)} · {hero.specialty.label}
           </div>
           <div style={{ fontSize: '0.7rem', color: 'var(--text-primary)', marginTop: 2 }}>
             Atk <StatBaseModValue base={hero.stats.attack} mod={effective.total.attack} /> · Def{' '}
@@ -971,7 +971,7 @@ export const BuildingTooltipBody: React.FC<{
           src={assets?.getBuildingIconUrl?.(building.id, faction)}
           alt={building.name}
           size={40}
-          accent={FACTION_META[faction].accentHex}
+          accent={getFactionMeta(faction).accentHex}
           rounded={6}
         />
         <div>
@@ -1338,7 +1338,7 @@ export const AdventureHoverTooltipBody: React.FC<{
 
   if (town) {
     const tier = getTownTierSummary(town);
-    const fMeta = FACTION_META[town.faction];
+    const fMeta = getFactionMeta(town.faction);
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 282 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

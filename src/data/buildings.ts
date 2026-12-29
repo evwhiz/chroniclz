@@ -2,7 +2,7 @@
 // Town Buildings Data — Complete Castle & Necropolis Tech Trees
 // =============================================================================
 
-import type { BuildingDefinition, BuildingId, FactionId } from '../core/types';
+import type { BuildingDefinition, BuildingId, FactionId, FactionMeta } from '../core/types';
 
 const SHARED_CORE_BUILDINGS: Record<string, BuildingDefinition> = {
   village_hall: {
@@ -1385,8 +1385,66 @@ export const INFERNO_BUILDINGS: Partial<Record<BuildingId, BuildingDefinition>> 
   },
 };
 
+export function createCommonBuildingsForFaction(
+  factionId: FactionId,
+  meta: FactionMeta,
+): Partial<Record<BuildingId, BuildingDefinition>> {
+  const siloRes = meta.resourceSiloResource;
+  const siloAmt = meta.resourceSiloAmount || 1;
+  const resLabel = siloRes.charAt(0).toUpperCase() + siloRes.slice(1);
+  return {
+    village_hall: SHARED_CORE_BUILDINGS.village_hall,
+    town_hall: SHARED_CORE_BUILDINGS.town_hall,
+    city_hall: SHARED_CORE_BUILDINGS.city_hall,
+    capitol: SHARED_CORE_BUILDINGS.capitol,
+    fort: SHARED_CORE_BUILDINGS.fort,
+    citadel: SHARED_CORE_BUILDINGS.citadel,
+    castle: SHARED_CORE_BUILDINGS.castle,
+    tavern: SHARED_CORE_BUILDINGS.tavern,
+    marketplace: SHARED_CORE_BUILDINGS.marketplace,
+    resource_silo: {
+      id: 'resource_silo',
+      name: 'Resource Silo',
+      faction: factionId,
+      category: 'economy',
+      description: `Provides +${siloAmt} ${resLabel} every day.`,
+      cost: { gold: 5000, ore: 5 },
+      prerequisites: ['marketplace'],
+      dailyResourceIncome: { [siloRes]: siloAmt },
+    },
+    blacksmith: {
+      id: 'blacksmith',
+      name: 'Blacksmith',
+      faction: factionId,
+      category: 'economy',
+      description: 'Forges War Machines for visiting heroes (Ballista, Ammo Cart, First Aid Tent).',
+      cost: { gold: 1000, wood: 5 },
+      prerequisites: [],
+    },
+    shipyard: SHARED_CORE_BUILDINGS.shipyard,
+    mage_guild_1: SHARED_CORE_BUILDINGS.mage_guild_1,
+    mage_guild_2: SHARED_CORE_BUILDINGS.mage_guild_2,
+    mage_guild_3: SHARED_CORE_BUILDINGS.mage_guild_3,
+    mage_guild_4: SHARED_CORE_BUILDINGS.mage_guild_4,
+    mage_guild_5: {
+      ...SHARED_CORE_BUILDINGS.mage_guild_5,
+      faction: 'common',
+    },
+    grail_building: {
+      id: 'grail_building',
+      name: meta.grailBuildingName,
+      faction: factionId,
+      category: 'grail',
+      description: meta.grailBonusDescription,
+      cost: {},
+      prerequisites: [],
+      dailyGoldIncome: 5000,
+    },
+  };
+}
+
 export const BUILDINGS_BY_FACTION: Record<
-  FactionId,
+  string,
   Partial<Record<BuildingId, BuildingDefinition>>
 > = {
   castle: CASTLE_BUILDINGS,
@@ -1397,16 +1455,18 @@ export const BUILDINGS_BY_FACTION: Record<
 };
 
 /** Flat dictionary of all BuildingId entries (using Castle as default for shared dwelling IDs). */
-export const BUILDINGS: Record<BuildingId, BuildingDefinition> = {
-  ...(INFERNO_BUILDINGS as Record<BuildingId, BuildingDefinition>),
-  ...(TOWER_BUILDINGS as Record<BuildingId, BuildingDefinition>),
-  ...(RAMPART_BUILDINGS as Record<BuildingId, BuildingDefinition>),
-  ...(NECROPOLIS_BUILDINGS as Record<BuildingId, BuildingDefinition>),
-  ...(CASTLE_BUILDINGS as Record<BuildingId, BuildingDefinition>),
+export const BUILDINGS: Record<string, BuildingDefinition> = {
+  ...(INFERNO_BUILDINGS as Record<string, BuildingDefinition>),
+  ...(TOWER_BUILDINGS as Record<string, BuildingDefinition>),
+  ...(RAMPART_BUILDINGS as Record<string, BuildingDefinition>),
+  ...(NECROPOLIS_BUILDINGS as Record<string, BuildingDefinition>),
+  ...(CASTLE_BUILDINGS as Record<string, BuildingDefinition>),
 };
 
 export function getFactionBuildings(faction: FactionId): BuildingDefinition[] {
-  return Object.values(BUILDINGS_BY_FACTION[faction]).filter(
+  const table = BUILDINGS_BY_FACTION[faction];
+  if (!table) return [];
+  return Object.values(table).filter(
     (b): b is BuildingDefinition => b !== undefined
   );
 }
@@ -1416,7 +1476,7 @@ export function getBuildingDef(
   faction?: FactionId
 ): BuildingDefinition | undefined {
   if (faction) {
-    return BUILDINGS_BY_FACTION[faction][id];
+    return BUILDINGS_BY_FACTION[faction]?.[id];
   }
   return BUILDINGS[id];
 }

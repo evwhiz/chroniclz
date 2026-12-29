@@ -40,6 +40,13 @@ export {
 } from './spriteFactory';
 
 export {
+  customArtToDataUrl,
+  getCachedCustomArtTexture,
+  loadCustomArtTexture,
+  clearCustomArtTextures,
+} from './customArtRenderer';
+
+export {
   EffectsManager,
   type AmbientLightingMode,
   type DynamicLightSpec,

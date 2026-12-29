@@ -7,6 +7,7 @@ import type {
   AdventureAnimEvent,
   ChatMessage,
   CombatVisualEvent,
+  CustomFactionBundle,
   DifficultyId,
   FactionId,
   GameState,
@@ -230,6 +231,7 @@ export type GuestToHostMessage =
   | { type: 'set_ready'; ready: boolean }
   | { type: 'command'; reqId: string; command: MultiplayerCommand }
   | { type: 'chat'; text: string }
+  | { type: 'register_custom_faction'; bundle: CustomFactionBundle }
   | { type: 'ping'; ts: number };
 
 export type HostToGuestMessage =

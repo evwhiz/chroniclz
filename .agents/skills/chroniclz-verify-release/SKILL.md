@@ -17,6 +17,8 @@ npm run typecheck && npm test && npm run build
 
 All three must exit 0. `npm run build` already runs `tsc --noEmit && vite build`, but running `npm test` explicitly verifies all Vitest suites in `src/__tests__/`.
 
+If `node_modules` is absent (`test -d node_modules`) and registry access is blocked offline, do not retry `npm ci`. Run headless verification via `bun test` (excluding JSX-only UI suites such as `iteration10HudRedesign.test.ts`), audit strict TS rules (`noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`), and confirm full `typecheck`, `test`, and `build` in GitHub Actions (`deploy-pages-dev.yml`).
+
 ## Browser Smoke Check (UI / Renderer / Asset Changes)
 
 When edits touch `src/renderer/`, `src/ui/`, `src/App.tsx`, or `public/assets/`:

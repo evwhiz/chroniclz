@@ -2,9 +2,10 @@
 // Chroniclz Adventure Art — Unified Towns, Biome Mines & All 46 Map Objects
 // =============================================================================
 
-import { BORDER_GUARD_HEX } from '../../core/constants';
+import { BORDER_GUARD_HEX, getFactionMeta, isCoreFaction } from '../../core/constants';
 import type {
   AdventureObject,
+  CoreFactionId,
   FactionId,
   MapObjectType,
 } from '../../core/types';
@@ -49,8 +50,12 @@ export function renderProceduralTown(
   const baseY = H - 18;
   const ink = '#140f16';
 
+  const meta = getFactionMeta(faction);
+  const visualFaction: CoreFactionId = isCoreFaction(faction)
+    ? faction
+    : (meta.visualTemplate ?? 'castle');
   const palettes: Record<
-    FactionId,
+    CoreFactionId,
     { wall: string; wallDark: string; roof: string; accent: string; glow: string; gate: string }
   > = {
     castle: {
@@ -94,12 +99,20 @@ export function renderProceduralTown(
       gate: '#120808',
     },
   };
-  const pal = palettes[faction];
+  const basePal = palettes[visualFaction];
+  const pal = isCoreFaction(faction)
+    ? basePal
+    : {
+        ...basePal,
+        roof: meta.secondaryHex,
+        accent: meta.accentHex,
+        glow: meta.accentHex,
+      };
 
   // Integrated biome-tinted stone courtyard apron
   const apronW = 58 + tier * 11;
   drawGroundApron(ctx, cx, baseY + 2, apronW, 20 + tier * 3, theme, seed, {
-    tufts: faction !== 'inferno',
+    tufts: visualFaction !== 'inferno',
     pebbles: true,
     intensity: 0.88,
   });
@@ -148,9 +161,9 @@ export function renderProceduralTown(
     // Two-plane faction roof (lit left slope + deep shaded right slope)
     const rLight = mixHex(pal.roof, '#fff0d0', 0.32);
     const rDark = shadeHex(pal.roof, 0.46);
-    const spireTopY = ty - th - spireH * (faction === 'necropolis' ? 1.15 : 1.0);
+    const spireTopY = ty - th - spireH * (visualFaction === 'necropolis' ? 1.15 : 1.0);
 
-    if (faction === 'tower') {
+    if (visualFaction === 'tower') {
       ctx.beginPath();
       ctx.moveTo(tx - tw * 0.58, ty - th - 5);
       ctx.bezierCurveTo(tx - tw * 0.88, ty - th - spireH * 0.45, tx - 5, ty - th - spireH * 0.72, tx, spireTopY);
@@ -162,14 +175,14 @@ export function renderProceduralTown(
       // Gold band around dome collar
       ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(tx - tw * 0.56, ty - th - 6); ctx.lineTo(tx + tw * 0.56, ty - th - 6); ctx.stroke();
-    } else if (faction === 'rampart') {
+    } else if (visualFaction === 'rampart') {
       polyPath(ctx, [[tx - tw * 0.68, ty - th - 5], [tx - tw * 0.25, ty - th - spireH * 0.58], [tx, spireTopY], [tx, ty - th - 5]]);
       fillAndInk(ctx, rLight, ink, 1.0);
       polyPath(ctx, [[tx, spireTopY], [tx + tw * 0.25, ty - th - spireH * 0.58], [tx + tw * 0.68, ty - th - 5], [tx, ty - th - 5]]);
       fillAndInk(ctx, rDark, ink, 1.0);
       polyPath(ctx, [[tx - tw * 0.68, ty - th - 5], [tx - tw * 0.25, ty - th - spireH * 0.58], [tx, spireTopY], [tx + tw * 0.25, ty - th - spireH * 0.58], [tx + tw * 0.68, ty - th - 5]]);
       ctx.strokeStyle = ink; ctx.lineWidth = 1.3; ctx.stroke();
-    } else if (faction === 'necropolis') {
+    } else if (visualFaction === 'necropolis') {
       polyPath(ctx, [[tx - tw * 0.6, ty - th - 5], [tx - tw * 0.14, ty - th - spireH * 0.6], [tx, spireTopY], [tx, ty - th - 5]]);
       fillAndInk(ctx, mixHex(pal.roof, '#b8a0d8', 0.22), ink, 0.9);
       polyPath(ctx, [[tx, spireTopY], [tx + tw * 0.14, ty - th - spireH * 0.6], [tx + tw * 0.6, ty - th - 5], [tx, ty - th - 5]]);
@@ -530,16 +543,21 @@ export function renderProceduralMapObject(
 
     case 'dwelling': {
       drawGroundApron(ctx, cx, baseY - 2, 48, 15, theme, seed, { tufts: true, pebbles: true, intensity: 0.85 });
-      const dPal =
-        faction === 'necropolis'
+      const dMeta = getFactionMeta(faction);
+      const dVf: CoreFactionId = isCoreFaction(faction) ? faction : (dMeta.visualTemplate ?? 'castle');
+      const dBase =
+        dVf === 'necropolis'
           ? { wall: '#4e485c', roof: '#341e4d', accent: '#4fd1a5' }
-          : faction === 'inferno'
+          : dVf === 'inferno'
             ? { wall: '#47302d', roof: '#8f251b', accent: '#ff7b24' }
-            : faction === 'tower'
+            : dVf === 'tower'
               ? { wall: '#d7e2ec', roof: '#216ca3', accent: '#7cd4f5' }
-              : faction === 'rampart'
+              : dVf === 'rampart'
                 ? { wall: '#b8bfa6', roof: '#2f6b3c', accent: '#e6c15a' }
                 : { wall: '#d1c7b2', roof: '#29508f', accent: '#e6bc55' };
+      const dPal = isCoreFaction(faction)
+        ? dBase
+        : { wall: dBase.wall, roof: dMeta.secondaryHex, accent: dMeta.accentHex };
       drawIsoBox(ctx, cx, baseY - 4, 34, 26, 30, dPal.wall, ink, 1.8);
       polyPath(ctx, [[cx - 32, baseY - 30], [cx, baseY - 76], [cx + 36, baseY - 34], [cx, baseY - 18]]);
       fillAndInk(ctx, dPal.roof, ink, 1.8);

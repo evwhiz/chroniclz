@@ -9,7 +9,7 @@
 // flagged mines/dwellings, Redwood Observatory, Cover of Darkness, and
 // View Air / View Earth adventure spell reveals.
 
-import { BASE_SCOUTING_RADIUS } from '../core';
+import { BASE_SCOUTING_RADIUS, getFactionMeta } from '../core';
 import type {
   AdventureMap,
   ArtifactId,
@@ -21,6 +21,7 @@ import type {
   SkillMastery,
   TownState,
 } from '../core';
+import { getBuildingDef } from '../data';
 
 export const TOWN_BASE_SIGHT_RADIUS = 6;
 export const TOWN_FORTIFIED_SIGHT_RADIUS = 7;
@@ -163,7 +164,14 @@ export function getTownSightRadius(town: TownState): number {
   }
   const hasCastleOrCitadel =
     town.buildings.includes('castle') || town.buildings.includes('citadel');
-  return hasCastleOrCitadel ? TOWN_FORTIFIED_SIGHT_RADIUS : TOWN_BASE_SIGHT_RADIUS;
+  let radius = hasCastleOrCitadel ? TOWN_FORTIFIED_SIGHT_RADIUS : TOWN_BASE_SIGHT_RADIUS;
+  for (const bId of town.buildings) {
+    const def = getBuildingDef(bId, town.faction);
+    if (def?.specialEffect?.kind === 'scouting_radius_bonus') {
+      radius += def.specialEffect.amount;
+    }
+  }
+  return radius;
 }
 
 function ensureVisibilityShape(
@@ -245,7 +253,10 @@ export function updateFogOfWar(state: GameState, playerId?: string): void {
       if (!town.ownerId) continue;
       const owner = playerById.get(town.ownerId);
       if (owner && areAllies(player, owner)) {
-        if (town.faction === 'tower' && town.hasGrail) {
+        if (
+          town.hasGrail &&
+          (town.faction === 'tower' || getFactionMeta(town.faction).grailBonusKind === 'spell_power')
+        ) {
           hasTowerSkyship = true;
         }
         revealRadius(vis, width, height, town.coord, getTownSightRadius(town), 2);

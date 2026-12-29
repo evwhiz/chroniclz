@@ -5,9 +5,10 @@
 import {
   ALL_SECONDARY_SKILL_IDS,
   DIFFICULTY_CONFIGS,
-  FACTION_META,
   MINE_DAILY_YIELD,
   RESOURCE_META,
+  getFactionMeta,
+  isCoreFaction,
 } from '../core';
 import type {
   AdventureMap,
@@ -18,6 +19,7 @@ import type {
   ArtifactId,
   ArtifactRarity,
   BorderGuardColor,
+  CoreFactionId,
   CreatureBankType,
   CreatureId,
   CreatureTier,
@@ -210,7 +212,7 @@ const INFERNO_TOWN_NAMES = [
   'Pyrehollow',
 ];
 
-const FACTION_TOWN_NAMES: Record<FactionId, readonly string[]> = {
+const FACTION_TOWN_NAMES: Record<CoreFactionId, readonly string[]> = {
   castle: CASTLE_TOWN_NAMES,
   necropolis: NECROPOLIS_TOWN_NAMES,
   rampart: RAMPART_TOWN_NAMES,
@@ -219,7 +221,11 @@ const FACTION_TOWN_NAMES: Record<FactionId, readonly string[]> = {
 };
 
 export function getTownName(faction: FactionId, index: number): string {
-  const list = FACTION_TOWN_NAMES[faction] ?? CASTLE_TOWN_NAMES;
+  const metaNames = getFactionMeta(faction).townNames;
+  const list =
+    metaNames && metaNames.length > 0
+      ? metaNames
+      : FACTION_TOWN_NAMES[faction as CoreFactionId] ?? CASTLE_TOWN_NAMES;
   return list[Math.abs(index) % list.length];
 }
 
@@ -234,22 +240,41 @@ export const MINE_NAMES: Record<ResourceType, string> = {
 };
 
 export function getNativeTerrain(faction: FactionId): TerrainType {
-  return FACTION_META[faction].nativeTerrain;
+  return getFactionMeta(faction).nativeTerrain;
 }
 
-export function getArtifactsByRarity(rarity: ArtifactRarity): ArtifactDefinition[] {
-  const all = Object.values(ARTIFACTS) as ArtifactDefinition[];
+export function getArtifactsByRarity(
+  rarity: ArtifactRarity,
+  allowedCustomFactions?: ReadonlySet<FactionId>,
+): ArtifactDefinition[] {
+  const all = (Object.values(ARTIFACTS) as ArtifactDefinition[]).filter((a) => {
+    if (!a.id.startsWith('custom_')) return true;
+    if (!allowedCustomFactions) return false;
+    return Array.from(allowedCustomFactions).some((fid) => a.id.startsWith(fid.slice(0, 18)));
+  });
   const matching = all.filter((a) => a.rarity === rarity);
   return matching.length > 0 ? matching : all;
 }
 
-export function pickArtifactId(rng: SeededRng, rarity: ArtifactRarity): ArtifactId {
-  const pool = getArtifactsByRarity(rarity);
+export function pickArtifactId(
+  rng: SeededRng,
+  rarity: ArtifactRarity,
+  allowedCustomFactions?: ReadonlySet<FactionId>,
+): ArtifactId {
+  const pool = getArtifactsByRarity(rarity, allowedCustomFactions);
   return rng.pick(pool).id;
 }
 
-export function pickSpellId(rng: SeededRng, tier: SpellTier): SpellId {
-  const all = Object.values(SPELLS);
+export function pickSpellId(
+  rng: SeededRng,
+  tier: SpellTier,
+  allowedCustomFactions?: ReadonlySet<FactionId>,
+): SpellId {
+  const all = Object.values(SPELLS).filter((s) => {
+    if (!s.id.startsWith('custom_spell_')) return true;
+    if (!allowedCustomFactions) return false;
+    return s.factionAffinity ? allowedCustomFactions.has(s.factionAffinity) : false;
+  });
   const matching = all.filter((s) => s.tier === tier);
   return (matching.length > 0 ? rng.pick(matching) : rng.pick(all)).id;
 }
@@ -272,14 +297,14 @@ export function getFactionCreatureByTier(
     (c) => c.faction === faction && c.tier === tier && c.upgraded === upgraded,
   );
   if (found) return found.id;
-  const fallbackByFaction: Record<FactionId, CreatureId> = {
+  const fallbackByFaction: Record<CoreFactionId, CreatureId> = {
     castle: 'pikeman',
     necropolis: 'skeleton',
     rampart: 'centaur',
     tower: 'gremlin',
     inferno: 'imp',
   };
-  return fallbackByFaction[faction];
+  return fallbackByFaction[faction as CoreFactionId] ?? 'pikeman';
 }
 
 export function pickNeutralGuardCreature(
@@ -287,9 +312,14 @@ export function pickNeutralGuardCreature(
   minTier: CreatureTier,
   maxTier: CreatureTier,
   upgradedChance = 0.25,
+  allowedCustomFactions?: ReadonlySet<FactionId>,
 ): CreatureId {
   const all = Object.values(CREATURES).filter(
-    (c) => c.faction !== 'neutral' && c.tier >= minTier && c.tier <= maxTier,
+    (c) =>
+      c.faction !== 'neutral' &&
+      (isCoreFaction(c.faction) || (allowedCustomFactions?.has(c.faction) ?? false)) &&
+      c.tier >= minTier &&
+      c.tier <= maxTier,
   );
   const wantUpgraded = rng.chance(upgradedChance);
   const filtered = all.filter((c) => c.upgraded === wantUpgraded);

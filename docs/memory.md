@@ -6,10 +6,10 @@
 ## 1. Project Snapshot [fact]
 - HoMM III-style, hand-inked HD dark-fantasy turn-based strategy. React 19 + PixiJS 8 + TS (strict) + Vite 6 + Vitest 4. Deps are tiny (`lucide-react`, `pixi.js`, `react`); **zero-new-dependencies** is a pattern (P2P multiplayer in #2 hand-implements PeerJS-protocol WebSocket signaling + WebRTC in `src/net/peerClient.ts`; no `peerjs` package). Don't add npm deps without asking.
 - ~82k LOC. Biggest files (read with ranges, never whole): `renderer/spriteFactory.ts` 5.8k, `engine/combatEngine.ts` 3.9k, `ui/TownModal.tsx` 2.8k, `map/mapHelpers.ts` 2.7k, `ui/StartScreen.tsx` 2.6k, `renderer/CombatCanvas.ts` 2.6k, `engine/adventureActions.ts` 2.6k, `renderer/AdventureCanvas.ts` 2.5k, `ui/GameModals.tsx` 2.3k, `map/rmg.ts` 2.0k, `ui/AdventureHud.tsx` 1.9k, `renderer/TownCanvas.ts` 1.9k, `core/types.ts` 1.7k.
-- Layers: `core/ data/ map/ engine/ audio/` are headless & Node-safe (no DOM/React/Pixi). `renderer/` = Pixi. `ui/` + `App.tsx` = React. `net/` = P2P multiplayer (host-authoritative). Rules never go in React/Pixi.
+- Layers: `core/ data/ map/ engine/ audio/ factionBuilder/` are headless & Node-safe (except guarded storage/canvas calls in `aiClient.ts`). `renderer/` = Pixi. `ui/` + `App.tsx` = React. `net/` = P2P multiplayer (host-authoritative). Rules never go in React/Pixi.
 - Determinism: `SeededRng` (Mulberry32), never `Math.random()` in sim/map/AI/combat.
-- Tests: 17 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
-- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, 100% procedural Canvas2D adventure map art in `src/renderer/adventureArt/`, biome scenery cohesion). Tags `v0.x.0-alpha`.
+- Tests: 19 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
+- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, 100% procedural Canvas2D adventure map art in `src/renderer/adventureArt/`, biome scenery cohesion), 12 (AI-guided Custom Faction Builder & Showcase Room in `src/factionBuilder/`, `src/data/customFactionRegistry.ts`, `src/ui/FactionBuilderModal.tsx`, portable `.chroniclz-faction.json` bundles). Tags `v0.x.0-alpha`.
 
 ## 2. Workflow Rules (verified from AGENTS.md + CI) [fact]
 - **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11 — each lists Highlights/Commits/Verification with CI run IDs).
@@ -29,7 +29,8 @@
 | Building prerequisite in tests (tavern prebuilt, need `town_hall`) | `fb4264d` | Check prebuilt buildings before assuming. |
 | Asset filename ≠ artwork after generation | `a318480`, #2 (dwelling/hero sprite shifts) | View the PNG after processing; verify names vs content; fix by swapping files, then `--manifest-only`. |
 | Procedural/code-generated art quality bar | `f68483d`→`f4a9164`, Iter 11 | Iter 11 moved **adventure map art** to 100% procedural Canvas2D (`src/renderer/adventureArt/`), keeping `public/assets/` PNGs & `assetManifest.ts` intact for combat/portraits/icons/modals. Never regress to flat geometric shapes — always match hand-inked style anchors. |
-| Offline VM without `node_modules` | Iter 11 | Check `test -d node_modules` once (never retry `npm ci` offline); run static import/arity check + Node 22 `--experimental-transform-types`, then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. |
+| Widened `FactionId`/`CreatureId`/`SpellId`/`BuildingId` (`Core* \| Custom*`) | Iter 12 | Never index `FACTION_META[f]` directly outside `constants.ts`/`customFactionRegistry.ts` — use `getFactionMeta(f)` & `isCoreFaction(f)`. Use `Record<CoreFactionId, …>` for core-only maps (e.g. `adventureArt/objectsArt.ts`). |
+| Offline VM without `node_modules` | Iter 11–12 | Check `test -d node_modules` once (never retry `npm ci` offline); run `bun test $(ls src/__tests__/*.test.ts \| grep -v -E "iteration10HudRedesign\|mobileUxAndFixes")` + Python unused-import/`FACTION_META[`/`Record<FactionId` audit, then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. |
 | Headless Chrome QA crashes / deadlocks | Iter 11 | Run static import & arity check before Chrome; spawn Chrome async (never `execFileSync` inside an HTTP server); filter `dbus/` stderr so JS `CONSOLE` errors surface immediately. |
 
 ## 4. User Preferences & Working Style [inferred, evidence-backed]
@@ -68,6 +69,7 @@
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-28: Iter 12 — added AI-guided Custom Faction Builder, Showcase Room, portable bundles, BYOK token/offline synth, widened IDs & `adventureArt` safety; recorded Bun offline & strict-TS audits.
 - 2026-12-28: Iter 11 — fixed diagonal movement/portals, added 100% procedural Canvas2D adventure art & scenery cohesion; recorded token-efficiency & offline/Chrome QA rules.
 - 2026-12-28: User set explicit release gate: dev for testing/approval, then main/prod (AGENTS.md Approval Gate).
 - 2026-12-28: Created memory system (`docs/memory.md` + AGENTS.md Memory Protocol). Surveyed repo; no code changes.

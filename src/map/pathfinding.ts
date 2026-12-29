@@ -13,15 +13,10 @@
 
 import {
   BASE_BOAT_MOVEMENT,
-  CASTLE_CREATURE_IDS,
   DIAGONAL_MOVEMENT_MULTIPLIER,
-  FACTION_META,
-  INFERNO_CREATURE_IDS,
-  NECROPOLIS_CREATURE_IDS,
-  RAMPART_CREATURE_IDS,
   ROAD_MOVEMENT_MULTIPLIER,
   TERRAIN_MOVEMENT_COST,
-  TOWER_CREATURE_IDS,
+  getFactionMeta,
 } from '../core';
 import type {
   AdventureMap,
@@ -37,7 +32,7 @@ import type {
   SkillLevel,
   TownState,
 } from '../core';
-import { ARTIFACTS } from '../data';
+import { ARTIFACTS, CREATURES } from '../data';
 
 export type PathStepAction = 'walk' | 'sail' | 'embark' | 'disembark' | 'teleport';
 
@@ -101,12 +96,6 @@ const DIRS: readonly { dx: number; dy: number; diag: boolean }[] = [
   { dx: -1, dy: -1, diag: true },
 ];
 
-const CASTLE_CREATURE_SET = new Set<string>(CASTLE_CREATURE_IDS);
-const NECRO_CREATURE_SET = new Set<string>(NECROPOLIS_CREATURE_IDS);
-const RAMPART_CREATURE_SET = new Set<string>(RAMPART_CREATURE_IDS);
-const TOWER_CREATURE_SET = new Set<string>(TOWER_CREATURE_IDS);
-const INFERNO_CREATURE_SET = new Set<string>(INFERNO_CREATURE_IDS);
-
 function getSkillLevel(
   hero: HeroState,
   skillId: 'pathfinding' | 'navigation',
@@ -117,19 +106,15 @@ function getSkillLevel(
 
 /**
  * Determine if the hero's entire living army shares a single faction native
- * terrain (e.g. Castle/Rampart on grass, Necropolis on dirt, Tower on snow, Inferno on lava).
+ * terrain (works for both core and registered custom factions).
  */
 function getHeroNativeFaction(hero: HeroState): FactionId | null {
   let faction: FactionId | null = null;
   for (const slot of hero.army) {
     if (!slot || slot.count <= 0) continue;
-    let slotFaction: FactionId | null = null;
-    if (CASTLE_CREATURE_SET.has(slot.creatureId)) slotFaction = 'castle';
-    else if (NECRO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'necropolis';
-    else if (RAMPART_CREATURE_SET.has(slot.creatureId)) slotFaction = 'rampart';
-    else if (TOWER_CREATURE_SET.has(slot.creatureId)) slotFaction = 'tower';
-    else if (INFERNO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'inferno';
-    else return null; // Neutral units negate native terrain bonus
+    const def = CREATURES[slot.creatureId];
+    if (!def || def.faction === 'neutral') return null; // Neutral units negate native terrain bonus
+    const slotFaction = def.faction;
 
     if (faction === null) faction = slotFaction;
     else if (faction !== slotFaction) return null;
@@ -241,7 +226,7 @@ export function getTileMoveCost(
 
   // Native terrain eliminates terrain penalty.
   const nativeFaction = getHeroNativeFaction(hero);
-  if (nativeFaction && FACTION_META[nativeFaction].nativeTerrain === toTile.terrain) {
+  if (nativeFaction && getFactionMeta(nativeFaction).nativeTerrain === toTile.terrain) {
     terrainCost = 100;
   } else if (terrainCost > 100) {
     const pf = getSkillLevel(hero, 'pathfinding');

@@ -11,7 +11,7 @@ import {
 } from './FantasyIcons';
 import {
   ARTIFACT_SLOTS,
-  FACTION_META,
+  getFactionMeta,
   MAX_ARMY_SLOTS,
   type ArtifactDefinition,
   type ArtifactId,
@@ -98,7 +98,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
   };
 
   const renderHeroColumn = (hero: HeroState, otherHero: HeroState, side: 'left' | 'right') => {
-    const factionMeta = FACTION_META[hero.faction];
+    const factionMeta = getFactionMeta(hero.faction);
     const eff = getHeroEffectiveStats(hero, artifactsById);
     const equippedEntries = ARTIFACT_SLOTS.map((slot) => ({
       slot,
@@ -145,7 +145,7 @@ export const HeroTradeModal: React.FC<HeroTradeModalProps> = ({
               <FactionCrestSvg faction={hero.faction} size={18} />
             </div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-              Lv.{hero.level} {humanizeId(hero.heroClass)} · {hero.specialty.label}
+              Lv.{hero.level} {hero.heroClassLabel ?? humanizeId(hero.heroClass)} · {hero.specialty.label}
             </div>
             <div
               style={{

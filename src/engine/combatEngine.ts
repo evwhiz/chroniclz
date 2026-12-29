@@ -7,6 +7,7 @@ import {
   COMBAT_GRID_ROWS,
   MAX_ARMY_SLOTS,
   SPELL_SCHOOL_META,
+  getFactionMeta,
   getXpForLevel,
   heroMeetsWisdomForSpell,
 } from '../core';
@@ -36,7 +37,7 @@ import type {
   TownState,
   WallSectionId,
 } from '../core';
-import { ARTIFACTS, CREATURES, SPELLS } from '../data';
+import { ARTIFACTS, CREATURES, SPELLS, getBuildingDef } from '../data';
 import {
   addArmyToSlots,
   addLogEntry,
@@ -313,6 +314,16 @@ export function getUnitEffectiveSpeed(
     if (hero.specialty.kind === 'speed') {
       speed += hero.specialty.flatBonus ?? 2;
     }
+    if (
+      Object.values(state.towns).some(
+        (t) =>
+          t.ownerId === hero.ownerId &&
+          t.hasGrail &&
+          getFactionMeta(t.faction).grailBonusKind === 'speed',
+      )
+    ) {
+      speed += 1;
+    }
   }
   const haste = getStatus(unit, 'haste');
   if (haste) speed += haste.mastery === 'advanced' || haste.mastery === 'expert' ? 5 : 3;
@@ -390,7 +401,8 @@ function getUnitEffectiveDefense(
   let defense = def.defense + unit.defenseBonus;
   if (hero) {
     const hStats = getHeroEffectiveStats(hero);
-    defense += hStats.defense;
+    const grail = getGrailHeroStatBonuses(state, hero.ownerId);
+    defense += hStats.defense + grail.defense;
     if (
       hero.specialty.kind === 'creature' &&
       (hero.specialty.targetId === def.id || hero.specialty.targetId === def.baseCreatureId)
@@ -426,12 +438,19 @@ function getUnitEffectiveMorale(
   if (mirth) morale += Math.max(1, mirth.power);
   const sorrow = getStatus(unit, 'sorrow');
   if (sorrow) morale -= Math.max(1, sorrow.power);
-  if (
-    combat.townId &&
-    unit.side === 'defender' &&
-    state.towns[combat.townId]?.buildings.includes('brotherhood_of_the_sword')
-  ) {
-    morale += 2;
+  if (combat.townId && unit.side === 'defender') {
+    const town = state.towns[combat.townId];
+    if (town?.buildings.includes('brotherhood_of_the_sword')) {
+      morale += 2;
+    }
+    if (town) {
+      for (const bId of town.buildings) {
+        const fx = getBuildingDef(bId, town.faction)?.specialEffect;
+        if (fx?.kind === 'allied_morale_aura') {
+          morale += fx.amount;
+        }
+      }
+    }
   }
   return clamp(morale, -3, 3);
 }
@@ -2037,8 +2056,14 @@ export function getValidCombatSpellTargets(
     }
   };
 
-  if (spellId === 'resurrection' || spellId === 'animate_dead' || spell.targetType === 'dead_ally') {
-    const isUndeadSpell = spellId === 'animate_dead';
+  if (
+    spellId === 'resurrection' ||
+    spellId === 'animate_dead' ||
+    spell.resurrectLiving ||
+    spell.resurrectUndead ||
+    spell.targetType === 'dead_ally'
+  ) {
+    const isUndeadSpell = spellId === 'animate_dead' || Boolean(spell.resurrectUndead);
     for (const u of combat.units) {
       if (u.side !== side || u.isClone || u.isSummoned) continue;
       if (u.count >= u.initialCount && u.currentHp >= u.maxHp) continue;
@@ -2388,8 +2413,13 @@ export function castCombatSpell(
   };
 
   // --- Special Utility & Summoning Spells ---
-  if (spellId === 'resurrection' || spellId === 'animate_dead') {
-    const isUndeadSpell = spellId === 'animate_dead';
+  if (
+    spellId === 'resurrection' ||
+    spellId === 'animate_dead' ||
+    spell.resurrectLiving ||
+    spell.resurrectUndead
+  ) {
+    const isUndeadSpell = spellId === 'animate_dead' || Boolean(spell.resurrectUndead);
     const candidate =
       targetUnit && targetUnit.side === side
         ? targetUnit
@@ -2424,18 +2454,21 @@ export function castCombatSpell(
         );
       }
     }
-  } else if (spellId === 'cure') {
-    const targets = scale.massTarget
-      ? combat.units.filter((u) => u.side === side && u.count > 0)
-      : targetUnit
-        ? [targetUnit]
-        : [];
+  } else if (spellId === 'cure' || spell.healAmount) {
+    const targets =
+      scale.massTarget || spell.targetType === 'all_allies'
+        ? combat.units.filter((u) => u.side === side && u.count > 0)
+        : targetUnit
+          ? [targetUnit]
+          : [];
     for (const u of targets) {
       if (hasCreatureAbility(CREATURES[u.creatureId], 'undead')) continue;
-      u.statusEffects = u.statusEffects.filter((s) => isPositiveStatus(s.type));
+      if (spellId === 'cure' || mastery === 'advanced' || mastery === 'expert') {
+        u.statusEffects = u.statusEffects.filter((s) => isPositiveStatus(s.type));
+      }
       u.currentHp = Math.min(u.maxHp, u.currentHp + Math.round(rawValue));
     }
-    addCombatLog(combat, `${hero.name} casts Cure.`, 'spell');
+    addCombatLog(combat, `${hero.name} casts ${spell.name}.`, 'spell');
   } else if (spellId === 'dispel') {
     const targets = scale.massTarget
       ? combat.units.filter((u) => u.count > 0)
@@ -2528,46 +2561,67 @@ export function castCombatSpell(
     else if (combat.obstacles.length > 0) combat.obstacles.pop();
     addCombatLog(combat, `${hero.name} removes a battlefield obstacle.`, 'spell');
   }
-  // --- Damage Spells ---
+  // --- Damage Spells (with optional hybrid statusEffect) ---
   else if (spell.isDamageSpell) {
-    if (spellId === 'chain_lightning') {
-      const maxTargets = mastery === 'advanced' || mastery === 'expert' ? 5 : 4;
+    const hitUnits: CombatUnit[] = [];
+    const hitAndTrack = (u: CombatUnit, dmg: number) => {
+      if (dealMagicDamage(u, dmg) > 0) hitUnits.push(u);
+    };
+
+    if (spellId === 'chain_lightning' || (spell.chainBounces && spell.chainBounces > 1)) {
+      const maxTargets =
+        spellId === 'chain_lightning'
+          ? mastery === 'advanced' || mastery === 'expert'
+            ? 5
+            : 4
+          : Math.min(6, spell.chainBounces ?? 4);
       const visited = new Set<string>();
       let curr = targetUnit ?? combat.units.find((u) => u.side !== side && u.count > 0);
       let curDmg = rawValue;
       for (let bounce = 0; bounce < maxTargets && curr; bounce++) {
         visited.add(curr.id);
-        dealMagicDamage(curr, curDmg);
+        hitAndTrack(curr, curDmg);
         curDmg = Math.max(1, curDmg * 0.5);
-        // Find nearest unvisited living stack (including allies, classic HoMM III!)
-        const nextCandidates = combat.units
-          .filter((u) => u.count > 0 && !visited.has(u.id))
-          .sort((a, b) => hexDistance(curr!.hex, a.hex) - hexDistance(curr!.hex, b.hex));
+        // Find nearest unvisited living stack (core chain_lightning can jump to allies; custom chains prefer enemies first)
+        const unvisited = combat.units.filter((u) => u.count > 0 && !visited.has(u.id));
+        const pool =
+          spellId === 'chain_lightning'
+            ? unvisited
+            : unvisited.some((u) => u.side !== side)
+              ? unvisited.filter((u) => u.side !== side)
+              : [];
+        const nextCandidates = pool.sort(
+          (a, b) => hexDistance(curr!.hex, a.hex) - hexDistance(curr!.hex, b.hex),
+        );
         curr = nextCandidates[0];
       }
-    } else if (spellId === 'frost_ring') {
+    } else if (spellId === 'frost_ring' || spell.ringAoe) {
       // Ring of 6 adjacent hexes around centerHex (excludes centerHex itself)
       const ring = getHexNeighbors(centerHex);
       for (const u of combat.units) {
         if (u.count <= 0) continue;
         if (getUnitOccupiedHexes(u).some((uh) => ring.some((rh) => hexesEqual(uh, rh)))) {
-          dealMagicDamage(u, rawValue);
+          hitAndTrack(u, rawValue);
         }
       }
-    } else if (spellId === 'armageddon') {
+    } else if (spellId === 'armageddon' || spell.targetType === 'all_units') {
       for (const u of combat.units) {
-        if (u.count > 0) dealMagicDamage(u, rawValue);
+        if (u.count > 0) hitAndTrack(u, rawValue);
+      }
+    } else if (spell.targetType === 'all_enemies') {
+      for (const u of combat.units) {
+        if (u.count > 0 && u.side !== side) hitAndTrack(u, rawValue);
       }
     } else if (spellId === 'destroy_undead') {
       for (const u of combat.units) {
         if (u.count > 0 && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
-          dealMagicDamage(u, rawValue);
+          hitAndTrack(u, rawValue);
         }
       }
     } else if (spellId === 'death_ripple') {
       for (const u of combat.units) {
         if (u.count > 0 && !hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
-          dealMagicDamage(u, rawValue);
+          hitAndTrack(u, rawValue);
         }
       }
     } else if (spell.targetType === 'hex_area_1' || spell.targetType === 'hex_area_2') {
@@ -2575,11 +2629,25 @@ export function castCombatSpell(
       for (const u of combat.units) {
         if (u.count <= 0) continue;
         if (getUnitOccupiedHexes(u).some((uh) => hexDistance(uh, centerHex) <= radius)) {
-          dealMagicDamage(u, rawValue);
+          hitAndTrack(u, rawValue);
         }
       }
     } else if (targetUnit) {
-      dealMagicDamage(targetUnit, rawValue);
+      hitAndTrack(targetUnit, rawValue);
+    }
+
+    // Hybrid custom spell: also apply statusEffect to surviving hit targets
+    if (spell.statusEffect) {
+      for (const u of hitUnits) {
+        if (u.count <= 0 || isUnitImmuneToSpell(u, spell)) continue;
+        applyStatus(u, {
+          type: spell.statusEffect,
+          remainingRounds: Math.max(1, duration),
+          power: Math.max(1, Math.round(scale.durationRounds ?? 2)),
+          mastery,
+          sourceSpellId: spellId,
+        });
+      }
     }
   }
   // --- Buff / Debuff Status Spells ---

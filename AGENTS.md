@@ -43,3 +43,9 @@ For browser inspection/debugging, use `chrome-devtools` MCP (and `browser` subag
 2. **Stop and hand off to the user** with the dev URL, the CI run URL, and a short "what to test" list. The user tests on dev and approves.
 3. **Only after explicit user approval:** open a `Release: …` PR `dev → main` (highlights, commit SHAs, CI run IDs), merge it, and watch the prod `Deploy to GitHub Pages` run (`push` to `main`) until green. Report the prod URL `https://evwhiz.github.io/chroniclz/`.
 4. Silence, "looks good so far", or unrelated follow-ups are not approval. If the user requests further changes, repeat from step 1 on `dev`.
+
+## Offline Toolchain & Strict-TS Pre-Check
+
+- Follow `docs/memory.md` §6 for read scoping, parallel batching, and targeted tests.
+- Check `test -d node_modules` once before running `npm ci`. When `node_modules` is absent and the npm registry is blocked, verify headless tests via `bun test $(ls src/__tests__/*.test.ts | grep -v -E "iteration10HudRedesign|mobileUxAndFixes")` and let GitHub Actions (`deploy-pages-dev.yml`) run `npm ci && npm run typecheck && npm test && npm run build`.
+- Before pushing offline edits, audit for unused named imports, unguarded `FACTION_META[`, and `Record<FactionId, ...>` widening (`FactionId`/`CreatureId`/`SpellId`/`BuildingId` are widened for custom factions).

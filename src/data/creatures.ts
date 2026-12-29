@@ -4,7 +4,7 @@
 
 import type { CreatureDefinition, CreatureId, FactionId } from '../core/types';
 
-export const CREATURES: Record<CreatureId, CreatureDefinition> = {
+export const CREATURES: Record<string, CreatureDefinition> = {
   // ---------------------------------------------------------------------------
   // CASTLE (Tiers 1–7, Base & Upgraded)
   // ---------------------------------------------------------------------------
@@ -1794,7 +1794,11 @@ export const CREATURES: Record<CreatureId, CreatureDefinition> = {
   },
 };
 
-export const CREATURE_LIST: readonly CreatureDefinition[] = Object.values(CREATURES);
+export const CREATURE_LIST: CreatureDefinition[] = Object.values(CREATURES);
+
+export function syncCreatureList(): void {
+  CREATURE_LIST.splice(0, CREATURE_LIST.length, ...Object.values(CREATURES));
+}
 
 export function getCreature(id: CreatureId): CreatureDefinition {
   return CREATURES[id];
