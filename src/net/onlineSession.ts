@@ -621,8 +621,8 @@ export class OnlineSessionController {
       const list = [...(this.lobby.customFactions ?? []).filter((b) => b.id !== normalized.id), normalized];
       this.lobby.customFactions = list;
       this.broadcastLobby();
-    } else if (this.role === 'guest') {
-      this.sendToHost({ type: 'register_custom_faction', bundle: normalized });
+    } else if (this.role === 'guest' && this.hostPeerId) {
+      this.sendToPeer(this.hostPeerId, { type: 'register_custom_faction', bundle: normalized });
     }
   }
 

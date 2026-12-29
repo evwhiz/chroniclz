@@ -594,7 +594,7 @@ export async function runFullFactionForge(
     totalTokens += res.usage?.totalTokens ?? 0;
   }
 
-  onProgress?.({ stage: 'visuals', message: 'Authoring emblem, panorama & apex SVG code...', pct: 94 });
+  onProgress?.({ stage: 'visuals', message: 'Authoring emblem, panorama & apex SVG code...', progressPct: 94 });
   try {
     const artRes = await generateSvgArtBatch(config, current, [
       { kind: 'crest' },

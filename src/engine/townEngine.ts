@@ -285,7 +285,7 @@ export function generateMageGuildLevelSpells(
       getBuildingDef(bId, town.faction)?.specialEffect?.kind === 'mage_guild_extra_spell',
   );
   const count = baseCount + (hasLibrary ? 1 : 0);
-  const activeCustomIds = new Set((state.customFactions ?? []).map((b) => b.id));
+  const activeCustomIds = new Set<string>((state.customFactions ?? []).map((b) => b.id));
   const allSpells = Object.values(SPELLS).filter((s) => {
     if (s.tier !== level) return false;
     if (!s.id.startsWith('custom_spell_')) return true;
@@ -587,7 +587,7 @@ export function buildStructure(
     buildingId === 'library' ||
     def.specialEffect?.kind === 'mage_guild_extra_spell'
   ) {
-    const activeCustomIds = new Set((state.customFactions ?? []).map((b) => b.id));
+    const activeCustomIds = new Set<string>((state.customFactions ?? []).map((b) => b.id));
     for (let idx = 0; idx < town.mageGuildSpells.length; idx++) {
       const level = idx + 1;
       const maxForLevel = (MAGE_GUILD_SPELLS_PER_TIER[level] ?? 1) + 1;

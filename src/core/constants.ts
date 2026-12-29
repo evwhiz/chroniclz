@@ -10,6 +10,7 @@ import type {
   CastleCreatureId,
   CoreFactionId,
   CreatureId,
+  CustomFactionId,
   DifficultyConfig,
   DifficultyId,
   FactionCreatureId,
@@ -128,7 +129,7 @@ export function isCoreFaction(id: string): id is CoreFactionId {
   return (CORE_FACTIONS as readonly string[]).includes(id);
 }
 
-export function isCustomFaction(id: string): boolean {
+export function isCustomFaction(id: string): id is CustomFactionId {
   return id.startsWith('custom_');
 }
 

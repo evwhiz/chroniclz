@@ -619,7 +619,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                             .then((txt) => {
                               const bundle = importCustomFactionJson(txt);
                               onRegisterCustomFaction(bundle);
-                              setFactionImportMsg(`Loaded ${bundle.name}`);
+                              setFactionImportMsg(`Loaded ${bundle.meta.name}`);
                             })
                             .catch((err) => {
                               setFactionImportMsg(

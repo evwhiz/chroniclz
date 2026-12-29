@@ -18,6 +18,7 @@ import type {
   BuildingId,
   CreatureId,
   FactionId,
+  FactionOrNeutral,
   HeroClassId,
   MapBridgeKind,
   MapDecorKind,
@@ -1291,7 +1292,7 @@ function renderObstacle(
 
 interface CreatureVisualSpec {
   size: 1 | 2;
-  faction: 'castle' | 'necropolis' | 'rampart' | 'tower' | 'inferno' | 'neutral';
+  faction: FactionOrNeutral;
   upgraded: boolean;
   archetype:
     | 'pikeman'

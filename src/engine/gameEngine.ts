@@ -111,7 +111,7 @@ export function createNewGame(config: NewGameConfig): GameState {
     }
   }
   const activeCustomBundles = Array.from(activeCustomMap.values());
-  const activeCustomIds = new Set(activeCustomBundles.map((b) => b.id));
+  const activeCustomIds = new Set<string>(activeCustomBundles.map((b) => b.id));
 
   const map =
     config.mapTemplate === 'preset_scenario' && config.scenarioId

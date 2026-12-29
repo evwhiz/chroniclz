@@ -362,12 +362,12 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
       expect(buildStructure(state, town.id, t1Dwelling.id).ok).toBe(true);
     }
     const baseT1 = bundle.creatures.find((c) => c.tier === 1 && !c.upgraded)!;
-    const recruitRes = recruitCreature(state, town.id, baseT1.id, 1, 'town');
+    const recruitRes = recruitCreature(state, town.id, baseT1.id, 1, 'garrison');
     expect(recruitRes.ok).toBe(true);
 
     // Hire custom hero at tavern if another exists
     if (bundle.heroes.length > 1) {
-      town.tavernHeroIds = [bundle.heroes[1].id, bundle.heroes[2]?.id ?? bundle.heroes[1].id];
+      town.tavernHeroTemplateIds = [bundle.heroes[1].id, bundle.heroes[2]?.id ?? bundle.heroes[1].id];
       const hireRes = hireHeroAtTavern(state, town.id, bundle.heroes[1].id);
       expect(hireRes.ok).toBe(true);
     }
@@ -407,7 +407,7 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
     const regMendSpell = bundle.spells.find((s) => s.name === 'Brass Mend')!;
     hero.hasSpellbook = true;
     hero.mana = 50;
-    hero.learnedSpells = [regArcSpell.id, regMendSpell.id];
+    hero.spellbook = [regArcSpell.id, regMendSpell.id];
     const hpBefore = enemyUnit.count * enemyUnit.maxHp - (enemyUnit.maxHp - enemyUnit.currentHp);
     const castArc = castCombatSpell(state, combat, 'attacker', regArcSpell.id, enemyUnit.id, enemyUnit.hex);
     expect(castArc.ok).toBe(true);
@@ -472,17 +472,7 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
     expect(await loadCustomFactionBundle(bundle.id)).toBeNull();
 
     // OnlineSessionController custom faction registration sanity check
-    const ctrl = new OnlineSessionController({
-      onLobbyUpdate: () => {},
-      onGameSync: () => {},
-      onTimerSync: () => {},
-      onChat: () => {},
-      onPrompt: () => {},
-      onExchangeOpened: () => {},
-      onCommandAck: () => {},
-      onStatusChange: () => {},
-      onHostClosed: () => {},
-    });
+    const ctrl = new OnlineSessionController({});
     unregisterCustomFaction(bundle.id);
     ctrl.registerCustomFaction(bundle);
     expect(FACTIONS).toContain(bundle.id);
