@@ -16,6 +16,7 @@ import {
   type CombatState,
   type CoreFactionId,
   type CustomFactionBundle,
+  type CustomFactionId,
   type CreatureId,
   type FactionId,
   type GameState,
@@ -4756,7 +4757,9 @@ export function App(): React.ReactElement {
           }}
           onDeleteFaction={async (id) => {
             await deleteCustomFactionBundle(id);
-            unregisterCustomFaction(id);
+            if (id.startsWith('custom_')) {
+              unregisterCustomFaction(id as CustomFactionId);
+            }
           }}
           onPlayFaction={(factionId) => {
             setPreselectedFaction(factionId);

@@ -223,10 +223,10 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
       factionAffinity: base.id,
       vfxColorHex: '#38bdf8',
       scaling: {
-        none: { manaCost: 5, baseValue: 20, powerMultiplier: 10 },
-        basic: { manaCost: 5, baseValue: 25, powerMultiplier: 10 },
-        advanced: { manaCost: 4, baseValue: 30, powerMultiplier: 12 },
-        expert: { manaCost: 4, baseValue: 40, powerMultiplier: 15 },
+        none: { manaCost: 5, baseValue: 20, powerMultiplier: 10, description: 'Deals 20 + 10×Power damage and chains.' },
+        basic: { manaCost: 5, baseValue: 25, powerMultiplier: 10, description: 'Deals 25 + 10×Power damage and chains.' },
+        advanced: { manaCost: 4, baseValue: 30, powerMultiplier: 12, description: 'Deals 30 + 12×Power damage and chains.' },
+        expert: { manaCost: 4, baseValue: 40, powerMultiplier: 15, description: 'Deals 40 + 15×Power damage and chains.' },
       },
     };
     const mendSpell: SpellDefinition = {
@@ -241,10 +241,10 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
       factionAffinity: base.id,
       vfxColorHex: '#34d399',
       scaling: {
-        none: { manaCost: 4, baseValue: 30, powerMultiplier: 5 },
-        basic: { manaCost: 4, baseValue: 35, powerMultiplier: 6 },
-        advanced: { manaCost: 3, baseValue: 40, powerMultiplier: 7 },
-        expert: { manaCost: 3, baseValue: 50, powerMultiplier: 8 },
+        none: { manaCost: 4, baseValue: 30, powerMultiplier: 5, description: 'Restores 30 + 5×Power HP.' },
+        basic: { manaCost: 4, baseValue: 35, powerMultiplier: 6, description: 'Restores 35 + 6×Power HP.' },
+        advanced: { manaCost: 3, baseValue: 40, powerMultiplier: 7, description: 'Restores 40 + 7×Power HP.' },
+        expert: { manaCost: 3, baseValue: 50, powerMultiplier: 8, description: 'Restores 50 + 8×Power HP.' },
       },
     };
 
@@ -277,7 +277,7 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
           description: 'Adds extra Mage Guild spells.',
           cost: { gold: 100 },
           prerequisites: ['mage_guild_1'],
-          specialEffect: { kind: 'mage_guild_extra_spell', amount: 1 },
+          specialEffect: { kind: 'mage_guild_extra_spell' },
         },
         {
           id: `custom_bldg_interest_${base.id.slice(7)}` as CustomFactionBundle['buildings'][number]['id'],
@@ -287,7 +287,7 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
           description: 'Earns daily gold interest.',
           cost: { gold: 100 },
           prerequisites: ['fort'],
-          specialEffect: { kind: 'daily_gold_interest_pct', amount: 5 },
+          specialEffect: { kind: 'daily_gold_interest_pct', pct: 5 },
         },
       ],
     };
