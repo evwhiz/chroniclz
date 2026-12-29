@@ -3,7 +3,7 @@
 // =============================================================================
 
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CustomFactionId } from '../core';
+import type { CustomFactionBundle, CustomFactionId } from '../core';
 import {
   registerCustomFaction,
   unregisterCustomFaction,
@@ -26,9 +26,9 @@ const SPORTAGEN_PROMPT =
 
 const registeredIds: CustomFactionId[] = [];
 
-function registerTracked<T extends { id: CustomFactionId }>(bundle: T): T {
+function registerTracked(bundle: CustomFactionBundle): CustomFactionBundle {
   registeredIds.push(bundle.id);
-  registerCustomFaction(bundle as Parameters<typeof registerCustomFaction>[0]);
+  registerCustomFaction(bundle);
   return bundle;
 }
 
