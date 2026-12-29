@@ -32,6 +32,7 @@ export const ILLUSTRATED_HERO_PORTRAITS: ReadonlySet<string> = new Set<string>([
   'neela',
   'orrin',
   'rashka',
+  'ryland',
   'sandro',
   'solmyr',
   'sorsha',

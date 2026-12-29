@@ -734,6 +734,7 @@ export type HeroTemplateId =
   | 'ivor'
   | 'kyrre'
   | 'ufretin'
+  | 'ryland'
   | 'gem'
   | 'elleshar'
   | 'coronius'

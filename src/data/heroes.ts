@@ -467,7 +467,7 @@ export const HEROES: Record<string, HeroTemplate> = {
   },
 
   // ---------------------------------------------------------------------------
-  // RAMPART — Rangers (4) & Druids (4)
+  // RAMPART — Rangers (5) & Druids (4)
   // ---------------------------------------------------------------------------
   mephala: {
     id: 'mephala',
@@ -582,6 +582,35 @@ export const HEROES: Record<string, HeroTemplate> = {
       perLevelBonus: 0.05,
     },
     portraitPalette: ['#ca8a04', '#22c55e', '#292524'],
+  },
+  ryland: {
+    id: 'ryland',
+    name: 'Ryland',
+    title: 'Friend of the Elder Dendroids',
+    faction: 'rampart',
+    heroClass: 'ranger',
+    biography:
+      'The first human ever accepted by the Circle of Elder Dendroids as a Ranger of AvLee. Some joke that he was once an elf reincarnated into a human body.',
+    startingStats: { attack: 1, defense: 3, power: 1, knowledge: 1 },
+    startingSkills: [
+      { skillId: 'leadership', level: 'basic' },
+      { skillId: 'diplomacy', level: 'basic' },
+    ],
+    startingSpells: [],
+    startingArmy: [
+      { creatureId: 'centaur', count: 16 },
+      { creatureId: 'dwarf', count: 6 },
+      { creatureId: 'wood_elf', count: 3 },
+    ],
+    specialty: {
+      kind: 'creature',
+      targetId: 'dendroid_guard',
+      label: 'Dendroids',
+      description: 'Dendroid Guards and Dendroid Soldiers gain +1 Speed and bonus Attack/Defense scaling with level.',
+      flatBonus: 1,
+      perLevelBonus: 0.05,
+    },
+    portraitPalette: ['#3f6212', '#d97706', '#1c1917'],
   },
   gem: {
     id: 'gem',
