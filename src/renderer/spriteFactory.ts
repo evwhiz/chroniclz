@@ -40,6 +40,21 @@ import {
 } from '../core/constants';
 import { ARTIFACTS } from '../data/artifacts';
 import { CREATURES } from '../data/creatures';
+import {
+  renderProceduralBiomeEdge,
+  renderProceduralBridge,
+  renderProceduralCreature,
+  renderProceduralDecor,
+  renderProceduralFogTile,
+  renderProceduralHero,
+  renderProceduralMapObject,
+  renderProceduralObstacle,
+  renderProceduralRoadTile,
+  renderProceduralShoreline,
+  renderProceduralTerrainAtlas,
+  renderProceduralTown,
+  renderProceduralWaterShimmer,
+} from './adventureArt';
 
 // -----------------------------------------------------------------------------
 // Illustrated Asset Manifest Adapter & Async PixiJS v8 Loader
