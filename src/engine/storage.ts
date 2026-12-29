@@ -8,6 +8,7 @@ import {
   calculateHallOfFameScore,
 } from '../core';
 import type {
+  CustomFactionBundle,
   DifficultyId,
   FactionId,
   GameState,
@@ -17,19 +18,23 @@ import type {
   SaveSlotMeta,
   SerializedGameState,
 } from '../core';
+import { validateAndNormalizeFactionBundle } from '../factionBuilder/validator';
 
 const DB_NAME = 'homm3_web_persistence';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SAVES = 'saves';
 const STORE_HOF = 'hall_of_fame';
+const STORE_CUSTOM_FACTIONS = 'custom_factions';
 
 const LS_SAVES_KEY = 'homm3_saves_v1';
 const LS_HOF_KEY = 'homm3_hof_v1';
+const LS_CUSTOM_FACTIONS_KEY = 'chroniclz_custom_factions_v1';
 export const AUTOSAVE_SLOT_ID = '__autosave__';
 const MAX_HOF_ENTRIES = 25;
 
 // In-memory fallback for non-browser / Node / Vitest environments
 const memorySaves = new Map<string, SerializedGameState>();
+const memoryCustomFactions = new Map<string, CustomFactionBundle>();
 let memoryHof: HallOfFameEntry[] = [];
 
 function hasIndexedDB(): boolean {
@@ -68,6 +73,9 @@ function openDatabase(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORE_HOF)) {
           db.createObjectStore(STORE_HOF, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORE_CUSTOM_FACTIONS)) {
+          db.createObjectStore(STORE_CUSTOM_FACTIONS, { keyPath: 'id' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -497,7 +505,165 @@ export async function recordVictoryToHallOfFame(
   });
 }
 
+// -----------------------------------------------------------------------------
+// Custom Faction Bundle Persistence & JSON Export / Import
+// -----------------------------------------------------------------------------
+
+function readLocalCustomFactions(): Record<string, CustomFactionBundle> {
+  if (!hasLocalStorage()) return {};
+  try {
+    const raw = localStorage.getItem(LS_CUSTOM_FACTIONS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, CustomFactionBundle>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalCustomFactions(map: Record<string, CustomFactionBundle>): void {
+  if (!hasLocalStorage()) return;
+  try {
+    localStorage.setItem(LS_CUSTOM_FACTIONS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota errors — memory fallback remains available
+  }
+}
+
+export async function saveCustomFactionBundle(
+  bundle: CustomFactionBundle,
+): Promise<CustomFactionBundle> {
+  const normalized = validateAndNormalizeFactionBundle(bundle).value;
+  const cloned = deepCloneState(normalized);
+  memoryCustomFactions.set(cloned.id, cloned);
+
+  const db = await openDatabase();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_CUSTOM_FACTIONS, 'readwrite');
+        tx.objectStore(STORE_CUSTOM_FACTIONS).put(cloned);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+    return cloned;
+  }
+
+  const ls = readLocalCustomFactions();
+  ls[cloned.id] = cloned;
+  writeLocalCustomFactions(ls);
+  return cloned;
+}
+
+export async function loadCustomFactionBundle(
+  factionId: string,
+): Promise<CustomFactionBundle | null> {
+  const db = await openDatabase();
+  if (db) {
+    const loaded = await new Promise<CustomFactionBundle | null>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_CUSTOM_FACTIONS, 'readonly');
+        const req = tx.objectStore(STORE_CUSTOM_FACTIONS).get(factionId);
+        req.onsuccess = () => resolve((req.result as CustomFactionBundle) ?? null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    db.close();
+    if (loaded) return deepCloneState(validateAndNormalizeFactionBundle(loaded).value);
+  }
+
+  const ls = readLocalCustomFactions();
+  if (ls[factionId]) return deepCloneState(validateAndNormalizeFactionBundle(ls[factionId]).value);
+
+  const mem = memoryCustomFactions.get(factionId);
+  return mem ? deepCloneState(mem) : null;
+}
+
+export async function listCustomFactionBundles(): Promise<CustomFactionBundle[]> {
+  let rawList: CustomFactionBundle[] = [];
+  const db = await openDatabase();
+  if (db) {
+    rawList = await new Promise<CustomFactionBundle[]>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_CUSTOM_FACTIONS, 'readonly');
+        const req = tx.objectStore(STORE_CUSTOM_FACTIONS).getAll();
+        req.onsuccess = () => resolve((req.result as CustomFactionBundle[]) ?? []);
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+    db.close();
+  } else if (hasLocalStorage()) {
+    const ls = readLocalCustomFactions();
+    const byId = new Map<string, CustomFactionBundle>();
+    for (const b of Object.values(ls)) byId.set(b.id, b);
+    for (const b of memoryCustomFactions.values()) {
+      if (!byId.has(b.id)) byId.set(b.id, b);
+    }
+    rawList = Array.from(byId.values());
+  } else {
+    rawList = Array.from(memoryCustomFactions.values());
+  }
+
+  return rawList
+    .map((b) => {
+      try {
+        return validateAndNormalizeFactionBundle(b).value;
+      } catch {
+        return null;
+      }
+    })
+    .filter((b): b is CustomFactionBundle => b !== null)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function deleteCustomFactionBundle(factionId: string): Promise<void> {
+  memoryCustomFactions.delete(factionId);
+  const db = await openDatabase();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_CUSTOM_FACTIONS, 'readwrite');
+        tx.objectStore(STORE_CUSTOM_FACTIONS).delete(factionId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+    return;
+  }
+
+  const ls = readLocalCustomFactions();
+  if (factionId in ls) {
+    delete ls[factionId];
+    writeLocalCustomFactions(ls);
+  }
+}
+
+export function exportCustomFactionJson(bundle: CustomFactionBundle): string {
+  const normalized = validateAndNormalizeFactionBundle(bundle).value;
+  return JSON.stringify(normalized, null, 2);
+}
+
+export function importCustomFactionJson(json: string): CustomFactionBundle {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error('Invalid faction bundle: malformed JSON.');
+  }
+  return validateAndNormalizeFactionBundle(parsed).value;
+}
+
 export function clearMemoryPersistenceForTests(): void {
   memorySaves.clear();
+  memoryCustomFactions.clear();
   memoryHof = [];
 }

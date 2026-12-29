@@ -23,7 +23,7 @@ import {
 } from './FantasyIcons';
 import {
   ARTIFACT_SLOTS,
-  FACTION_META,
+  getFactionMeta,
   PLAYER_COLOR_HEX,
   getXpForLevel,
   type ArmySlot,
@@ -1285,7 +1285,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                   }
                   alt={hero?.name ?? (isAtk ? 'Attacker' : 'Defender')}
                   size={54}
-                  accent={hero ? FACTION_META[hero.faction].accentHex : isAtk ? '#3b82f6' : '#ef4444'}
+                  accent={hero ? getFactionMeta(hero.faction).accentHex : isAtk ? '#3b82f6' : '#ef4444'}
                   rounded={9}
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -1317,7 +1317,7 @@ export const CombatOverlay: React.FC<CombatOverlayProps> = ({
                         Lv.{xpDisplay?.leveledUp
                           ? `${xpDisplay.levelBefore} → ${xpDisplay.levelAfter}`
                           : hero.level}{' '}
-                        {humanizeId(hero.heroClass)} · A:{hero.stats.attack} D:
+                        {hero.heroClassLabel ?? humanizeId(hero.heroClass)} · A:{hero.stats.attack} D:
                         {hero.stats.defense} P:{hero.stats.power} K:{hero.stats.knowledge}
                       </div>
                       {xpDisplay && (

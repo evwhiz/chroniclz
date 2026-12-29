@@ -3,20 +3,22 @@
 // =============================================================================
 
 import {
+  CORE_FACTIONS,
   DAYS_PER_WEEK,
   DAYS_WITHOUT_TOWN_LIMIT,
   DIFFICULTY_CONFIGS,
-  FACTIONS,
   FACTION_CREATURE_IDS,
-  FACTION_META,
   GAME_SCHEMA_VERSION,
   RESOURCE_SCARCITY_CONFIGS,
   WEEKS_PER_MONTH,
   calculateHallOfFameScore,
+  getFactionMeta,
+  isCustomFaction,
 } from '../core';
 import type {
   AiPersona,
   CreatureId,
+  CustomFactionBundle,
   FactionId,
   GameState,
   GameVictoryState,
@@ -25,7 +27,12 @@ import type {
   ResourceType,
   WeekEvent,
 } from '../core';
-import { CREATURES } from '../data';
+import {
+  CREATURES,
+  getBuildingDef,
+  getCustomFactionBundle,
+  registerCustomFaction,
+} from '../data';
 import {
   applyCoverOfDarkness,
   createEmptyVisibility,
@@ -87,6 +94,25 @@ const AI_PERSONAS: readonly AiPersona[] = ['warrior', 'builder', 'explorer'] as 
 // -----------------------------------------------------------------------------
 
 export function createNewGame(config: NewGameConfig): GameState {
+  // Ensure any supplied custom faction bundles are registered before map/town creation
+  if (config.customFactions?.length) {
+    for (const bundle of config.customFactions) {
+      registerCustomFaction(bundle);
+    }
+  }
+  const activeCustomMap = new Map<string, CustomFactionBundle>();
+  for (const bundle of config.customFactions ?? []) {
+    activeCustomMap.set(bundle.id, bundle);
+  }
+  for (const pCfg of config.players) {
+    if (isCustomFaction(pCfg.faction)) {
+      const reg = getCustomFactionBundle(pCfg.faction);
+      if (reg) activeCustomMap.set(reg.id, reg);
+    }
+  }
+  const activeCustomBundles = Array.from(activeCustomMap.values());
+  const activeCustomIds = new Set<string>(activeCustomBundles.map((b) => b.id));
+
   const map =
     config.mapTemplate === 'preset_scenario' && config.scenarioId
       ? createScenarioMap(config)
@@ -118,7 +144,9 @@ export function createNewGame(config: NewGameConfig): GameState {
     aiPersona: pCfg.type === 'ai' ? AI_PERSONAS[idx % AI_PERSONAS.length] : undefined,
   }));
 
-  const allTemplateIds = getAllHeroTemplates().map((h) => h.id);
+  const allTemplateIds = getAllHeroTemplates()
+    .filter((h) => !isCustomFaction(h.faction) || activeCustomIds.has(h.faction))
+    .map((h) => h.id);
 
   const state: GameState = {
     schemaVersion: GAME_SCHEMA_VERSION,
@@ -126,6 +154,9 @@ export function createNewGame(config: NewGameConfig): GameState {
     config: {
       ...config,
       players: config.players.map((p) => ({ ...p })),
+      ...(activeCustomBundles.length > 0
+        ? { customFactions: activeCustomBundles.map((b) => JSON.parse(JSON.stringify(b)) as CustomFactionBundle) }
+        : {}),
     },
     date: {
       day: 1,
@@ -150,6 +181,9 @@ export function createNewGame(config: NewGameConfig): GameState {
     },
     eventLog: [],
     rngState: (config.seed || 1337) >>> 0,
+    ...(activeCustomBundles.length > 0
+      ? { customFactions: activeCustomBundles.map((b) => JSON.parse(JSON.stringify(b)) as CustomFactionBundle) }
+      : {}),
   };
 
   // 1. Instantiate TownState records for every map town object
@@ -173,7 +207,7 @@ export function createNewGame(config: NewGameConfig): GameState {
               ? neutralIdx % 2 === 0
                 ? 'castle'
                 : 'rampart'
-              : FACTIONS[neutralIdx % FACTIONS.length];
+              : CORE_FACTIONS[neutralIdx % CORE_FACTIONS.length];
 
     if (!owner) neutralIdx++;
 
@@ -236,7 +270,7 @@ export function createNewGame(config: NewGameConfig): GameState {
       const hero = spawnHeroFromTemplate(state, tplId, player.id, spawnCoord);
       if (
         !pCfg.startingHeroTemplateId &&
-        (!player.name.trim() || player.name.trim() === FACTION_META[player.faction].subtitle)
+        (!player.name.trim() || player.name.trim() === getFactionMeta(player.faction).subtitle)
       ) {
         player.name = hero.name;
       }
@@ -277,16 +311,29 @@ export function createNewGame(config: NewGameConfig): GameState {
 // -----------------------------------------------------------------------------
 
 function rollWeekEvent(state: GameState, isNewMonth: boolean): WeekEvent {
-  // Inferno Grail (Deity of Fire): every week becomes Week of the Imp (+15 Imps)
-  const hasInfernoGrail = Object.values(state.towns).some(
-    (t) => t.ownerId !== null && t.faction === 'inferno' && t.hasGrail,
+  // Inferno Grail (Deity of Fire) or custom attack Grail: +15 weekly Tier-1 creature growth
+  const attackGrailTown = Object.values(state.towns).find(
+    (t) =>
+      t.ownerId !== null &&
+      t.hasGrail &&
+      (t.faction === 'inferno' || getFactionMeta(t.faction).grailBonusKind === 'attack'),
   );
-  if (hasInfernoGrail) {
+  if (attackGrailTown) {
+    if (attackGrailTown.faction === 'inferno') {
+      return {
+        name: 'Week of the Imp',
+        description:
+          'Deity of Fire blazes! Every week is Week of the Imp (+15 weekly Imp growth in matching dwellings).',
+        bonusCreatureId: 'imp',
+        bonusGrowth: 15,
+      };
+    }
+    const tier1 = getDwellingCreatureForTown(attackGrailTown.faction, 1, false);
+    const t1Def = CREATURES[tier1];
     return {
-      name: 'Week of the Imp',
-      description:
-        'Deity of Fire blazes! Every week is Week of the Imp (+15 weekly Imp growth in matching dwellings).',
-      bonusCreatureId: 'imp',
+      name: `Week of the ${t1Def?.name ?? 'Vanguard'}`,
+      description: `${getFactionMeta(attackGrailTown.faction).grailBuildingName} blazes! (+15 weekly ${t1Def?.name ?? 'Tier-1'} growth.)`,
+      bonusCreatureId: tier1,
       bonusGrowth: 15,
     };
   }
@@ -502,6 +549,25 @@ export function advanceDay(state: GameState): DayAdvanceReport {
               'town',
               tOwner.id,
             );
+          }
+          for (const bId of town.buildings) {
+            if (!bId.startsWith('custom_bldg_')) continue;
+            const bDef = getBuildingDef(bId, town.faction);
+            const fx = bDef?.specialEffect;
+            if (!fx) continue;
+            if (fx.kind === 'daily_gold_interest_pct') {
+              const interest = Math.floor(tOwner.resources.gold * (Math.max(1, fx.pct) / 100));
+              if (interest > 0) {
+                tOwner.resources.gold += interest;
+                addLogEntry(state, `${town.name}'s ${bDef.name} yielded +${interest.toLocaleString()} gold interest.`, 'town', tOwner.id);
+              }
+            } else if (fx.kind === 'weekly_random_resource') {
+              const rarePool: ResourceType[] = ['mercury', 'sulfur', 'crystal', 'gems'];
+              const res = pickRandom(state, rarePool) ?? 'crystal';
+              const amt = nextInt(state, Math.max(1, fx.minAmount), Math.max(fx.minAmount, fx.maxAmount));
+              tOwner.resources[res] += amt;
+              addLogEntry(state, `${town.name}'s ${bDef.name} produced +${amt} ${res}.`, 'town', tOwner.id);
+            }
           }
         }
       }

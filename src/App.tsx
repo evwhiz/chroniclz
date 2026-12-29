@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './ui/ui.css';
 import {
   DIFFICULTY_CONFIGS,
-  FACTION_META,
+  getFactionMeta,
+  isCoreFaction,
   PLAYER_COLOR_HEX,
   RESOURCE_SCARCITY_CONFIGS,
   type AdventureAnimEvent,
@@ -13,7 +14,11 @@ import {
   type BuildingId,
   type ChatMessage,
   type CombatState,
+  type CoreFactionId,
+  type CustomFactionBundle,
+  type CustomFactionId,
   type CreatureId,
+  type FactionId,
   type GameState,
   type HallOfFameEntry,
   type HeroState,
@@ -44,8 +49,12 @@ import {
   SECONDARY_SKILLS,
   SPELLS,
   getFactionBuildings,
+  getRegisteredCustomFactions,
+  registerCustomFaction,
+  subscribeCustomFactions,
+  unregisterCustomFaction,
 } from './data';
-import { findPath, updateFogOfWar } from './map';
+import { annotatePlannedPath, findPath, updateFogOfWar } from './map';
 import {
   buildShip,
   buildStructure,
@@ -58,6 +67,7 @@ import {
   confirmHotseatHandoff,
   countPlayerMarketplaces,
   createNewGame,
+  deleteCustomFactionBundle,
   deleteSaveSlot,
   digForGrail,
   endTurn,
@@ -77,10 +87,12 @@ import {
   getTavernHeroPreview,
   getValidCombatSpellTargets,
   hireHeroAtTavern,
+  importCustomFactionJson,
   importSaveJson,
   initiateHeroExchange,
   interactWithObject,
   isCombatSideAuto,
+  listCustomFactionBundles,
   listSaveSlots,
   loadGameFromSlot,
   moveHeroAlongPath,
@@ -93,6 +105,7 @@ import {
   resolveLevelUp,
   runAiTurn,
   saveAutosave,
+  saveCustomFactionBundle,
   saveGameToSlot,
   splitArmyStack,
   stepAutoCombat,
@@ -140,6 +153,7 @@ import {
   AiPrivacyCurtain,
   CombatOverlay,
   DiplomacyModal,
+  FactionBuilderModal,
   FloatingTooltipCard,
   HallOfFameModal,
   HeroModal,
@@ -513,6 +527,9 @@ export function App(): React.ReactElement {
   const [multiplayerMode, setMultiplayerMode] = useState<MultiplayerMode>('single');
   const onlineSessionRef = useRef<OnlineSessionController | null>(null);
   const [onlineLobbyOpen, setOnlineLobbyOpen] = useState(false);
+  const [customFactions, setCustomFactions] = useState<CustomFactionBundle[]>(() => getRegisteredCustomFactions());
+  const [factionBuilderOpen, setFactionBuilderOpen] = useState(false);
+  const [preselectedFaction, setPreselectedFaction] = useState<FactionId | null>(null);
   const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
   const [onlineLobby, setOnlineLobby] = useState<OnlineLobbyState | null>(null);
   const [onlineRole, setOnlineRole] = useState<'host' | 'guest' | 'none'>('none');
@@ -673,12 +690,25 @@ export function App(): React.ReactElement {
     game && game.activeHeroId ? game.heroes[game.activeHeroId] ?? null : null;
   const openTown = game && openTownId ? game.towns[openTownId] ?? null : null;
   const activeThemeFaction = openTown?.faction ?? seatFaction;
+  const activeThemeMeta = getFactionMeta(activeThemeFaction);
+  const activeThemeTemplate = isCoreFaction(activeThemeFaction)
+    ? activeThemeFaction
+    : (activeThemeMeta.visualTemplate ?? 'castle');
   useEffect(() => {
-    document.documentElement.dataset.faction = activeThemeFaction;
+    document.documentElement.dataset.faction = activeThemeTemplate;
+    if (!isCoreFaction(activeThemeFaction)) {
+      document.documentElement.style.setProperty('--faction-accent', activeThemeMeta.accentHex);
+      document.documentElement.style.setProperty('--faction-accent-bright', activeThemeMeta.secondaryHex);
+    } else {
+      document.documentElement.style.removeProperty('--faction-accent');
+      document.documentElement.style.removeProperty('--faction-accent-bright');
+    }
     return () => {
       delete document.documentElement.dataset.faction;
+      document.documentElement.style.removeProperty('--faction-accent');
+      document.documentElement.style.removeProperty('--faction-accent-bright');
     };
-  }, [activeThemeFaction]);
+  }, [activeThemeFaction, activeThemeMeta.accentHex, activeThemeMeta.secondaryHex, activeThemeTemplate]);
   const openHero = game && openHeroId ? game.heroes[openHeroId] ?? null : null;
   const rawCombat = game?.combat ?? null;
   const combat =
@@ -699,6 +729,29 @@ export function App(): React.ReactElement {
     } catch {
       // Safe fallback in restricted environments
     }
+  }, []);
+
+  const hydrateCustomFactions = useCallback((bundles?: CustomFactionBundle[]) => {
+    for (const bundle of bundles ?? []) {
+      registerCustomFaction(bundle);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeCustomFactions(() => {
+      setCustomFactions(getRegisteredCustomFactions());
+    });
+    void listCustomFactionBundles()
+      .then((bundles) => {
+        for (const bundle of bundles) {
+          registerCustomFaction(bundle);
+        }
+        setCustomFactions(getRegisteredCustomFactions());
+      })
+      .catch(() => {
+        // Safe fallback in restricted environments
+      });
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -761,31 +814,14 @@ export function App(): React.ReactElement {
         mood = winner?.type === 'human' ? 'victory' : 'defeat';
       } else if (game.combat) {
         const attacker = game.players.find((p) => p.id === game.combat?.attackerPlayerId);
-        const f = attacker?.faction ?? currentPlayer?.faction ?? 'castle';
-        mood = f === 'necropolis' || f === 'inferno' ? 'combat_necropolis' : 'combat_castle';
+        const audioTheme: CoreFactionId = getFactionMeta(attacker?.faction ?? currentPlayer?.faction ?? 'castle').audioTheme ?? 'castle';
+        mood = audioTheme === 'necropolis' || audioTheme === 'inferno' ? 'combat_necropolis' : 'combat_castle';
       } else if (openTown) {
-        mood =
-          openTown.faction === 'necropolis'
-            ? 'town_necropolis'
-            : openTown.faction === 'rampart'
-              ? 'town_rampart'
-              : openTown.faction === 'tower'
-                ? 'town_tower'
-                : openTown.faction === 'inferno'
-                  ? 'town_inferno'
-                  : 'town_castle';
+        const audioTheme: CoreFactionId = getFactionMeta(openTown.faction).audioTheme ?? 'castle';
+        mood = `town_${audioTheme}` as MusicMood;
       } else {
-        const f = currentPlayer?.faction ?? 'castle';
-        mood =
-          f === 'necropolis'
-            ? 'adventure_necropolis'
-            : f === 'rampart'
-              ? 'adventure_rampart'
-              : f === 'tower'
-                ? 'adventure_tower'
-                : f === 'inferno'
-                  ? 'adventure_inferno'
-                  : 'adventure_castle';
+        const audioTheme: CoreFactionId = getFactionMeta(currentPlayer?.faction ?? 'castle').audioTheme ?? 'castle';
+        mood = `adventure_${audioTheme}` as MusicMood;
       }
     }
     audioEngine.setMood(mood);
@@ -825,6 +861,10 @@ export function App(): React.ReactElement {
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
       const plannedPath =
         hero && hero.alive && hero.ownerId === viewer?.id ? hero.plannedPath ?? [] : [];
+      const pathBreakdown =
+        hero && plannedPath.length > 0
+          ? annotatePlannedPath(state, hero, plannedPath)
+          : null;
       const dimensionDoorTiles =
         pendingDimensionDoor && hero && hero.alive && hero.ownerId === viewer?.id
           ? getDimensionDoorValidTiles(state, hero.id)
@@ -835,6 +875,8 @@ export function App(): React.ReactElement {
           activeLayer: layer,
           viewerPlayerId: viewer?.id,
           plannedPath,
+          turn1EndIndex: pathBreakdown?.turn1EndIndex,
+          dayBadges: pathBreakdown?.dayBadges,
           dimensionDoorTiles,
           showGrid: showAdventureGrid,
           guardZoneTiles,
@@ -1013,6 +1055,7 @@ export function App(): React.ReactElement {
       },
       onGameSync: (payload) => {
         const prevCombat = gameRef.current?.combat;
+        hydrateCustomFactions(payload.state.customFactions);
         gameRef.current = payload.state;
         setOnlineLocalPlayerId(payload.localPlayerId);
         setOnlineRemoteCombat(payload.remoteCombat);
@@ -1183,9 +1226,16 @@ export function App(): React.ReactElement {
         adventureControllerRef.current &&
         hero.coord.layer === startCoord.layer
       ) {
+        const walkedPlanned =
+          prevPlanned.length > 0 &&
+          prevPlanned[0].x === startCoord.x &&
+          prevPlanned[0].y === startCoord.y &&
+          prevPlanned[0].layer === startCoord.layer
+            ? prevPlanned.slice(1)
+            : prevPlanned;
         const animCoords: MapCoord[] = [
           startCoord,
-          ...prevPlanned
+          ...walkedPlanned
             .slice(0, res.stepsMoved)
             .filter((c) => c.layer === startCoord.layer),
         ];
@@ -2863,6 +2913,7 @@ export function App(): React.ReactElement {
         playSfxSafe('error');
         return;
       }
+      hydrateCustomFactions(loaded.state.customFactions);
       gameRef.current = loaded.state;
       victoryRecordedRef.current = null;
       setOpenTownId(null);
@@ -2884,7 +2935,7 @@ export function App(): React.ReactElement {
       playSfxSafe('new_day');
       bump();
     },
-    [bump, clearAdventureHover],
+    [bump, clearAdventureHover, hydrateCustomFactions],
   );
 
   const handleDeleteSlot = useCallback(
@@ -2916,6 +2967,7 @@ export function App(): React.ReactElement {
   const handleImportJson = useCallback(
     (jsonText: string) => {
       const parsed = importSaveJson(jsonText);
+      hydrateCustomFactions(parsed.state.customFactions);
       gameRef.current = parsed.state;
       victoryRecordedRef.current = null;
       setOpenTownId(null);
@@ -2932,7 +2984,7 @@ export function App(): React.ReactElement {
       playSfxSafe('new_day');
       bump();
     },
-    [bump, clearAdventureHover],
+    [bump, clearAdventureHover, hydrateCustomFactions],
   );
 
   // ---------------------------------------------------------------------------
@@ -2952,6 +3004,7 @@ export function App(): React.ReactElement {
       activePrompt ||
       pendingLevelUpQueue.length > 0 ||
       onlineLobbyOpen ||
+      factionBuilderOpen ||
       Boolean(defendHandoff) ||
       game?.victory ||
       game?.turnPhase === 'hotseat_handoff',
@@ -3171,7 +3224,8 @@ export function App(): React.ReactElement {
     />
     <div
       className="homm-app-root"
-      data-faction={activeThemeFaction}
+      data-faction={activeThemeTemplate}
+      style={!isCoreFaction(activeThemeFaction) ? ({ '--faction-accent': activeThemeMeta.accentHex, '--faction-accent-bright': activeThemeMeta.secondaryHex } as React.CSSProperties) : undefined}
       onContextMenu={(e) => {
         if (game) e.preventDefault();
       }}
@@ -3185,6 +3239,19 @@ export function App(): React.ReactElement {
           onOpenOnlineLobby={() => {
             setOnlineLobbyOpen(true);
           }}
+          onOpenFactionBuilder={() => {
+            setFactionBuilderOpen(true);
+          }}
+          onImportFactionBundle={async (json) => {
+            const bundle = importCustomFactionJson(json);
+            await saveCustomFactionBundle(bundle);
+            registerCustomFaction(bundle);
+            setPreselectedFaction(bundle.id);
+            playSfxSafe('new_day');
+          }}
+          customFactions={customFactions}
+          preselectedFaction={preselectedFaction}
+          onConsumePreselectedFaction={() => setPreselectedFaction(null)}
           saveCount={saveSlots.length}
           audioSettings={audioSettings}
           assets={assets}
@@ -3862,7 +3929,7 @@ export function App(): React.ReactElement {
                         height: 48,
                         borderRadius: 8,
                         objectFit: 'cover',
-                        border: `1px solid ${FACTION_META[heroObj.faction].accentHex}`,
+                        border: `1px solid ${getFactionMeta(heroObj.faction).accentHex}`,
                       }}
                     />
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -3870,7 +3937,7 @@ export function App(): React.ReactElement {
                         {heroObj.name}
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                        Lv.{heroObj.level} {FACTION_META[heroObj.faction].name} · {heroObj.heroClass}
+                        Lv.{heroObj.level} {getFactionMeta(heroObj.faction).name} · {heroObj.heroClassLabel ?? heroObj.heroClass}
                       </div>
                     </div>
                     {isPinned && (
@@ -4600,6 +4667,7 @@ export function App(): React.ReactElement {
             const loaded = opts.rehostSlotId
               ? await loadGameFromSlot(opts.rehostSlotId)
               : null;
+            hydrateCustomFactions(loaded?.state.customFactions);
             await ensureOnlineSession().createRoom({
               hostDisplayName: opts.hostDisplayName,
               serverConfig: opts.serverConfig,
@@ -4612,7 +4680,10 @@ export function App(): React.ReactElement {
           }}
           onLoadRehostSave={async (slotId) => {
             const loaded = await loadGameFromSlot(slotId);
-            if (loaded) ensureOnlineSession().loadRehostSave(loaded);
+            if (loaded) {
+              hydrateCustomFactions(loaded.state.customFactions);
+              ensureOnlineSession().loadRehostSave(loaded);
+            }
           }}
           onClearRehostSave={() => ensureOnlineSession().clearRehostSave()}
           onUpdateHostSettings={(patch) => ensureOnlineSession().updateHostLobbySettings(patch)}
@@ -4626,6 +4697,11 @@ export function App(): React.ReactElement {
           onUpdateMySlot={(patch) => ensureOnlineSession().updateMySlot(patch)}
           onSetReady={(ready) => ensureOnlineSession().setReady(ready)}
           onSendChat={(text) => ensureOnlineSession().sendChat(text)}
+          onRegisterCustomFaction={(bundle) => {
+            void saveCustomFactionBundle(bundle);
+            registerCustomFaction(bundle);
+            ensureOnlineSession().registerCustomFaction(bundle);
+          }}
           onLaunchMatch={() => {
             const res = ensureOnlineSession().launchGame();
             if (!res.ok && res.error) {
@@ -4667,6 +4743,35 @@ export function App(): React.ReactElement {
           onClose={() => {
             playSfxSafe('click');
             setSaveLoadMode(null);
+          }}
+        />
+      )}
+
+      {/* Global Faction Forge & Showcase Room Modal */}
+      {factionBuilderOpen && !game && (
+        <FactionBuilderModal
+          savedFactions={customFactions}
+          onSaveFaction={async (bundle) => {
+            await saveCustomFactionBundle(bundle);
+            registerCustomFaction(bundle);
+          }}
+          onDeleteFaction={async (id) => {
+            await deleteCustomFactionBundle(id);
+            if (id.startsWith('custom_')) {
+              unregisterCustomFaction(id as CustomFactionId);
+            }
+          }}
+          onPlayFaction={(factionId) => {
+            setPreselectedFaction(factionId);
+            setFactionBuilderOpen(false);
+          }}
+          onPreviewAudioTheme={(theme) => {
+            void audioEngine.unlock();
+            audioEngine.setMood(`town_${theme}` as MusicMood);
+          }}
+          onClose={() => {
+            playSfxSafe('click');
+            setFactionBuilderOpen(false);
           }}
         />
       )}

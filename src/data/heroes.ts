@@ -1157,7 +1157,11 @@ export const HEROES: Record<string, HeroTemplate> = {
   },
 };
 
-export const HERO_LIST: readonly HeroTemplate[] = Object.values(HEROES);
+export const HERO_LIST: HeroTemplate[] = Object.values(HEROES);
+
+export function syncHeroList(): void {
+  HERO_LIST.splice(0, HERO_LIST.length, ...Object.values(HEROES));
+}
 
 export function getHeroTemplate(id: string): HeroTemplate | undefined {
   return HEROES[id];

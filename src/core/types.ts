@@ -4,13 +4,41 @@
 // Owned by @architect. All modules (data, map, engine, renderer, ui, audio)
 // import shared types from '@/core' or '@/core/types'.
 
+import type {
+  CustomBuildingSpecialEffect,
+  CustomFactionBundle,
+  CustomGrailBonusKind,
+} from './customFaction';
+
 // -----------------------------------------------------------------------------
 // 1. Factions, Player Colors & Resources
 // -----------------------------------------------------------------------------
 
-export type FactionId = 'castle' | 'necropolis' | 'rampart' | 'tower' | 'inferno';
+export type CoreFactionId = 'castle' | 'necropolis' | 'rampart' | 'tower' | 'inferno';
+export type CustomFactionId = `custom_${string}`;
+export type FactionId = CoreFactionId | CustomFactionId;
 
 export type FactionOrNeutral = FactionId | 'neutral';
+
+export interface FactionMeta {
+  id: FactionId;
+  name: string;
+  subtitle: string;
+  alignment: 'Good' | 'Evil';
+  nativeTerrain: TerrainType;
+  accentHex: string;
+  secondaryHex: string;
+  grailBuildingName: string;
+  grailBonusDescription: string;
+  grailBonusKind?: CustomGrailBonusKind;
+  resourceSiloResource: ResourceType;
+  resourceSiloAmount: number;
+  isCustom?: boolean;
+  visualTemplate?: CoreFactionId;
+  audioTheme?: CoreFactionId;
+  description?: string;
+  townNames?: string[];
+}
 
 export type PlayerColor =
   | 'red'
@@ -169,7 +197,10 @@ export type MapObstacleKind =
   | 'fallen_log'
   | 'ancient_statue'
   | 'ruined_wall'
-  | 'desert_mesa';
+  | 'desert_mesa'
+  | 'ancient_oak'
+  | 'crag_arch'
+  | 'sunken_shrine';
 
 export type MapDecorKind =
   | 'meadow_flora'
@@ -185,7 +216,11 @@ export type MapDecorKind =
   | 'ancient_stones'
   | 'dead_stump'
   | 'battle_relic'
-  | 'pine_sapling';
+  | 'pine_sapling'
+  | 'mushroom_ring'
+  | 'pebble_cairn'
+  | 'fallen_leaves'
+  | 'cracked_earth';
 
 export type MapBridgeKind = 'stone_h' | 'stone_v' | 'wood_h' | 'wood_v';
 
@@ -462,7 +497,8 @@ export type FactionCreatureId =
   | RampartCreatureId
   | TowerCreatureId
   | InfernoCreatureId;
-export type CreatureId = FactionCreatureId | NeutralCreatureId;
+export type CustomCreatureId = `custom_${string}`;
+export type CreatureId = FactionCreatureId | NeutralCreatureId | CustomCreatureId;
 
 export type CreatureAbilityId =
   | 'undead'
@@ -738,11 +774,12 @@ export interface HeroSpecialty {
 }
 
 export interface HeroTemplate {
-  id: HeroTemplateId;
+  id: HeroTemplateId | string;
   name: string;
   title: string;
   faction: FactionId;
   heroClass: HeroClassId;
+  heroClassLabel?: string;
   biography: string;
   startingStats: PrimaryStats;
   startingSkills: HeroSecondarySkill[];
@@ -784,6 +821,7 @@ export interface HeroState {
   title: string;
   faction: FactionId;
   heroClass: HeroClassId;
+  heroClassLabel?: string;
   ownerId: string;
   level: number;
   xp: number;
@@ -841,7 +879,7 @@ export type SpellTargetType =
   | 'map_tile'
   | 'town';
 
-export type SpellId =
+export type CoreSpellId =
   // Air Magic (14)
   | 'haste'
   | 'magic_arrow'
@@ -905,6 +943,9 @@ export type SpellId =
   | 'prayer'
   | 'water_walk';
 
+export type CustomSpellId = `custom_spell_${string}`;
+export type SpellId = CoreSpellId | CustomSpellId;
+
 export interface SpellLevelScaling {
   manaCost: number;
   /** Damage or effect base constant (before spell power * powerMultiplier). */
@@ -935,6 +976,20 @@ export interface SpellDefinition {
   affectsUndead?: boolean;
   onlyUndead?: boolean;
   statusEffect?: StatusEffectType;
+  /** Optional custom-spell VFX color hex (used in combat bursts). */
+  vfxColorHex?: string;
+  /** Optional faction affinity (prioritized in that faction's Mage Guild). */
+  factionAffinity?: FactionId;
+  /** If true, restores HP to living allied stack(s) and removes negative statuses at Advanced/Expert. */
+  healAmount?: boolean;
+  /** If true, resurrects fallen living allied stacks (like Resurrection). */
+  resurrectLiving?: boolean;
+  /** If true, resurrects fallen undead allied stacks (like Animate Dead). */
+  resurrectUndead?: boolean;
+  /** Optional chain-lightning bounce count with 50% falloff per jump. */
+  chainBounces?: number;
+  /** If true, damages the 6 adjacent ring hexes around targetHex (excludes centerHex). */
+  ringAoe?: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -1005,13 +1060,16 @@ export type InfernoSpecialBuildingId =
   | 'order_of_fire'
   | 'cages';
 
+export type CustomSpecialBuildingId = `custom_bldg_${string}`;
+
 export type BuildingId =
   | CommonBuildingId
   | CastleSpecialBuildingId
   | NecropolisSpecialBuildingId
   | RampartSpecialBuildingId
   | TowerSpecialBuildingId
-  | InfernoSpecialBuildingId;
+  | InfernoSpecialBuildingId
+  | CustomSpecialBuildingId;
 
 export type BuildingCategory =
   | 'hall'
@@ -1041,6 +1099,8 @@ export interface BuildingDefinition {
   };
   dailyGoldIncome?: number;
   dailyResourceIncome?: PartialResourceBundle;
+  /** Generic engine hook for custom faction special buildings. */
+  specialEffect?: CustomBuildingSpecialEffect;
 }
 
 export interface TownState {
@@ -1347,6 +1407,8 @@ export interface NewGameConfig {
   grailVictoryEnabled: boolean;
   /** Optional per-turn timer in seconds (0 or undefined = unlimited). */
   turnTimerSeconds?: number;
+  /** Embedded custom faction bundles required for this game. */
+  customFactions?: CustomFactionBundle[];
   players: NewGamePlayerConfig[];
 }
 
@@ -1356,7 +1418,8 @@ export type GameScreen =
   | 'adventure'
   | 'town'
   | 'combat'
-  | 'hall_of_fame';
+  | 'hall_of_fame'
+  | 'faction_builder';
 
 export type TurnPhase =
   | 'player_turn'
@@ -1429,6 +1492,8 @@ export interface GameState {
   eventLog: GameLogEntry[];
   /** Deterministic PRNG state for reproducible saves & combat/map rolls. */
   rngState: number;
+  /** Embedded custom faction bundles so saved games remain self-contained. */
+  customFactions?: CustomFactionBundle[];
 }
 
 export interface SaveSlotPlayerSummary {
@@ -1614,6 +1679,7 @@ export interface OnlineLobbyState {
   grailVictoryEnabled: boolean;
   turnTimerSeconds: number;
   slots: OnlineLobbySlot[];
+  customFactions?: CustomFactionBundle[];
   status: 'lobby' | 'in_game' | 'closed';
 }
 

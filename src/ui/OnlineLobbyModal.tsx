@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, Globe, Link2, MessageSquare, Send, UserMinus } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Globe, Link2, MessageSquare, Send, Upload, UserMinus } from 'lucide-react';
 import {
   DIFFICULTY_CONFIGS,
   DIFFICULTY_ORDER,
   FACTIONS,
-  FACTION_META,
+  getFactionMeta,
+  isCustomFaction,
   MAP_ELEMENT_DENSITY_DEFAULT,
   MAP_ELEMENT_DENSITY_MAX,
   MAP_ELEMENT_DENSITY_MIN,
@@ -16,6 +17,7 @@ import {
   RESOURCE_SCARCITY_CONFIGS,
   RESOURCE_SCARCITY_ORDER,
   type ChatMessage,
+  type CustomFactionBundle,
   type DifficultyId,
   type FactionId,
   type HeroTemplate,
@@ -29,6 +31,7 @@ import {
   type SaveSlotMeta,
 } from '../core';
 import { CREATURES, HERO_LIST, SECONDARY_SKILLS, SPELLS } from '../data';
+import { importCustomFactionJson } from '../engine/storage';
 import { getScenarioById, getScenariosForSize } from '../map';
 import {
   DEFAULT_PEER_SERVER,
@@ -91,6 +94,7 @@ export interface OnlineLobbyModalProps {
   onUpdateMySlot: (patch: GuestSlotPatch) => void;
   onSetReady: (ready: boolean) => void;
   onSendChat: (text: string) => void;
+  onRegisterCustomFaction?: (bundle: CustomFactionBundle) => void;
   onLaunchMatch: () => void;
   onClose: () => void;
 }
@@ -126,6 +130,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
   onUpdateMySlot,
   onSetReady,
   onSendChat,
+  onRegisterCustomFaction,
   onLaunchMatch,
   onClose,
 }) => {
@@ -148,12 +153,14 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
   const [focusedNamePlayerId, setFocusedNamePlayerId] = useState<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
+  const [factionImportMsg, setFactionImportMsg] = useState<string | null>(null);
+  const lobbyFactionInputRef = useRef<HTMLInputElement | null>(null);
 
   const heroById = useMemo(() => {
     const map: Record<string, HeroTemplate> = {};
     for (const h of HERO_LIST) map[h.id] = h;
     return map;
-  }, []);
+  }, [lobby?.customFactions]);
 
   const serverConfig = useMemo<OnlinePeerServerConfig>(
     () => ({
@@ -596,6 +603,45 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                     <Link2 size={12} />
                     {copiedWhat === 'link' ? 'Copied!' : 'Copy Invite Link'}
                   </button>
+                  {onRegisterCustomFaction && (
+                    <>
+                      <input
+                        ref={lobbyFactionInputRef}
+                        type="file"
+                        accept=".json,.chroniclz-faction.json"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          void file
+                            .text()
+                            .then((txt) => {
+                              const bundle = importCustomFactionJson(txt);
+                              onRegisterCustomFaction(bundle);
+                              setFactionImportMsg(`Loaded ${bundle.meta.name}`);
+                            })
+                            .catch((err) => {
+                              setFactionImportMsg(
+                                err instanceof Error ? err.message : 'Invalid bundle',
+                              );
+                            });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="hud-icon-btn"
+                        style={{ height: 28, fontSize: '0.72rem' }}
+                        onClick={() => lobbyFactionInputRef.current?.click()}
+                      >
+                        <Upload size={12} />
+                        Import Faction
+                      </button>
+                    </>
+                  )}
+                  {factionImportMsg && (
+                    <span style={{ fontSize: '0.7rem', color: '#f7dc84' }}>{factionImportMsg}</span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.74rem' }}>
                   <span
@@ -971,7 +1017,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                                 ? (nameDrafts[slot.playerId] ?? slot.name)
                                 : slot.name
                             }
-                            placeholder={chosenHero?.name ?? FACTION_META[slot.faction].subtitle}
+                            placeholder={chosenHero?.name ?? getFactionMeta(slot.faction).subtitle}
                             maxLength={22}
                             disabled={!canEditSlot}
                             onFocus={() => {
@@ -1012,7 +1058,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                           >
                             {FACTIONS.map((f) => (
                               <option key={f} value={f}>
-                                {FACTION_META[f].name}
+                                {getFactionMeta(f).name}{isCustomFaction(f) ? ' ★' : ''}
                               </option>
                             ))}
                           </select>

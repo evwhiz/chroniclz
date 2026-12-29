@@ -4,7 +4,7 @@
 
 import type { SpellDefinition, SpellId, SpellSchool, SpellTier } from '../core/types';
 
-export const SPELLS: Record<SpellId, SpellDefinition> = {
+export const SPELLS: Record<string, SpellDefinition> = {
   // ===========================================================================
   // AIR MAGIC (14)
   // ===========================================================================
@@ -982,7 +982,11 @@ export const SPELLS: Record<SpellId, SpellDefinition> = {
   },
 };
 
-export const SPELL_LIST: readonly SpellDefinition[] = Object.values(SPELLS);
+export const SPELL_LIST: SpellDefinition[] = Object.values(SPELLS);
+
+export function syncSpellList(): void {
+  SPELL_LIST.splice(0, SPELL_LIST.length, ...Object.values(SPELLS));
+}
 
 export function getSpellDef(id: SpellId): SpellDefinition {
   return SPELLS[id];

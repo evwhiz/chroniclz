@@ -2,7 +2,8 @@
 
 ## Visual Identity
 - **Style:** Hand-inked dark-fantasy painterly illustration inspired by classic *Heroes of Might and Magic III* storybook realism — crisp dark-umber/charcoal ink linework, layered cel-painted washes, subtle paper grain, and atmospheric depth.
-- **No Flat Vector Replacements:** Never replace painterly raster map sprites or terrain tiles with procedural 2D Canvas/SVG geometric shapes. Code is strictly for compositing, texture-splatting, lighting/shadows, fog, shorelines, and surgical cleanup.
+- **Adventure Map (100% Code-Generated Painterly Engine):** As of Iteration 11, all adventure map visuals (terrain atlases, biome edge splats, roads, bridges, water shimmer, shorelines, fog of war, scenery/obstacles, ground flora, mines, towns, interactive map objects, mounted heroes, boats, and creature stacks) are generated procedurally in `src/renderer/adventureArt/` with warm top-left sunlight, cool slate-violet shadows, dark-umber ink contours, and biome-integrated ground aprons matching the hand-inked hero/creature miniature look.
+- **UI, Combat, Town & Legacy Assets:** Existing `public/assets/` PNGs and `src/renderer/assetManifest.ts` remain intact for UI portraits/icons, town panoramas, combat canvases, and regression compatibility. Do not delete PNGs or hand-edit `assetManifest.ts`.
 
 ## Immutable Style Anchor Sprites
 Never overwrite these files. Always attach them as `inlineData` style reference images when generating new raster sheets:

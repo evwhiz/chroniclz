@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getFactionCrestUrl, getResourceIconUrl } from '../renderer';
 import {
-  FACTION_META,
+  getFactionMeta,
   MINE_DAILY_YIELD,
   RESOURCE_META,
   RESOURCE_TYPES,
@@ -227,7 +227,7 @@ export function heroMeetsWisdomTier(
 
 export function getCreatureAccentHex(faction: FactionId | 'neutral'): string {
   if (faction === 'neutral') return '#f59e0b';
-  return FACTION_META[faction]?.accentHex ?? '#d4af37';
+  return getFactionMeta(faction).accentHex;
 }
 
 export function getTownTierSummary(town: TownState): {
@@ -320,7 +320,7 @@ export function computePlayerDailyIncome(
       income.gold += TOWN_HALL_DAILY_GOLD.grail_building;
     }
     if (town.buildings.includes('resource_silo')) {
-      const meta = FACTION_META[town.faction];
+      const meta = getFactionMeta(town.faction);
       income[meta.resourceSiloResource] += meta.resourceSiloAmount;
     }
   }
@@ -586,7 +586,7 @@ export const FactionCrestSvg: React.FC<{
     return (
       <img
         src={crestUrl}
-        alt={`${FACTION_META[faction]?.name ?? faction} crest`}
+        alt={`${getFactionMeta(faction).name} crest`}
         width={size}
         height={size}
         draggable={false}

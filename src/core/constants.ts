@@ -8,11 +8,14 @@ import type {
   AudioSettings,
   BorderGuardColor,
   CastleCreatureId,
+  CoreFactionId,
   CreatureId,
+  CustomFactionId,
   DifficultyConfig,
   DifficultyId,
   FactionCreatureId,
   FactionId,
+  FactionMeta,
   HeroEquipment,
   HeroState,
   HeroTemporaryBonuses,
@@ -112,7 +115,7 @@ export const FORTIFICATION_GROWTH_MULTIPLIER = {
 // Factions, Colors & Resources
 // -----------------------------------------------------------------------------
 
-export const FACTIONS: readonly FactionId[] = [
+export const CORE_FACTIONS: readonly CoreFactionId[] = [
   'castle',
   'necropolis',
   'rampart',
@@ -120,22 +123,17 @@ export const FACTIONS: readonly FactionId[] = [
   'inferno',
 ] as const;
 
-export const FACTION_META: Record<
-  FactionId,
-  {
-    id: FactionId;
-    name: string;
-    subtitle: string;
-    alignment: 'Good' | 'Evil';
-    nativeTerrain: TerrainType;
-    accentHex: string;
-    secondaryHex: string;
-    grailBuildingName: string;
-    grailBonusDescription: string;
-    resourceSiloResource: ResourceType;
-    resourceSiloAmount: number;
-  }
-> = {
+export const FACTIONS: FactionId[] = [...CORE_FACTIONS];
+
+export function isCoreFaction(id: string): id is CoreFactionId {
+  return (CORE_FACTIONS as readonly string[]).includes(id);
+}
+
+export function isCustomFaction(id: string): id is CustomFactionId {
+  return id.startsWith('custom_');
+}
+
+const CORE_FACTION_META: Record<CoreFactionId, FactionMeta> = {
   castle: {
     id: 'castle',
     name: 'Castle',
@@ -146,8 +144,11 @@ export const FACTION_META: Record<
     secondaryHex: '#2563eb',
     grailBuildingName: 'Colossus',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, +2 Morale to all allied heroes.',
+    grailBonusKind: 'morale',
     resourceSiloResource: 'wood',
     resourceSiloAmount: 1,
+    visualTemplate: 'castle',
+    audioTheme: 'castle',
   },
   necropolis: {
     id: 'necropolis',
@@ -159,8 +160,11 @@ export const FACTION_META: Record<
     secondaryHex: '#7e22ce',
     grailBuildingName: 'Soul Prison',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, +20% Necromancy to all allied heroes.',
+    grailBonusKind: 'necromancy',
     resourceSiloResource: 'wood',
     resourceSiloAmount: 1,
+    visualTemplate: 'necropolis',
+    audioTheme: 'necropolis',
   },
   rampart: {
     id: 'rampart',
@@ -172,8 +176,11 @@ export const FACTION_META: Record<
     secondaryHex: '#eab308',
     grailBuildingName: 'Spirit Guardian',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, +2 Luck to all allied heroes.',
+    grailBonusKind: 'luck',
     resourceSiloResource: 'crystal',
     resourceSiloAmount: 1,
+    visualTemplate: 'rampart',
+    audioTheme: 'rampart',
   },
   tower: {
     id: 'tower',
@@ -185,8 +192,11 @@ export const FACTION_META: Record<
     secondaryHex: '#94a3b8',
     grailBuildingName: 'Skyship',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, reveals the entire world map and +2 Spell Power to allied heroes.',
+    grailBonusKind: 'spell_power',
     resourceSiloResource: 'gems',
     resourceSiloAmount: 1,
+    visualTemplate: 'tower',
+    audioTheme: 'tower',
   },
   inferno: {
     id: 'inferno',
@@ -198,10 +208,39 @@ export const FACTION_META: Record<
     secondaryHex: '#dc2626',
     grailBuildingName: 'Deity of Fire',
     grailBonusDescription: '+5000 gold/day, +50% creature growth, +15 weekly Imp growth and +2 Attack to all allied heroes.',
+    grailBonusKind: 'attack',
     resourceSiloResource: 'mercury',
     resourceSiloAmount: 1,
+    visualTemplate: 'inferno',
+    audioTheme: 'inferno',
   },
 };
+
+export const FACTION_META: Record<FactionId, FactionMeta> = {
+  ...CORE_FACTION_META,
+} as Record<FactionId, FactionMeta>;
+
+export function getFactionMeta(id: FactionId | string): FactionMeta {
+  return (
+    FACTION_META[id as FactionId] ?? {
+      id: id as FactionId,
+      name: id.replace(/^custom_/, '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || 'Custom',
+      subtitle: 'Custom Realm',
+      alignment: 'Good',
+      nativeTerrain: 'grass',
+      accentHex: '#d4af37',
+      secondaryHex: '#2563eb',
+      grailBuildingName: 'Sanctum Monument',
+      grailBonusDescription: '+5000 gold/day, +50% creature growth.',
+      grailBonusKind: 'morale',
+      resourceSiloResource: 'wood',
+      resourceSiloAmount: 1,
+      isCustom: isCustomFaction(id),
+      visualTemplate: 'castle',
+      audioTheme: 'castle',
+    }
+  );
+}
 
 export const PLAYER_COLORS: readonly PlayerColor[] = [
   'red',

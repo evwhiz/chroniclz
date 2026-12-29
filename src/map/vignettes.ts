@@ -125,7 +125,7 @@ export function stampBackdropArc(
       if (!isSafeBackdropTile(b, nx, ny, center.layer, avoidRoads)) continue;
       const dot = (dx / d) * dirX + (dy / d) * dirY;
       // Prefer rear arc behind the landmark relative to the approaching road/town
-      if (dot < -0.15) continue;
+      if (dot < 0.15) continue;
       const score = dot - Math.abs(d - 1.25) * 0.45;
       candidates.push({ x: nx, y: ny, score });
     }
@@ -185,22 +185,44 @@ export function pickSanctuaryPropKind(
   rng: SeededRng,
 ): MapObstacleKind {
   if (layer === 1 || terrain === 'subterranean') {
-    return rng.pick(['cavern_fungi', 'stalagmite', 'boulder'] as const);
+    return rng.pick(['cavern_fungi', 'stalagmite', 'boulder', 'crag_arch'] as const);
   }
   switch (terrain) {
     case 'swamp':
     case 'dirt':
-      return rng.pick(['ruined_wall', 'ruins', 'ancient_statue', 'bone_cairn', 'standing_stones'] as const);
+      return rng.pick([
+        'ruined_wall',
+        'ruins',
+        'ancient_statue',
+        'bone_cairn',
+        'standing_stones',
+        'sunken_shrine',
+      ] as const);
     case 'lava':
-      return rng.pick(['bone_cairn', 'ruined_wall', 'boulder', 'crater'] as const);
+      return rng.pick(['bone_cairn', 'ruined_wall', 'boulder', 'crater', 'crag_arch'] as const);
     case 'snow':
-      return rng.pick(['snow_ruins', 'ice_arch', 'standing_stones', 'boulder'] as const);
+      return rng.pick(['snow_ruins', 'ice_arch', 'standing_stones', 'boulder', 'crag_arch'] as const);
     case 'rough':
-      return rng.pick(['ruined_wall', 'ancient_statue', 'standing_stones', 'boulder', 'ruins'] as const);
+      return rng.pick([
+        'ruined_wall',
+        'ancient_statue',
+        'standing_stones',
+        'boulder',
+        'ruins',
+        'crag_arch',
+      ] as const);
     case 'sand':
-      return rng.pick(['desert_mesa', 'ruins', 'boulder', 'standing_stones'] as const);
+      return rng.pick(['desert_mesa', 'ruins', 'boulder', 'standing_stones', 'crag_arch'] as const);
     default:
-      return rng.pick(['ruins', 'ancient_statue', 'ruined_wall', 'fallen_log', 'standing_stones'] as const);
+      return rng.pick([
+        'ruins',
+        'ancient_statue',
+        'ruined_wall',
+        'fallen_log',
+        'standing_stones',
+        'sunken_shrine',
+        'ancient_oak',
+      ] as const);
   }
 }
 
@@ -210,64 +232,78 @@ export function pickDecorKindForTerrain(
   nearRoad = false,
   nearRuinOrTown = false,
 ): MapDecorKind | null {
-  if (nearRoad && rng.chance(0.14)) {
+  if (nearRoad && rng.chance(0.07)) {
     return 'roadside_marker';
   }
-  if ((nearRoad || nearRuinOrTown) && terrain !== 'lava' && rng.chance(0.16)) {
+  if (nearRuinOrTown && terrain !== 'lava' && rng.chance(0.10)) {
     return 'ancient_stones';
   }
   switch (terrain) {
     case 'grass':
       return rng.weightedChoice([
-        { item: 'flowers_bed' as const, weight: 36 },
-        { item: 'meadow_flora' as const, weight: 34 },
-        { item: 'hedge_shrub' as const, weight: 20 },
-        { item: 'dead_stump' as const, weight: 10 },
+        { item: 'flowers_bed' as const, weight: 28 },
+        { item: 'meadow_flora' as const, weight: 28 },
+        { item: 'fallen_leaves' as const, weight: 18 },
+        { item: 'mushroom_ring' as const, weight: 10 },
+        { item: 'hedge_shrub' as const, weight: 10 },
+        { item: 'dead_stump' as const, weight: 6 },
       ]);
     case 'snow':
       return rng.weightedChoice([
-        { item: 'snow_drift' as const, weight: 38 },
-        { item: 'snow_scrub' as const, weight: 24 },
-        { item: 'pine_sapling' as const, weight: 24 },
-        { item: 'crystal_outcrop' as const, weight: 14 },
+        { item: 'snow_drift' as const, weight: 34 },
+        { item: 'snow_scrub' as const, weight: 20 },
+        { item: 'pine_sapling' as const, weight: 22 },
+        { item: 'pebble_cairn' as const, weight: 14 },
+        { item: 'crystal_outcrop' as const, weight: 10 },
       ]);
     case 'swamp':
       return rng.weightedChoice([
-        { item: 'swamp_reeds' as const, weight: 44 },
-        { item: 'dead_stump' as const, weight: 24 },
-        { item: 'hedge_shrub' as const, weight: 20 },
-        { item: 'battle_relic' as const, weight: 12 },
+        { item: 'swamp_reeds' as const, weight: 36 },
+        { item: 'dead_stump' as const, weight: 20 },
+        { item: 'mushroom_ring' as const, weight: 18 },
+        { item: 'fallen_leaves' as const, weight: 12 },
+        { item: 'hedge_shrub' as const, weight: 10 },
+        { item: 'battle_relic' as const, weight: 4 },
       ]);
     case 'dirt':
       return rng.weightedChoice([
-        { item: 'dead_stump' as const, weight: 30 },
-        { item: 'battle_relic' as const, weight: 24 },
-        { item: 'ancient_stones' as const, weight: 22 },
-        { item: 'swamp_reeds' as const, weight: 12 },
-        { item: 'roadside_marker' as const, weight: 12 },
+        { item: 'dead_stump' as const, weight: 24 },
+        { item: 'fallen_leaves' as const, weight: 24 },
+        { item: 'cracked_earth' as const, weight: 22 },
+        { item: 'pebble_cairn' as const, weight: 18 },
+        { item: 'swamp_reeds' as const, weight: 6 },
+        { item: 'battle_relic' as const, weight: 6 },
       ]);
     case 'sand':
       return rng.weightedChoice([
-        { item: 'sand_scrub' as const, weight: 62 },
-        { item: 'battle_relic' as const, weight: 22 },
-        { item: 'ancient_stones' as const, weight: 16 },
+        { item: 'sand_scrub' as const, weight: 48 },
+        { item: 'cracked_earth' as const, weight: 28 },
+        { item: 'pebble_cairn' as const, weight: 18 },
+        { item: 'battle_relic' as const, weight: 6 },
       ]);
     case 'rough':
       return rng.weightedChoice([
-        { item: 'hedge_shrub' as const, weight: 30 },
-        { item: 'flowers_bed' as const, weight: 22 },
-        { item: 'dead_stump' as const, weight: 22 },
-        { item: 'battle_relic' as const, weight: 14 },
-        { item: 'meadow_flora' as const, weight: 12 },
+        { item: 'pebble_cairn' as const, weight: 26 },
+        { item: 'hedge_shrub' as const, weight: 18 },
+        { item: 'cracked_earth' as const, weight: 18 },
+        { item: 'dead_stump' as const, weight: 16 },
+        { item: 'flowers_bed' as const, weight: 10 },
+        { item: 'meadow_flora' as const, weight: 8 },
+        { item: 'battle_relic' as const, weight: 4 },
       ]);
     case 'lava':
       return rng.weightedChoice([
-        { item: 'lava_vent' as const, weight: 56 },
-        { item: 'battle_relic' as const, weight: 24 },
-        { item: 'ancient_stones' as const, weight: 20 },
+        { item: 'lava_vent' as const, weight: 46 },
+        { item: 'cracked_earth' as const, weight: 34 },
+        { item: 'pebble_cairn' as const, weight: 14 },
+        { item: 'battle_relic' as const, weight: 6 },
       ]);
     case 'subterranean':
-      return rng.chance(0.55) ? 'crystal_outcrop' : 'ancient_stones';
+      return rng.weightedChoice([
+        { item: 'crystal_outcrop' as const, weight: 42 },
+        { item: 'pebble_cairn' as const, weight: 34 },
+        { item: 'mushroom_ring' as const, weight: 24 },
+      ]);
     default:
       return null;
   }
@@ -652,21 +688,33 @@ export function placeCrossroadsHamlet(
     });
   }
 
-  // Roadside lantern milestone on one nearby shoulder tile
+  // Roadside lantern milestone on one nearby shoulder tile adjacent to a road or bridge
   for (const [dx, dy] of RING_8) {
-    const nt = b.tile(centerSpot.x + dx, centerSpot.y + dy, centerSpot.layer);
+    const mx = centerSpot.x + dx;
+    const my = centerSpot.y + dy;
+    const nt = b.tile(mx, my, centerSpot.layer);
     if (
-      nt &&
-      nt.passable &&
-      nt.terrain !== 'water' &&
-      nt.terrain !== 'rock' &&
-      !nt.objectId &&
-      nt.road === 'none' &&
-      !nt.decorKind
+      !nt ||
+      !nt.passable ||
+      nt.terrain === 'water' ||
+      nt.terrain === 'rock' ||
+      nt.objectId ||
+      nt.road !== 'none' ||
+      nt.decorKind
     ) {
-      nt.decorKind = rng.chance(0.75) ? 'roadside_marker' : 'meadow_flora';
-      break;
+      continue;
     }
+    let adjRoad = false;
+    for (const [rx, ry] of RING_8) {
+      const rt = b.tile(mx + rx, my + ry, centerSpot.layer);
+      if (rt && (rt.road !== 'none' || rt.bridge)) {
+        adjRoad = true;
+        break;
+      }
+    }
+    if (!adjRoad) continue;
+    nt.decorKind = rng.chance(0.75) ? 'roadside_marker' : 'meadow_flora';
+    break;
   }
 
   return centerSpot;
@@ -1060,6 +1108,70 @@ function stampConnectedCluster(
   return placed;
 }
 
+function dressFocalContext(
+  b: MapBuilder,
+  rng: SeededRng,
+  coord: MapCoord,
+  kind: MapObstacleKind,
+  biome: TerrainType,
+): number {
+  let placed = 0;
+  const maxDecor =
+    kind === 'scenic_pond' ||
+    kind === 'ancient_statue' ||
+    kind === 'ruined_wall' ||
+    kind === 'ruins' ||
+    kind === 'sunken_shrine' ||
+    kind === 'standing_stones' ||
+    kind === 'ancient_oak'
+      ? rng.int(1, 2)
+      : 0;
+  if (maxDecor === 0) return 0;
+
+  const decorPool: readonly MapDecorKind[] =
+    kind === 'scenic_pond'
+      ? biome === 'snow'
+        ? (['snow_scrub', 'snow_drift', 'pebble_cairn'] as const)
+        : biome === 'sand'
+          ? (['sand_scrub', 'pebble_cairn'] as const)
+          : biome === 'lava'
+            ? (['cracked_earth', 'pebble_cairn'] as const)
+            : (['swamp_reeds', 'meadow_flora', 'flowers_bed'] as const)
+      : kind === 'ancient_oak'
+        ? biome === 'snow'
+          ? (['snow_drift', 'pine_sapling', 'pebble_cairn'] as const)
+          : biome === 'lava'
+            ? (['cracked_earth', 'pebble_cairn'] as const)
+            : (['fallen_leaves', 'mushroom_ring', 'meadow_flora'] as const)
+        : biome === 'snow'
+          ? (['snow_drift', 'ancient_stones', 'pebble_cairn'] as const)
+          : biome === 'sand'
+            ? (['ancient_stones', 'pebble_cairn', 'sand_scrub'] as const)
+            : biome === 'lava'
+              ? (['cracked_earth', 'pebble_cairn'] as const)
+              : biome === 'dirt' || biome === 'swamp'
+                ? (['ancient_stones', 'fallen_leaves', 'mushroom_ring', 'pebble_cairn'] as const)
+                : (['ancient_stones', 'fallen_leaves', 'flowers_bed', 'mushroom_ring'] as const);
+
+  const offsets = rng.shuffle([...RING_8]);
+  for (const [dx, dy] of offsets) {
+    if (placed >= maxDecor) break;
+    const nt = b.tile(coord.x + dx, coord.y + dy, coord.layer);
+    if (!nt || !nt.passable || nt.terrain === 'water' || nt.terrain === 'rock') continue;
+    if (nt.objectId || nt.obstacleKind || nt.decorKind || nt.road !== 'none' || nt.bridge) continue;
+    if (
+      b.map.grail.coord.layer === coord.layer &&
+      b.map.grail.coord.x === coord.x + dx &&
+      b.map.grail.coord.y === coord.y + dy
+    ) {
+      continue;
+    }
+    nt.decorKind = rng.pick(decorPool);
+    placed++;
+  }
+  return placed;
+}
+
 /**
  * Frames a starting or neutral town with a HoMM3-style natural amphitheater:
  * a dramatic rear mountain ridge (with waterfall/ice arch), hugging forest groves,
@@ -1167,16 +1279,17 @@ export function frameTownWithScenicBackdrop(
   }
 
   // 3. Foreground/flank storybook focal props inside the starting screen viewport
+  //    (waterfall_cliff is intentionally excluded here so it only attaches to mountain ridges)
   const focalPool: readonly MapObstacleKind[] =
     biome === 'snow'
-      ? (['ice_arch', 'snow_ruins', 'crater', 'standing_stones', 'waterfall_cliff'] as const)
+      ? (['ice_arch', 'snow_ruins', 'crag_arch', 'standing_stones', 'ancient_oak'] as const)
       : biome === 'lava'
-        ? (['ruined_wall', 'bone_cairn', 'crater', 'boulder'] as const)
+        ? (['crag_arch', 'ruined_wall', 'bone_cairn', 'crater', 'ancient_oak'] as const)
         : biome === 'sand'
-          ? (['desert_mesa', 'scenic_pond', 'ruins', 'ancient_statue'] as const)
+          ? (['desert_mesa', 'scenic_pond', 'crag_arch', 'sunken_shrine', 'ruins'] as const)
           : biome === 'dirt' || biome === 'swamp'
-            ? (['ruined_wall', 'scenic_pond', 'ancient_statue', 'bone_cairn', 'fallen_log'] as const)
-            : (['scenic_pond', 'fallen_log', 'ancient_statue', 'ruined_wall', 'waterfall_cliff'] as const);
+            ? (['sunken_shrine', 'scenic_pond', 'ruined_wall', 'ancient_oak', 'ancient_statue', 'bone_cairn'] as const)
+            : (['ancient_oak', 'scenic_pond', 'sunken_shrine', 'fallen_log', 'ancient_statue', 'ruined_wall'] as const);
 
   const focalTarget = dClamped <= 0.65 ? 2 : dClamped >= 1.25 ? 4 : 3;
   const focalPlaced: MapCoord[] = [];
@@ -1214,8 +1327,10 @@ export function frameTownWithScenicBackdrop(
     t.passable = false;
     t.obstacleKind = prop;
     t.decorKind = undefined;
-    focalPlaced.push({ x: cand.x, y: cand.y, layer });
+    const coord: MapCoord = { x: cand.x, y: cand.y, layer };
+    focalPlaced.push(coord);
     added++;
+    added += dressFocalContext(b, rng, coord, prop, biome);
   }
 
   // 4. Clustered passable ground flora ring around castle walls, obstacles & roads (radius 1.2..6.6)
@@ -1249,7 +1364,9 @@ export function frameTownWithScenicBackdrop(
             nt.obstacleKind === 'ruined_wall' ||
             nt.obstacleKind === 'snow_ruins' ||
             nt.obstacleKind === 'ancient_statue' ||
-            nt.obstacleKind === 'standing_stones'
+            nt.obstacleKind === 'standing_stones' ||
+            nt.obstacleKind === 'sunken_shrine' ||
+            nt.obstacleKind === 'crag_arch'
           ) {
             nearRuinOrTown = true;
           }
@@ -1340,7 +1457,7 @@ export function sculptStorybookScenery(
 
       if (biome === 'snow') {
         if (roll === 0 || roll === 1) {
-          // Glacial sanctuary: snow pines + ice_arch or snow_ruins
+          // Glacial sanctuary: snow pines + ice_arch, snow_ruins, or ancient_oak
           const gCands = [
             { x: jx, y: jy, score: 2 },
             { x: jx + 1, y: jy, score: 1.8 },
@@ -1354,14 +1471,16 @@ export function sculptStorybookScenery(
           const spot = b.findFreeLandTile({ x: jx, y: jy + 1, layer: 0 }, 2, { avoidRoads: true });
           if (spot && isTownFrameTileOpen(b, spot.x, spot.y, 0, false)) {
             const st = grid[spot.y][spot.x];
+            const prop: MapObstacleKind = rng.pick(['ice_arch', 'snow_ruins', 'ancient_oak'] as const);
             st.passable = false;
-            st.obstacleKind = rng.chance(0.52) ? 'ice_arch' : 'snow_ruins';
+            st.obstacleKind = prop;
             st.decorKind = undefined;
             obstacleSurface++;
             added++;
+            added += dressFocalContext(b, rng, spot, prop, biome);
           }
         } else if (roll === 2) {
-          // Alpine ridge + waterfall cliff
+          // Alpine ridge + waterfall cliff (strictly attached to mountain neighbor)
           const mCands = [
             { x: jx, y: jy, score: 2 },
             { x: jx - 1, y: jy, score: 1.8 },
@@ -1378,11 +1497,13 @@ export function sculptStorybookScenery(
           added += placed.length;
         } else if (roll === 3) {
           // Frozen glacial relic + pine flank
+          const prop: MapObstacleKind = rng.pick(['ice_arch', 'snow_ruins', 'crag_arch'] as const);
           center.passable = false;
-          center.obstacleKind = rng.chance(0.55) ? 'ice_arch' : 'snow_ruins';
+          center.obstacleKind = prop;
           center.decorKind = undefined;
           obstacleSurface++;
           added++;
+          added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, prop, biome);
           const gCands = [
             { x: jx - 1, y: jy - 1, score: 2 },
             { x: jx, y: jy - 1, score: 1.9 },
@@ -1393,11 +1514,13 @@ export function sculptStorybookScenery(
           added += placed.length;
         } else {
           // Ancient frost crystals / ruins
+          const prop: MapObstacleKind = rng.pick(['snow_ruins', 'crater', 'sunken_shrine'] as const);
           center.passable = false;
-          center.obstacleKind = rng.chance(0.5) ? 'snow_ruins' : 'crater';
+          center.obstacleKind = prop;
           center.decorKind = undefined;
           obstacleSurface++;
           added++;
+          added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, prop, biome);
         }
       } else if (biome === 'lava' || opts?.isCaldera) {
         if (roll <= 1) {
@@ -1410,21 +1533,37 @@ export function sculptStorybookScenery(
           obstacleSurface += placed.length;
           added += placed.length;
         } else {
+          const prop: MapObstacleKind = rng.pick([
+            'ruined_wall',
+            'bone_cairn',
+            'crater',
+            'boulder',
+            'crag_arch',
+            'ancient_oak',
+          ] as const);
           center.passable = false;
-          center.obstacleKind = rng.pick(['ruined_wall', 'bone_cairn', 'crater', 'boulder'] as const);
+          center.obstacleKind = prop;
           center.decorKind = undefined;
           obstacleSurface++;
           added++;
+          added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, prop, biome);
         }
       } else if (biome === 'sand') {
+        const prop: MapObstacleKind =
+          roll <= 1
+            ? 'desert_mesa'
+            : roll === 2
+              ? 'scenic_pond'
+              : rng.pick(['ruins', 'crag_arch', 'sunken_shrine'] as const);
         center.passable = false;
-        center.obstacleKind = roll <= 1 ? 'desert_mesa' : roll === 2 ? 'scenic_pond' : 'ruins';
+        center.obstacleKind = prop;
         center.decorKind = undefined;
         obstacleSurface++;
         added++;
+        added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, prop, biome);
       } else {
         if (roll === 0) {
-          // Forested glade + fallen log
+          // Forested glade + fallen log or ancient oak
           const gCands = [
             { x: jx, y: jy, score: 2 },
             { x: jx - 1, y: jy, score: 1.9 },
@@ -1435,16 +1574,18 @@ export function sculptStorybookScenery(
           const placed = stampConnectedCluster(b, gCands, 0, 'forest', dClamped >= 1.2 ? 4 : 3, biome);
           obstacleSurface += placed.length;
           added += placed.length;
-          const logSpot = b.findFreeLandTile({ x: jx, y: jy + 1, layer: 0 }, 2, { avoidRoads: true });
-          if (logSpot && isTownFrameTileOpen(b, logSpot.x, logSpot.y, 0, false)) {
-            grid[logSpot.y][logSpot.x].passable = false;
-            grid[logSpot.y][logSpot.x].obstacleKind = 'fallen_log';
-            grid[logSpot.y][logSpot.x].decorKind = undefined;
+          const propSpot = b.findFreeLandTile({ x: jx, y: jy + 1, layer: 0 }, 2, { avoidRoads: true });
+          if (propSpot && isTownFrameTileOpen(b, propSpot.x, propSpot.y, 0, false)) {
+            const prop: MapObstacleKind = rng.chance(0.5) ? 'ancient_oak' : 'fallen_log';
+            grid[propSpot.y][propSpot.x].passable = false;
+            grid[propSpot.y][propSpot.x].obstacleKind = prop;
+            grid[propSpot.y][propSpot.x].decorKind = undefined;
             obstacleSurface++;
             added++;
+            added += dressFocalContext(b, rng, propSpot, prop, biome);
           }
         } else if (roll === 1 && !opts?.isMarsh && !opts?.isArchipelago) {
-          // Waterfall cliff & mountain crag
+          // Waterfall cliff & mountain crag (strictly attached to mountain neighbor)
           const mCands = [
             { x: jx, y: jy, score: 2 },
             { x: jx + 1, y: jy, score: 1.8 },
@@ -1460,12 +1601,13 @@ export function sculptStorybookScenery(
           obstacleSurface += placed.length;
           added += placed.length;
         } else if (roll === 2) {
-          // Scenic woodland pond + flanking trees
+          // Scenic woodland pond + flanking trees + shore flora
           center.passable = false;
           center.obstacleKind = 'scenic_pond';
           center.decorKind = undefined;
           obstacleSurface++;
           added++;
+          added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, 'scenic_pond', biome);
           const gCands = [
             { x: jx - 1, y: jy - 1, score: 2 },
             { x: jx, y: jy - 1, score: 1.8 },
@@ -1475,12 +1617,22 @@ export function sculptStorybookScenery(
           obstacleSurface += placed.length;
           added += placed.length;
         } else {
-          // Forgotten kingdom ruins / statue
+          // Forgotten kingdom ruins / shrine / statue / crag arch
+          const prop: MapObstacleKind = rng.pick([
+            'ruined_wall',
+            'ancient_statue',
+            'ruins',
+            'fallen_log',
+            'sunken_shrine',
+            'crag_arch',
+            'ancient_oak',
+          ] as const);
           center.passable = false;
-          center.obstacleKind = rng.pick(['ruined_wall', 'ancient_statue', 'ruins', 'fallen_log'] as const);
+          center.obstacleKind = prop;
           center.decorKind = undefined;
           obstacleSurface++;
           added++;
+          added += dressFocalContext(b, rng, { x: jx, y: jy, layer: 0 }, prop, biome);
         }
       }
     }
@@ -1503,6 +1655,16 @@ export function decorateBiomeMicroFlora(
   const grid = map.layers[0];
   const clusterNoise = new ValueNoise2D(rng.fork(909));
   let placed = 0;
+
+  const hasSameDecorWithin = (x: number, y: number, kind: MapDecorKind, radius: number): boolean => {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        if (grid[y + dy]?.[x + dx]?.decorKind === kind) return true;
+      }
+    }
+    return false;
+  };
 
   for (let y = 1; y < height - 1; y++) {
     const row = grid[y];
@@ -1529,13 +1691,20 @@ export function decorateBiomeMicroFlora(
       for (const [dx, dy] of RING_8) {
         const nt = grid[y + dy]?.[x + dx];
         if (!nt) continue;
-        if (nt.obstacleKind === 'forest' || nt.obstacleKind === 'fallen_log') nearForest = true;
+        if (
+          nt.obstacleKind === 'forest' ||
+          nt.obstacleKind === 'fallen_log' ||
+          nt.obstacleKind === 'ancient_oak'
+        ) {
+          nearForest = true;
+        }
         if (
           nt.obstacleKind === 'mountain' ||
           nt.obstacleKind === 'waterfall_cliff' ||
           nt.obstacleKind === 'ice_arch' ||
           nt.obstacleKind === 'snow_ruins' ||
-          nt.obstacleKind === 'ruined_wall'
+          nt.obstacleKind === 'ruined_wall' ||
+          nt.obstacleKind === 'crag_arch'
         ) {
           nearMountain = true;
         }
@@ -1544,7 +1713,9 @@ export function decorateBiomeMicroFlora(
           nt.obstacleKind === 'ruined_wall' ||
           nt.obstacleKind === 'snow_ruins' ||
           nt.obstacleKind === 'ancient_statue' ||
-          nt.obstacleKind === 'standing_stones'
+          nt.obstacleKind === 'standing_stones' ||
+          nt.obstacleKind === 'sunken_shrine' ||
+          nt.obstacleKind === 'crag_arch'
         ) {
           nearRuinOrTown = true;
         }
@@ -1571,10 +1742,18 @@ export function decorateBiomeMicroFlora(
       if (tile.terrain === 'swamp' || tile.terrain === 'snow') chance += 0.08;
       if (!rng.chance(Math.min(0.62, chance))) continue;
 
-      const kind =
+      let kind =
         nearWater && tile.terrain !== 'lava' && tile.terrain !== 'snow' && rng.chance(0.45)
           ? 'swamp_reeds'
           : pickDecorKindForTerrain(tile.terrain, rng, nearRoad, nearRuinOrTown);
+      if (
+        kind &&
+        (kind === 'roadside_marker' || kind === 'battle_relic') &&
+        hasSameDecorWithin(x, y, kind, 2)
+      ) {
+        kind = pickDecorKindForTerrain(tile.terrain, rng, false, nearRuinOrTown);
+        if (kind === 'roadside_marker' || kind === 'battle_relic') kind = null;
+      }
       if (kind) {
         tile.decorKind = kind;
         placed++;
@@ -1582,7 +1761,7 @@ export function decorateBiomeMicroFlora(
     }
   }
 
-  // Subtle passable crystal outcrops & carved flagstones inside underground caverns
+  // Subtle passable crystal outcrops, pebble cairns & mushroom rings inside underground caverns
   if (map.hasUnderground) {
     const undGrid = map.layers[1];
     for (let y = 2; y < height - 2; y++) {
@@ -1592,7 +1771,7 @@ export function decorateBiomeMicroFlora(
         if (!tile.passable || tile.terrain === 'rock' || tile.terrain === 'water') continue;
         if (tile.objectId || tile.obstacleKind || tile.decorKind || tile.road !== 'none') continue;
         if (!rng.chance(clamp(density * 0.55, 0.1, 0.24))) continue;
-        tile.decorKind = pickDecorKindForTerrain('subterranean', rng, false) ?? 'crystal_outcrop';
+        tile.decorKind = pickDecorKindForTerrain('subterranean', rng, false, false) ?? 'crystal_outcrop';
         placed++;
       }
     }

@@ -23,7 +23,7 @@ import {
 } from './FantasyIcons';
 import {
   DIFFICULTY_CONFIGS,
-  FACTION_META,
+  getFactionMeta,
   MAP_SIZE_CONFIGS,
   MINE_DAILY_YIELD,
   PLAYER_COLOR_HEX,
@@ -863,7 +863,7 @@ export const LevelUpModal: React.FC<LevelUpModalProps> = ({
               src={assets?.getHeroPortraitUrl?.(hero.templateId, hero.faction)}
               alt={hero.name}
               size={58}
-              accent={FACTION_META[hero.faction].accentHex}
+              accent={getFactionMeta(hero.faction).accentHex}
               rounded={10}
             />
             <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
@@ -1427,7 +1427,7 @@ export const KingdomOverviewModal: React.FC<KingdomOverviewModalProps> = ({
                       src={assets?.getHeroPortraitUrl?.(h.templateId, h.faction)}
                       alt={h.name}
                       size={32}
-                      accent={FACTION_META[h.faction].accentHex}
+                      accent={getFactionMeta(h.faction).accentHex}
                     />
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600, color: 'var(--text-parchment)' }}>
@@ -1515,7 +1515,7 @@ export const HotseatHandoffModal: React.FC<HotseatHandoffModalProps> = ({
               </div>
             )}
             <div style={{ fontSize: '0.82rem', color: colorHex.light, marginTop: 4 }}>
-              {colorHex.label} Banner · {FACTION_META[player.faction].name}
+              {colorHex.label} Banner · {getFactionMeta(player.faction).name}
               {showTeamBadge ? ` · Team ${player.team + 1}` : ''}
             </div>
           </div>
@@ -1594,7 +1594,7 @@ export const VictoryDefeatModal: React.FC<VictoryDefeatModalProps> = ({
               {isHumanVictory ? 'VICTORY!' : 'DEFEAT'}
             </h2>
             <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-              <strong>{victory.winnerName}</strong> ({FACTION_META[victory.winnerFaction].name})
+              <strong>{victory.winnerName}</strong> ({getFactionMeta(victory.winnerFaction).name})
               claims the realm in {victory.totalDays} days.
             </div>
           </div>
@@ -1729,7 +1729,7 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
           if (!hero) return null;
           const effective = getHeroEffectiveStats(hero, artifactsById);
           const dmgRange = computeHeroArmyDamageRange(hero.army, creaturesById);
-          const accent = FACTION_META[hero.faction].accentHex;
+          const accent = getFactionMeta(hero.faction).accentHex;
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
@@ -1751,7 +1751,7 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
                     </span>
                   </div>
                   <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)' }}>
-                    {humanizeId(hero.heroClass)}
+                    {hero.heroClassLabel ?? humanizeId(hero.heroClass)}
                     {data.owner && (
                       <>
                         {' · '}
@@ -1867,7 +1867,7 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
                 </strong>
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                {FACTION_META[town.faction].name} Town · Owner:{' '}
+                {getFactionMeta(town.faction).name} Town · Owner:{' '}
                 <strong style={{ color: data.owner ? PLAYER_COLOR_HEX[data.owner.color].light : '#cbd5e1' }}>
                   {data.owner?.name ?? 'Neutral'}
                 </strong>
@@ -2084,7 +2084,11 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
             </span>
           </div>
           <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-            {data.tile.passable ? 'Passable terrain' : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
+            {data.tile.passable
+              ? data.tile.decorKind
+                ? `Passable · ${humanizeId(data.tile.decorKind)}`
+                : 'Passable terrain'
+              : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
             {data.tile.bridge
               ? ` · ${data.tile.bridge.startsWith('stone') ? 'Stone Bridge' : 'Wooden Bridge'}`
               : data.tile.road !== 'none'
@@ -2277,7 +2281,7 @@ export const TownPortalModal: React.FC<TownPortalModalProps> = ({
               <div style={{ flex: 1 }}>
                 <strong style={{ color: 'var(--text-parchment)' }}>{town.name}</strong>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                  {FACTION_META[town.faction].name} · ({town.coord.x}, {town.coord.y})
+                  {getFactionMeta(town.faction).name} · ({town.coord.x}, {town.coord.y})
                 </div>
               </div>
             </button>

@@ -26,7 +26,8 @@ import {
   IconStar,
 } from './FantasyIcons';
 import {
-  FACTION_META,
+  getFactionMeta,
+  isCoreFaction,
   MAX_ARMY_SLOTS,
   PLAYER_COLOR_HEX,
   RESOURCE_META,
@@ -275,9 +276,14 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
   const colorInfo = PLAYER_COLOR_HEX[currentPlayer.color];
   const mapCenterLeft = railOpen ? 'calc((100vw - var(--hud-rail-width, 292px)) / 2)' : '50%';
   const allTasksComplete = checklist.length === 0;
+  const seatMeta = getFactionMeta(effectiveSeatFaction);
 
   return (
-    <div className="hud-adventure-root" data-faction={effectiveSeatFaction}>
+    <div
+      className="hud-adventure-root"
+      data-faction={isCoreFaction(effectiveSeatFaction) ? effectiveSeatFaction : (seatMeta.visualTemplate ?? 'castle')}
+      style={!isCoreFaction(effectiveSeatFaction) ? ({ '--faction-accent': seatMeta.accentHex, '--faction-accent-bright': seatMeta.secondaryHex } as React.CSSProperties) : undefined}
+    >
       {/* Flush Top Resource & Calendar Bar */}
       <header className="hud-top-bar" onPointerEnter={onHudPointerEnter}>
         <div className="hud-resource-strip">
@@ -358,7 +364,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
               <div>
                 <strong style={{ color: colorInfo.light }}>{currentPlayer.name}</strong>
                 <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
-                  {FACTION_META[currentPlayer.faction].name} ({FACTION_META[currentPlayer.faction].subtitle}) ·{' '}
+                  {getFactionMeta(currentPlayer.faction).name} ({getFactionMeta(currentPlayer.faction).subtitle}) ·{' '}
                   {playerTowns.length} Towns · {playerHeroes.length} Heroes
                 </div>
               </div>
@@ -857,7 +863,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                       )}
                       alt={activeHero.name}
                       size={44}
-                      accent={FACTION_META[activeHero.faction].accentHex}
+                      accent={getFactionMeta(activeHero.faction).accentHex}
                       rounded={6}
                     />
                     <div style={{ minWidth: 0, flex: 1 }}>
@@ -877,7 +883,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                         <span
                           style={{
                             fontSize: '0.64rem',
-                            color: FACTION_META[activeHero.faction].accentHex,
+                            color: getFactionMeta(activeHero.faction).accentHex,
                             fontWeight: 700,
                             flexShrink: 0,
                           }}
@@ -894,7 +900,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {humanizeId(activeHero.heroClass)}
+                        {activeHero.heroClassLabel ?? humanizeId(activeHero.heroClass)}
                         {activeHero.garrisonedTownId ? ' · Garrisoned' : ''}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
@@ -1435,7 +1441,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                                 )}
                                 alt={hero.name}
                                 size={32}
-                                accent={FACTION_META[hero.faction].accentHex}
+                                accent={getFactionMeta(hero.faction).accentHex}
                               />
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <div
@@ -1560,17 +1566,17 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <strong
                                   className="font-display"
-                                  style={{ color: FACTION_META[town.faction].accentHex }}
+                                  style={{ color: getFactionMeta(town.faction).accentHex }}
                                 >
-                                  {town.name} ({FACTION_META[town.faction].name})
+                                  {town.name} ({getFactionMeta(town.faction).name})
                                 </strong>
                                 <div style={{ fontSize: '0.71rem', color: 'var(--text-parchment)' }}>
                                   {getTownTierSummary(town).label}
                                 </div>
                                 {town.hasGrail && (
                                   <div style={{ fontSize: '0.68rem', color: '#fde68a' }}>
-                                    ★ {FACTION_META[town.faction].grailBuildingName}:{' '}
-                                    {FACTION_META[town.faction].grailBonusDescription}
+                                    ★ {getFactionMeta(town.faction).grailBuildingName}:{' '}
+                                    {getFactionMeta(town.faction).grailBonusDescription}
                                   </div>
                                 )}
                                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
@@ -1611,7 +1617,7 @@ export const AdventureHud: React.FC<AdventureHudProps> = ({
                                     color: 'var(--text-secondary)',
                                   }}
                                 >
-                                  <span>{FACTION_META[town.faction].name}</span>
+                                  <span>{getFactionMeta(town.faction).name}</span>
                                   {town.hasGrail && (
                                     <span style={{ color: 'var(--gold-bright)' }}>★ Grail</span>
                                   )}

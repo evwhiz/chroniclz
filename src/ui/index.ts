@@ -134,3 +134,8 @@ export {
   type UnitEffectiveStats,
   type TurnChecklistItem,
 } from './hudLogic';
+export {
+  FactionBuilderModal,
+  type FactionBuilderModalProps,
+} from './FactionBuilderModal';
+

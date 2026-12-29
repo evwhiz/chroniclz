@@ -6,12 +6,9 @@ import {
   ALL_SECONDARY_SKILL_IDS,
   ARTIFACT_SLOTS,
   ARTIFACT_SLOT_TO_TYPE,
-  DIAGONAL_MOVEMENT_MULTIPLIER,
   MAX_SECONDARY_SKILLS,
-  ROAD_MOVEMENT_MULTIPLIER,
   SHIPYARD_BOAT_COST,
   SPELL_SCHOOL_META,
-  TERRAIN_MOVEMENT_COST,
   getXpForLevel,
 } from '../core';
 import type {
@@ -40,8 +37,10 @@ import {
   updateFogOfWar,
 } from '../map';
 import {
+  canTakeMoveStepThisTurn,
   getGuardingMonsterAt,
   getMonsterGuardZone,
+  getTileMoveCost,
 } from '../map/pathfinding';
 import {
   addArmyToSlots,
@@ -184,29 +183,10 @@ export function calculateStepCost(
   to: MapCoord,
   canFly?: boolean,
 ): number {
-  const tile = state.map.layers[to.layer]?.[to.y]?.[to.x];
-  if (!tile) return Number.POSITIVE_INFINITY;
-
-  const isDiag = Math.abs(to.x - from.x) === 1 && Math.abs(to.y - from.y) === 1;
-  const diagMult = isDiag ? DIAGONAL_MOVEMENT_MULTIPLIER : 1.0;
-
-  if (canFly || tile.terrain === 'water') {
-    return Math.round(100 * diagMult);
-  }
-
-  let base = TERRAIN_MOVEMENT_COST[tile.terrain] ?? 100;
-  // Road overrides terrain penalty
-  if (tile.road !== 'none') {
-    base = Math.round(100 * ROAD_MOVEMENT_MULTIPLIER[tile.road]);
-  } else if (base > 100) {
-    // Pathfinding skill mitigates rough terrain penalty
-    const pf = getHeroSkillLevel(hero, 'pathfinding');
-    if (pf === 'expert') base = 100;
-    else if (pf === 'advanced') base = Math.max(100, base - 50);
-    else if (pf === 'basic') base = Math.max(100, base - 25);
-  }
-
-  return Math.max(50, Math.round(base * diagMult));
+  return getTileMoveCost(state.map, from, to, hero, {
+    allowFly: canFly,
+    allowWaterWalk: hasDailyAdventureBuff(state, hero.id, 'water_walk'),
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -254,7 +234,7 @@ export function stepHero(
   // Intermediate flight step: soar straight over water, obstacles, border guards, monsters, and objects
   if (flyingOver) {
     const cost = calculateStepCost(state, hero, hero.coord, nextCoord, true);
-    if (hero.movement < cost && hero.movement < 50) {
+    if (!canTakeMoveStepThisTurn(hero.movement, cost)) {
       return { ok: false, message: 'Not enough movement points.', stepsMoved: 0, sfx: 'error' };
     }
     leaveCurrentTown(state, hero);
@@ -362,9 +342,34 @@ export function stepHero(
     return { ok: false, message: 'Tile is impassable.', stepsMoved: 0, sfx: 'error' };
   }
 
+  // Match pathfinding diagonal river/isthmus guard (land diagonal between mountains/trees is allowed!)
+  if (
+    !canFly &&
+    nextCoord.layer === hero.coord.layer &&
+    Math.abs(nextCoord.x - hero.coord.x) === 1 &&
+    Math.abs(nextCoord.y - hero.coord.y) === 1
+  ) {
+    const layerTiles = state.map.layers[hero.coord.layer];
+    const adj1 = layerTiles?.[hero.coord.y]?.[nextCoord.x];
+    const adj2 = layerTiles?.[nextCoord.y]?.[hero.coord.x];
+    if (adj1 && adj2) {
+      const w1 = adj1.terrain === 'water' && !adj1.bridge;
+      const w2 = adj2.terrain === 'water' && !adj2.bridge;
+      if (!hero.inBoat && !canWaterWalk && !targetIsWater) {
+        if (w1 && w2) {
+          return { ok: false, message: 'Cannot leap diagonally across water.', stepsMoved: 0, sfx: 'error' };
+        }
+      } else if (hero.inBoat && targetIsWater) {
+        if (!w1 && !w2) {
+          return { ok: false, message: 'Cannot sail diagonally across land.', stepsMoved: 0, sfx: 'error' };
+        }
+      }
+    }
+  }
+
   // Movement cost check (allow final step onto adjacent tile if hero has at least 50 MP)
   const cost = calculateStepCost(state, hero, hero.coord, nextCoord, canFly);
-  if (hero.movement < cost && hero.movement < 50) {
+  if (!canTakeMoveStepThisTurn(hero.movement, cost)) {
     return { ok: false, message: 'Not enough movement points.', stepsMoved: 0, sfx: 'error' };
   }
 
@@ -577,6 +582,12 @@ export function moveHeroAlongPath(
     }
 
     route.shift();
+    // If stepping onto a subterranean gate / monolith / whirlpool teleported the
+    // hero onto the next planned coordinate, consume it cleanly without
+    // re-stepping onto the exit portal or double-charging movement points.
+    while (route.length > 0 && coordsEqual(route[0], hero.coord)) {
+      route.shift();
+    }
     totalSteps += stepRes.stepsMoved;
     lastResult = {
       ...stepRes,

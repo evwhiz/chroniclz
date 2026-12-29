@@ -13,15 +13,10 @@
 
 import {
   BASE_BOAT_MOVEMENT,
-  CASTLE_CREATURE_IDS,
   DIAGONAL_MOVEMENT_MULTIPLIER,
-  FACTION_META,
-  INFERNO_CREATURE_IDS,
-  NECROPOLIS_CREATURE_IDS,
-  RAMPART_CREATURE_IDS,
   ROAD_MOVEMENT_MULTIPLIER,
   TERRAIN_MOVEMENT_COST,
-  TOWER_CREATURE_IDS,
+  getFactionMeta,
 } from '../core';
 import type {
   AdventureMap,
@@ -37,7 +32,7 @@ import type {
   SkillLevel,
   TownState,
 } from '../core';
-import { ARTIFACTS } from '../data';
+import { ARTIFACTS, CREATURES } from '../data';
 
 export type PathStepAction = 'walk' | 'sail' | 'embark' | 'disembark' | 'teleport';
 
@@ -101,12 +96,6 @@ const DIRS: readonly { dx: number; dy: number; diag: boolean }[] = [
   { dx: -1, dy: -1, diag: true },
 ];
 
-const CASTLE_CREATURE_SET = new Set<string>(CASTLE_CREATURE_IDS);
-const NECRO_CREATURE_SET = new Set<string>(NECROPOLIS_CREATURE_IDS);
-const RAMPART_CREATURE_SET = new Set<string>(RAMPART_CREATURE_IDS);
-const TOWER_CREATURE_SET = new Set<string>(TOWER_CREATURE_IDS);
-const INFERNO_CREATURE_SET = new Set<string>(INFERNO_CREATURE_IDS);
-
 function getSkillLevel(
   hero: HeroState,
   skillId: 'pathfinding' | 'navigation',
@@ -117,19 +106,15 @@ function getSkillLevel(
 
 /**
  * Determine if the hero's entire living army shares a single faction native
- * terrain (e.g. Castle/Rampart on grass, Necropolis on dirt, Tower on snow, Inferno on lava).
+ * terrain (works for both core and registered custom factions).
  */
 function getHeroNativeFaction(hero: HeroState): FactionId | null {
   let faction: FactionId | null = null;
   for (const slot of hero.army) {
     if (!slot || slot.count <= 0) continue;
-    let slotFaction: FactionId | null = null;
-    if (CASTLE_CREATURE_SET.has(slot.creatureId)) slotFaction = 'castle';
-    else if (NECRO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'necropolis';
-    else if (RAMPART_CREATURE_SET.has(slot.creatureId)) slotFaction = 'rampart';
-    else if (TOWER_CREATURE_SET.has(slot.creatureId)) slotFaction = 'tower';
-    else if (INFERNO_CREATURE_SET.has(slot.creatureId)) slotFaction = 'inferno';
-    else return null; // Neutral units negate native terrain bonus
+    const def = CREATURES[slot.creatureId];
+    if (!def || def.faction === 'neutral') return null; // Neutral units negate native terrain bonus
+    const slotFaction = def.faction;
 
     if (faction === null) faction = slotFaction;
     else if (faction !== slotFaction) return null;
@@ -241,7 +226,7 @@ export function getTileMoveCost(
 
   // Native terrain eliminates terrain penalty.
   const nativeFaction = getHeroNativeFaction(hero);
-  if (nativeFaction && FACTION_META[nativeFaction].nativeTerrain === toTile.terrain) {
+  if (nativeFaction && getFactionMeta(nativeFaction).nativeTerrain === toTile.terrain) {
     terrainCost = 100;
   } else if (terrainCost > 100) {
     const pf = getSkillLevel(hero, 'pathfinding');
@@ -968,11 +953,20 @@ function findPathInternal(
       if (!nextTile.passable && !allowFly) continue;
       if (nextTile.terrain === 'rock' && !allowFly) continue;
 
-      // Prevent squeezing diagonally between two solid impassable walls.
+      // Classic HoMM III: 8-way land movement allows diagonal travel between
+      // adjacent mountains, forests, or cliffs (e.g., stepping diagonally into a
+      // Gold Mine). Only prevent hopping diagonally across a river without a
+      // boat/bridge or sailing diagonally across a solid land isthmus.
       if (dir.diag && !allowFly) {
         const adj1 = layerTiles[cy][nx];
         const adj2 = layerTiles[ny][cx];
-        if (!adj1.passable && !adj2.passable) continue;
+        const w1 = adj1.terrain === 'water' && !adj1.bridge;
+        const w2 = adj2.terrain === 'water' && !adj2.bridge;
+        if (!cInBoat && !allowWaterWalk && nextTile.terrain !== 'water') {
+          if (w1 && w2) continue;
+        } else if (cInBoat && nextTile.terrain === 'water') {
+          if (!w1 && !w2) continue;
+        }
       }
 
       const isGoalTile = nx === goal.x && ny === goal.y && cLayer === goal.layer;
@@ -1138,8 +1132,8 @@ function findPathInternal(
       curRem = 0;
       curInBoat = action === 'embark';
     } else {
-      if (curRem >= actualCost) {
-        curRem -= actualCost;
+      if (canTakeMoveStepThisTurn(curRem, actualCost)) {
+        curRem = Math.max(0, curRem - actualCost);
       } else {
         curTurn += 1;
         const nextTurnMax = curInBoat ? seaMaxMove : landMaxMove;
@@ -1210,4 +1204,120 @@ function findPathInternal(
     guardedByObjectId,
     triggersCombat,
   };
+}
+
+/**
+ * Shared last-step allowance matching classic HoMM III: a hero may take one
+ * final adjacent step on the current turn if they can afford it OR have at
+ * least 50 movement points remaining (draining remaining MP to 0).
+ */
+export function canTakeMoveStepThisTurn(
+  remainingMp: number,
+  stepCost: number,
+): boolean {
+  if (!Number.isFinite(stepCost)) return false;
+  return remainingMp >= stepCost || remainingMp >= 50;
+}
+
+/**
+ * Annotates an arbitrary `HeroState.plannedPath` with exact `turn1EndIndex`
+ * and multi-day `dayBadges` (indices aligned with a normalized path starting at
+ * `hero.coord`), using the same cost, skill, native-terrain, boat, portal, and
+ * last-step rules as `findPath` and `stepHero`.
+ */
+export function annotatePlannedPath(
+  mapOrState: AdventureMap | GameState,
+  hero: HeroState,
+  plannedPath: MapCoord[],
+  context?: PathfindingContext,
+): { turn1EndIndex: number; dayBadges: Record<number, number> } {
+  if (plannedPath.length === 0) {
+    return { turn1EndIndex: 0, dayBadges: {} };
+  }
+  const map = isGameState(mapOrState) ? mapOrState.map : mapOrState;
+  const towns = context?.towns ?? (isGameState(mapOrState) ? mapOrState.towns : undefined);
+  const start: MapCoord = context?.start ?? hero.coord;
+
+  const fullPath: MapCoord[] =
+    plannedPath[0].x !== start.x ||
+    plannedPath[0].y !== start.y ||
+    plannedPath[0].layer !== start.layer
+      ? [start, ...plannedPath]
+      : plannedPath;
+
+  if (fullPath.length < 2) {
+    return { turn1EndIndex: 0, dayBadges: {} };
+  }
+
+  const allowFly = heroCanFly(hero, context?.allowFly);
+  const allowWaterWalk =
+    context?.allowWaterWalk !== undefined
+      ? context.allowWaterWalk
+      : Boolean(hero.temporaryBonuses?.waterWalkActiveToday);
+  const moveOpts: MoveCostOptions = { allowFly, allowWaterWalk };
+  const landMaxMove = Math.max(100, context?.maxMovement ?? hero.maxMovement);
+  const seaMaxMove = Math.max(100, getHeroSeaMaxMovement(hero, map, towns));
+
+  let curRem = context?.currentMovement ?? hero.movement;
+  let curInBoat = hero.inBoat;
+  let curDay = 1;
+  let turn1EndIndex = 0;
+  const dayBadges: Record<number, number> = {};
+
+  for (let i = 1; i < fullPath.length; i++) {
+    const prev = fullPath[i - 1];
+    const next = fullPath[i];
+    const prevTile = map.layers[prev.layer]?.[prev.y]?.[prev.x];
+    const nextTile = map.layers[next.layer]?.[next.y]?.[next.x];
+
+    if (prev.layer !== next.layer || Math.abs(next.x - prev.x) > 1 || Math.abs(next.y - prev.y) > 1) {
+      // Portal / subterranean gate teleport step
+      if (curDay === 1) turn1EndIndex = i;
+      continue;
+    }
+
+    const turnMax = curInBoat ? seaMaxMove : landMaxMove;
+    const isEmbark =
+      !curInBoat &&
+      !allowFly &&
+      !allowWaterWalk &&
+      nextTile?.terrain === 'water';
+    const isDisembark =
+      curInBoat &&
+      nextTile !== undefined &&
+      nextTile.terrain !== 'water';
+
+    if (isEmbark || isDisembark) {
+      if (curRem <= 0) {
+        curDay += 1;
+        curRem = turnMax;
+        dayBadges[i] = curDay;
+      }
+      curRem = 0;
+      curInBoat = isEmbark;
+      if (curDay === 1) turn1EndIndex = i;
+      continue;
+    }
+
+    let stepCost = getTileMoveCost(map, prev, next, hero, moveOpts);
+    if (!Number.isFinite(stepCost)) {
+      const isDiag = prev.x !== next.x && prev.y !== next.y;
+      stepCost = prevTile && nextTile ? (isDiag ? DIAG_BASE_COST : ORTHO_BASE_COST) : ORTHO_BASE_COST;
+    }
+
+    if (canTakeMoveStepThisTurn(curRem, stepCost)) {
+      curRem = Math.max(0, curRem - stepCost);
+    } else {
+      curDay += 1;
+      const nextTurnMax = curInBoat ? seaMaxMove : landMaxMove;
+      curRem = Math.max(0, nextTurnMax - stepCost);
+      dayBadges[i] = curDay;
+    }
+
+    if (curDay === 1) {
+      turn1EndIndex = i;
+    }
+  }
+
+  return { turn1EndIndex, dayBadges };
 }

@@ -19,6 +19,9 @@ import {
   Texture,
 } from 'pixi.js';
 import type { BuildingId, FactionId, TownState } from '../core/types';
+import { getFactionMeta, isCoreFaction } from '../core/constants';
+import { getFactionBuildings } from '../data/buildings';
+import { loadCustomArtTexture } from './customArtRenderer';
 import {
   SpriteFactory,
   loadIllustratedTexture,
@@ -1084,21 +1087,50 @@ const INFERNO_LAYOUT: BuildingSlotLayout[] = [
 ];
 
 function getFactionLayout(faction: FactionId): BuildingSlotLayout[] {
-  switch (faction) {
-    case 'necropolis':
-      return NECROPOLIS_LAYOUT;
-    case 'rampart':
-      return RAMPART_LAYOUT;
-    case 'tower':
-      return TOWER_LAYOUT;
-    case 'inferno':
-      return INFERNO_LAYOUT;
-    default:
-      return CASTLE_LAYOUT;
-  }
+  const eff = isCoreFaction(faction) ? faction : getFactionMeta(faction).visualTemplate ?? 'castle';
+  const base =
+    eff === 'necropolis'
+      ? NECROPOLIS_LAYOUT
+      : eff === 'rampart'
+        ? RAMPART_LAYOUT
+        : eff === 'tower'
+          ? TOWER_LAYOUT
+          : eff === 'inferno'
+            ? INFERNO_LAYOUT
+            : CASTLE_LAYOUT;
+  if (isCoreFaction(faction)) return base;
+
+  const customBuildings = getFactionBuildings(faction);
+  const byId = new Map(customBuildings.map((b) => [b.id, b]));
+  const specials = customBuildings.filter((b) => b.category === 'special');
+  let specialIdx = 0;
+
+  return base.map((slot) => {
+    const first = slot.chain[0];
+    if (first?.startsWith('dwelling_') || first === 'grail_building') {
+      const labelMap: Partial<Record<BuildingId, string>> = {};
+      for (const id of slot.chain) {
+        labelMap[id] = byId.get(id)?.name ?? slot.labelMap[id];
+      }
+      return { ...slot, labelMap };
+    }
+    const isCommon = slot.chain.some((id) =>
+      ['village_hall', 'town_hall', 'city_hall', 'capitol', 'fort', 'citadel', 'castle', 'tavern', 'marketplace', 'resource_silo', 'blacksmith', 'shipyard'].includes(id) ||
+      id.startsWith('mage_guild_'),
+    );
+    if (!isCommon && specialIdx < specials.length) {
+      const sp = specials[specialIdx++];
+      return { ...slot, chain: [sp.id], labelMap: { [sp.id]: sp.name } };
+    }
+    return slot;
+  });
 }
 
 function getFactionAccentNum(faction: FactionId): number {
+  if (!isCoreFaction(faction)) {
+    const parsed = parseInt(getFactionMeta(faction).accentHex.replace('#', ''), 16);
+    if (Number.isFinite(parsed)) return parsed;
+  }
   switch (faction) {
     case 'necropolis':
       return 0x34d399;
@@ -1714,13 +1746,16 @@ export class TownCanvasController {
     }
     const url = this.sprites.getTownPanoramaUrl(faction);
     if (!url) return;
-    void loadIllustratedTexture(url, () => getProceduralTownPanoramaTexture(faction)).then(
-      (tex) => {
-        if (this.destroyed || !this.mounted || this.town?.faction !== faction) return;
+    const loader = url.startsWith('data:')
+      ? loadCustomArtTexture(`custom:pano:${faction}`, url, 1536, 864)
+      : loadIllustratedTexture(url, () => getProceduralTownPanoramaTexture(faction));
+    void loader.then((tex) => {
+      if (this.destroyed || !this.mounted || this.town?.faction !== faction) return;
+      if (tex !== Texture.EMPTY) {
         this.backdropSprite.texture = tex;
         this.updateSceneFit(this.viewW, this.viewH);
-      },
-    );
+      }
+    });
   }
 
   private rebuildAtmosphere(_faction: FactionId): void {
@@ -1734,10 +1769,11 @@ export class TownCanvasController {
     if (!this.town) return;
     const town = this.town;
     const fac = town.faction;
+    const ambientFac = isCoreFaction(fac) ? fac : getFactionMeta(fac).visualTemplate ?? 'castle';
 
     this.loadFactionBackdrop(fac);
     this.rebuildAtmosphere(fac);
-    this.effects.setAmbientEnvironment(`town_${fac}`, TOWN_W, TOWN_H);
+    this.effects.setAmbientEnvironment(`town_${ambientFac}`, TOWN_W, TOWN_H);
 
     this.buildingLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.renderedBuildings.length = 0;

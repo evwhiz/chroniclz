@@ -18,6 +18,12 @@ description: >-
 - Always resolve artwork through `src/renderer/spriteFactory.ts` helpers (`getHeroPortraitUrl`, `getCreaturePortraitUrl`, `getCreatureSpriteUrl`, `getArtifactIconUrl`, `getSpellIconUrl`, `getResourceIconUrl`, `getBuildingIconUrl`, `getSecondarySkillIconUrl`, `getHomeScreenBackdropUrl`) and `src/renderer/assetManifest.ts` (`ILLUSTRATED_*` sets and `ILLUSTRATED_BUILDING_ICONS`).
 - Never hard-code unverified `/assets/.../*.png` URLs and never edit `src/renderer/assetManifest.ts` by hand (regenerate via `chroniclz-asset-pipeline`).
 
+## Adventure Map Procedural Art (`src/renderer/adventureArt/`)
+
+- Starting in Iteration 11, **all adventure map art** (terrain atlases, edges, shorelines, roads, bridges, fog, obstacles, decor, towns, mines/objects, mounted heroes, boats, and 72 creatures) is **100% procedural Canvas2D**, cached in `src/renderer/spriteFactory.ts` via `getAdventure*Texture(...)`.
+- Keep existing `public/assets/` PNGs and `src/renderer/assetManifest.ts` intact — they remain used by combat, town views, portraits, icons, and modals.
+- When extending procedural art, prototype **1 small style-anchor slice** first before bulk edits, keep helpers compact/data-driven, and run a static import/arity check before Headless Chrome QA.
+
 ## Verification Workflow
 
 1. Check strict TypeScript compilation and Vite bundling (`pixi` and `react` manual chunks):

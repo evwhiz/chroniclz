@@ -539,7 +539,11 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDefinition> = {
   },
 };
 
-export const ARTIFACT_LIST: readonly ArtifactDefinition[] = Object.values(ARTIFACTS);
+export const ARTIFACT_LIST: ArtifactDefinition[] = Object.values(ARTIFACTS);
+
+export function syncArtifactList(): void {
+  ARTIFACT_LIST.splice(0, ARTIFACT_LIST.length, ...Object.values(ARTIFACTS));
+}
 
 export function getArtifactDef(id: ArtifactId): ArtifactDefinition | undefined {
   return ARTIFACTS[id];

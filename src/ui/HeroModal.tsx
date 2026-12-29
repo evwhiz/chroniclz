@@ -14,7 +14,7 @@ import {
 } from './FantasyIcons';
 import {
   ARTIFACT_SLOT_TO_TYPE,
-  FACTION_META,
+  getFactionMeta,
   MAX_ARMY_SLOTS,
   MAX_SECONDARY_SKILLS,
   type ArtifactDefinition,
@@ -99,7 +99,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
   const [selectedBackpackIdx, setSelectedBackpackIdx] = useState<number | null>(null);
   const [inspectedArtifactId, setInspectedArtifactId] = useState<ArtifactId | null>(null);
 
-  const factionMeta = FACTION_META[hero.faction];
+  const factionMeta = getFactionMeta(hero.faction);
   const effective = getHeroEffectiveStats(hero, artifactsById);
   const xpInfo = getHeroXpProgress(hero);
 
@@ -197,7 +197,7 @@ export const HeroModal: React.FC<HeroModalProps> = ({
                     border: `1px solid ${factionMeta.accentHex}55`,
                   }}
                 >
-                  Lv.{hero.level} {humanizeId(hero.heroClass)}
+                  Lv.{hero.level} {hero.heroClassLabel ?? humanizeId(hero.heroClass)}
                 </span>
                 <FactionCrestSvg faction={hero.faction} size={20} />
               </div>

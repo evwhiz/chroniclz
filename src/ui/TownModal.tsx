@@ -21,7 +21,8 @@ import {
   IconUsers,
 } from './FantasyIcons';
 import {
-  FACTION_META,
+  getFactionMeta,
+  isCoreFaction,
   MAX_ARMY_SLOTS,
   RESOURCE_META,
   RESOURCE_TYPES,
@@ -217,7 +218,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   const { isTouchDevice, inspectMode, toggleInspectMode } = useTouchInspect();
   const [townSwitcherOpen, setTownSwitcherOpen] = useState(false);
 
-  const factionMeta = FACTION_META[town.faction];
+  const factionMeta = getFactionMeta(town.faction);
   const builtSet = new Set(town.buildings);
 
   const hasMarketplace = builtSet.has('marketplace');
@@ -347,7 +348,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   const activeSpellHero = visitingHero ?? garrisonHero;
 
   return (
-    <div className="town-fullscreen" data-faction={town.faction}>
+    <div className="town-fullscreen" data-faction={isCoreFaction(town.faction) ? town.faction : (factionMeta.visualTemplate ?? 'castle')} style={!isCoreFaction(town.faction) ? ({ '--faction-accent': factionMeta.accentHex, '--faction-accent-bright': factionMeta.secondaryHex } as React.CSSProperties) : undefined}>
       {/* Top Panoramic Interactive Town Scene */}
       <div className="town-scene-stage">
         <div
@@ -1588,7 +1589,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                         {previews.map((preview) => {
                           const { template: tpl, retainedHero, isRetreated } = preview;
                           const isSelected = activePreview?.template.id === tpl.id;
-                          const accent = FACTION_META[tpl.faction].accentHex;
+                          const accent = getFactionMeta(tpl.faction).accentHex;
                           const level = retainedHero?.level ?? 1;
                           const stats = retainedHero
                             ? getHeroEffectiveStats(retainedHero, artifactsById).total
@@ -1691,7 +1692,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                       marginTop: 1,
                                     }}
                                   >
-                                    {tpl.title} · {humanizeId(tpl.heroClass)}
+                                    {tpl.title} · {tpl.heroClassLabel ?? humanizeId(tpl.heroClass)}
                                   </div>
                                   <div
                                     style={{
@@ -1794,7 +1795,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                       {activePreview &&
                         (() => {
                           const { template: tpl, retainedHero, isRetreated } = activePreview;
-                          const accent = FACTION_META[tpl.faction].accentHex;
+                          const accent = getFactionMeta(tpl.faction).accentHex;
                           const level = retainedHero?.level ?? 1;
                           const effective = retainedHero
                             ? getHeroEffectiveStats(retainedHero, artifactsById)
@@ -1878,7 +1879,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                           color: 'var(--gold-bright)',
                                         }}
                                       >
-                                        Lv.{level} {humanizeId(tpl.heroClass)}
+                                        Lv.{level} {tpl.heroClassLabel ?? humanizeId(tpl.heroClass)}
                                       </span>
                                       {isRetreated && (
                                         <span
@@ -1901,7 +1902,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                                         marginTop: 2,
                                       }}
                                     >
-                                      {tpl.title} · {FACTION_META[tpl.faction].name}
+                                      {tpl.title} · {getFactionMeta(tpl.faction).name}
                                     </div>
                                     <div
                                       style={{

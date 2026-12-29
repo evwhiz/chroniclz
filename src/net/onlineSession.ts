@@ -6,11 +6,13 @@
 
 import {
   FACTIONS,
-  FACTION_META,
   PLAYER_COLORS,
+  getFactionMeta,
+  isCustomFaction,
   type AdventureAnimEvent,
   type ChatMessage,
   type CombatVisualEvent,
+  type CustomFactionBundle,
   type DifficultyId,
   type FactionId,
   type GameState,
@@ -28,7 +30,14 @@ import {
   type SerializedGameState,
   type SpellId,
 } from '../core';
-import { HERO_LIST, getFactionHeroes } from '../data';
+import {
+  HERO_LIST,
+  getCustomFactionBundle,
+  getFactionHeroes,
+  getRegisteredCustomFactions,
+  registerCustomFaction,
+} from '../data';
+import { validateAndNormalizeFactionBundle } from '../factionBuilder/validator';
 import {
   convertPlayerSeatToAi,
   createNewGame,
@@ -308,7 +317,7 @@ export class OnlineSessionController {
       if (h1) usedHeroes.add(h1);
 
       const hostSlotName =
-        options.hostDisplayName.trim() || heroNameById(h0) || FACTION_META.castle.subtitle;
+        options.hostDisplayName.trim() || heroNameById(h0) || getFactionMeta('castle').subtitle;
       this.lobby = {
         roomCode: code,
         mode: 'new_game',
@@ -486,7 +495,7 @@ export class OnlineSessionController {
           kind: 'ai',
           peerId: null,
           guestName: null,
-          name: heroNameById(heroId) ?? FACTION_META[faction].subtitle,
+          name: heroNameById(heroId) ?? getFactionMeta(faction).subtitle,
           color,
           faction,
           team: i,
@@ -547,7 +556,7 @@ export class OnlineSessionController {
       const nextHero = defaultHeroIdForFaction(patch.faction, used);
       slot.startingHeroTemplateId = nextHero;
       if (!slot.nameCustomized) {
-        slot.name = heroNameById(nextHero) ?? FACTION_META[patch.faction].subtitle;
+        slot.name = heroNameById(nextHero) ?? getFactionMeta(patch.faction).subtitle;
       }
     }
 
@@ -555,7 +564,7 @@ export class OnlineSessionController {
       slot.startingHeroTemplateId = patch.startingHeroTemplateId || undefined;
       if (!slot.nameCustomized) {
         slot.name =
-          heroNameById(slot.startingHeroTemplateId) ?? FACTION_META[slot.faction].subtitle;
+          heroNameById(slot.startingHeroTemplateId) ?? getFactionMeta(slot.faction).subtitle;
       }
     }
 
@@ -599,10 +608,22 @@ export class OnlineSessionController {
     slot.ready = false;
     slot.connected = false;
     if (this.lobby.mode === 'new_game') {
-      slot.name = heroNameById(slot.startingHeroTemplateId) ?? FACTION_META[slot.faction].subtitle;
+      slot.name = heroNameById(slot.startingHeroTemplateId) ?? getFactionMeta(slot.faction).subtitle;
       slot.nameCustomized = false;
     }
     this.broadcastLobby();
+  }
+
+  public registerCustomFaction(bundle: CustomFactionBundle): void {
+    const normalized = validateAndNormalizeFactionBundle(bundle).value;
+    registerCustomFaction(normalized);
+    if (this.role === 'host' && this.lobby) {
+      const list = [...(this.lobby.customFactions ?? []).filter((b) => b.id !== normalized.id), normalized];
+      this.lobby.customFactions = list;
+      this.broadcastLobby();
+    } else if (this.role === 'guest' && this.hostPeerId) {
+      this.sendToPeer(this.hostPeerId, { type: 'register_custom_faction', bundle: normalized });
+    }
   }
 
   public launchGame(): { ok: boolean; error?: string } {
@@ -624,6 +645,20 @@ export class OnlineSessionController {
         }
       }
     } else {
+      const activeCustomMap = new Map<string, CustomFactionBundle>();
+      for (const b of this.lobby.customFactions ?? []) activeCustomMap.set(b.id, b);
+      for (const b of getRegisteredCustomFactions()) activeCustomMap.set(b.id, b);
+      const customFactions = Array.from(activeCustomMap.values()).filter((b) =>
+        this.lobby!.slots.some((s) => s.faction === b.id),
+      );
+      for (const slot of this.lobby.slots) {
+        if (isCustomFaction(slot.faction)) {
+          const found = getCustomFactionBundle(slot.faction);
+          if (found && !customFactions.some((x) => x.id === found.id)) {
+            customFactions.push(found);
+          }
+        }
+      }
       const config: NewGameConfig = {
         mapTemplate: this.lobby.mapTemplate,
         scenarioId: this.lobby.scenarioId,
@@ -636,8 +671,9 @@ export class OnlineSessionController {
         mapElementDensity: this.lobby.mapElementDensity,
         grailVictoryEnabled: this.lobby.grailVictoryEnabled,
         turnTimerSeconds: this.lobby.turnTimerSeconds || undefined,
+        ...(customFactions.length > 0 ? { customFactions } : {}),
         players: this.lobby.slots.map((s) => ({
-          name: s.name.trim() || heroNameById(s.startingHeroTemplateId) || FACTION_META[s.faction].subtitle,
+          name: s.name.trim() || heroNameById(s.startingHeroTemplateId) || getFactionMeta(s.faction).subtitle,
           color: s.color,
           faction: s.faction,
           type: s.kind === 'ai' ? 'ai' : 'human',
@@ -1031,7 +1067,7 @@ export class OnlineSessionController {
             prev.connected = false;
             prev.ready = false;
             if (this.lobby.mode === 'new_game') {
-              prev.name = heroNameById(prev.startingHeroTemplateId) ?? FACTION_META[prev.faction].subtitle;
+              prev.name = heroNameById(prev.startingHeroTemplateId) ?? getFactionMeta(prev.faction).subtitle;
               prev.nameCustomized = false;
             }
           }
@@ -1057,6 +1093,22 @@ export class OnlineSessionController {
         break;
       }
 
+      case 'register_custom_faction': {
+        if (this.lobby.status !== 'lobby') return;
+        try {
+          const normalized = validateAndNormalizeFactionBundle(msg.bundle).value;
+          registerCustomFaction(normalized);
+          this.lobby.customFactions = [
+            ...(this.lobby.customFactions ?? []).filter((b) => b.id !== normalized.id),
+            normalized,
+          ];
+          this.broadcastLobby();
+        } catch {
+          // Ignore malformed guest bundle
+        }
+        break;
+      }
+
       case 'update_my_slot': {
         if (this.lobby.status !== 'lobby' || !rec.playerId || this.lobby.mode !== 'new_game') return;
         const slot = this.lobby.slots.find((s) => s.playerId === rec.playerId);
@@ -1073,7 +1125,7 @@ export class OnlineSessionController {
           const nextHero = defaultHeroIdForFaction(patch.faction, used);
           slot.startingHeroTemplateId = nextHero;
           if (!slot.nameCustomized) {
-            slot.name = heroNameById(nextHero) ?? FACTION_META[patch.faction].subtitle;
+            slot.name = heroNameById(nextHero) ?? getFactionMeta(patch.faction).subtitle;
           }
         }
         if ('startingHeroTemplateId' in patch) {
@@ -1081,7 +1133,7 @@ export class OnlineSessionController {
           if (requested === null || requested === '' || requested === undefined) {
             slot.startingHeroTemplateId = undefined;
             if (!slot.nameCustomized) {
-              slot.name = FACTION_META[slot.faction].subtitle;
+              slot.name = getFactionMeta(slot.faction).subtitle;
             }
           } else {
             const validForFaction = getFactionHeroes(slot.faction).some((h) => h.id === requested);
@@ -1091,7 +1143,7 @@ export class OnlineSessionController {
             if (validForFaction && !takenByOther) {
               slot.startingHeroTemplateId = requested;
               if (!slot.nameCustomized) {
-                slot.name = heroNameById(requested) ?? FACTION_META[slot.faction].subtitle;
+                slot.name = heroNameById(requested) ?? getFactionMeta(slot.faction).subtitle;
               }
             }
           }
@@ -1561,6 +1613,11 @@ export class OnlineSessionController {
         this.localPlayerId = msg.assignedPlayerId;
         this.rejoinToken = msg.rejoinToken;
         saveSessionToken(this.roomCode, msg.rejoinToken);
+        if (msg.lobby.customFactions?.length) {
+          for (const b of msg.lobby.customFactions) {
+            try { registerCustomFaction(validateAndNormalizeFactionBundle(b).value); } catch { /* ignore invalid */ }
+          }
+        }
         this.lobby = msg.lobby;
         this.chat = msg.chat;
         this.lastNotice = msg.rejoined ? 'Reconnected to your seat!' : null;
@@ -1570,6 +1627,11 @@ export class OnlineSessionController {
         break;
       }
       case 'lobby_state': {
+        if (msg.lobby.customFactions?.length) {
+          for (const b of msg.lobby.customFactions) {
+            try { registerCustomFaction(validateAndNormalizeFactionBundle(b).value); } catch { /* ignore invalid */ }
+          }
+        }
         this.lobby = msg.lobby;
         const prevLocalPlayerId = this.localPlayerId;
         if (this.myPeerId) {
@@ -1585,6 +1647,11 @@ export class OnlineSessionController {
         break;
       }
       case 'game_sync': {
+        if (msg.state.customFactions?.length) {
+          for (const b of msg.state.customFactions) {
+            try { registerCustomFaction(validateAndNormalizeFactionBundle(b).value); } catch { /* ignore invalid */ }
+          }
+        }
         this.gameState = msg.state;
         this.turnTimerRemaining = msg.turnTimerRemaining;
         this.callbacks.onGameSync?.({
