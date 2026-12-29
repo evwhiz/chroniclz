@@ -13,6 +13,7 @@ import {
   Code,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Play,
@@ -652,10 +653,33 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           </label>
           {tokenConfig.provider !== 'offline' && (
             <>
-              <label className="fb-field">
-                <span>API Token</span>
+              <div className="fb-field">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <label htmlFor="fb-api-token-input">API Token</label>
+                  {tokenConfig.provider === 'gemini' && (
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        color: '#f7dc84',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        textDecoration: 'underline',
+                        textUnderlineOffset: 2,
+                      }}
+                    >
+                      Get Gemini API Key
+                      <ExternalLink size={11} />
+                    </a>
+                  )}
+                </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
+                    id="fb-api-token-input"
                     className="homm-input"
                     style={{ flex: 1 }}
                     type={showKey ? 'text' : 'password'}
@@ -667,7 +691,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                   </button>
                 </div>
-              </label>
+              </div>
               <label className="fb-field">
                 <span>Code / Text Model</span>
                 <select
