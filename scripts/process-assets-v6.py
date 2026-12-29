@@ -37,7 +37,7 @@ from collections import deque
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageChops
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
 
     HAS_PIL = True
 except ImportError:
@@ -250,7 +250,42 @@ def _cosine_edge_weights(length: int, blend_ratio: float) -> list[int]:
     return weights
 
 
-def toroidal_seamless_tile(img: "Image.Image", blend_ratio: float = 0.18) -> "Image.Image":
+def flatten_terrain_illumination(img: "Image.Image", strength: float = 0.75) -> "Image.Image":
+    """
+    Flattens low-frequency vignette/corner shading on a terrain tile while
+    preserving crisp micro-texture contrast and hue (pure Pillow, no numpy).
+    """
+    base = img.convert("RGB")
+    w, h = base.size
+    radius = max(16, min(w, h) // 4)
+    luma = base.convert("L")
+    blur_luma = luma.filter(ImageFilter.GaussianBlur(radius=radius))
+    mean_luma = max(12.0, ImageStat.Stat(luma).mean[0])
+
+    src = base.tobytes()
+    bl = blur_luma.tobytes()
+    out = bytearray(len(src))
+    inv_s = 1.0 - strength
+    # Precompute 256-entry gain LUT (clamped so dark noise never blows up)
+    lut = [
+        inv_s + strength * max(0.55, min(1.80, mean_luma / max(12.0, float(v))))
+        for v in range(256)
+    ]
+
+    for i in range(w * h):
+        g = lut[bl[i]]
+        j = i * 3
+        r = int(src[j] * g + 0.5)
+        gr = int(src[j + 1] * g + 0.5)
+        b = int(src[j + 2] * g + 0.5)
+        out[j] = 255 if r > 255 else (0 if r < 0 else r)
+        out[j + 1] = 255 if gr > 255 else (0 if gr < 0 else gr)
+        out[j + 2] = 255 if b > 255 else (0 if b < 0 else b)
+
+    return Image.frombytes("RGB", (w, h), bytes(out))
+
+
+def toroidal_seamless_tile(img: "Image.Image", blend_ratio: float = 0.22) -> "Image.Image":
     """
     Two-pass separable toroidal crossfade (pure Pillow, no numpy).
 
@@ -980,11 +1015,15 @@ def opaque_crop_and_resize(
 
 
 def find_raw_file(sheet_id: str):
+    candidates = []
     for ext in (".png", ".jpg", ".jpeg", ".webp"):
         p = RAW_DIR / f"{sheet_id}{ext}"
         if p.exists() and p.stat().st_size > 1024:
-            return p
-    return None
+            candidates.append(p)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
 
 
 def process_sheet(
@@ -1182,7 +1221,7 @@ def main():
     parser.add_argument("--out-dir", type=str, default="", help="Staging output root (skips assetManifest.ts update)")
     parser.add_argument("--cells", type=str, default="", help="Comma-separated 0-based cell indices to process (e.g. 0,2)")
     parser.add_argument("--size", type=int, default=0, help="Override square output size in px (e.g. 512)")
-    parser.add_argument("--blend-ratio", type=float, default=0.18, help="Toroidal seamless terrain crossfade ratio (default: 0.18)")
+    parser.add_argument("--blend-ratio", type=float, default=0.22, help="Toroidal seamless terrain crossfade ratio (default: 0.22)")
     parser.add_argument("--manifest-only", action="store_true", help="Only regenerate src/renderer/assetManifest.ts")
     parser.add_argument("--overwrite-existing", action="store_true", help="Allow overwriting already-existing PNGs")
     parser.add_argument("--cleanup", action="store_true", help="Delete public/assets/_raw_v6/ after processing")

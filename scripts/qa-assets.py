@@ -333,7 +333,7 @@ def _load_font(size: int = 11) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
 
 
 def _shorten(text: str, max_chars: int) -> str:
-    return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+    return text if len(text) <= max_chars else text[: max(1, max_chars - 3)] + "..."
 
 
 def _flag_short(flag: str) -> tuple[str, tuple[int, int, int]]:
@@ -356,12 +356,14 @@ def render_contact_sheet(
     items: list[AssetResult],
     out_path: Path,
     anchors: list[str] | None = None,
+    anchors_dir: Path | None = None,
 ) -> Path:
     """
     Render a split dark/snow checkerboard contact sheet with immutable style
     anchors along the top row and each asset labeled with filename, dims, flags.
     """
     anchor_list = anchors if anchors is not None else list(STYLE_ANCHORS)
+    resolved_anchors_dir = anchors_dir if anchors_dir is not None else DEFAULT_ASSETS_DIR
     thumb_size = 128
     cell_w = 148
     cell_h = 178
@@ -388,7 +390,7 @@ def render_contact_sheet(
     draw.rectangle((0, 0, sheet_w, header_h - 1), fill=(16, 20, 29))
     draw.text(
         (pad, 12),
-        f"Chroniclz Asset QA — {title}  ({len(items)} assets, {flagged_count} flagged)",
+        f"Chroniclz Asset QA - {title}  ({len(items)} assets, {flagged_count} flagged)",
         fill=(235, 238, 244),
         font=font_title,
     )
@@ -431,7 +433,7 @@ def render_contact_sheet(
     ay = header_h + 6
     for idx, anchor_rel in enumerate(anchor_list):
         ax = pad + idx * (cell_w + pad)
-        ap = assets_dir / anchor_rel
+        ap = resolved_anchors_dir / anchor_rel
         sub = "STYLE ANCHOR"
         if ap.is_file():
             try:
@@ -729,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Zero-credit automated asset QA & split dark/snow contact-sheet tool for Chroniclz."
     )
     parser.add_argument("--dir", type=Path, default=DEFAULT_ASSETS_DIR, help="Asset directory to scan (default: public/assets)")
+    parser.add_argument("--anchors-dir", type=Path, default=DEFAULT_ASSETS_DIR, help="Directory holding style anchor PNGs for contact sheets (default: public/assets)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output directory for JSON/contact sheets (default: /tmp/chroniclz-asset-qa)")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST_PATH, help="Path to assetManifest.ts")
     parser.add_argument("--summary", action="store_true", help="Print concise stdout summary table and write qa-report.json")
@@ -738,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     assets_dir = args.dir.resolve()
+    anchors_dir = args.anchors_dir.resolve()
     out_dir = args.out.resolve()
     manifest_path = args.manifest.resolve()
 
@@ -786,6 +790,7 @@ def main(argv: list[str] | None = None) -> int:
                 assets_dir=assets_dir,
                 items=items,
                 out_path=out_png,
+                anchors_dir=anchors_dir,
             )
             print(f"Contact sheet written: {out_png} ({len(items)} items)")
 
