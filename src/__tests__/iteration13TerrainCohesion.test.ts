@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CoreFactionId } from '../core';
+import type { CoreFactionId, CreatureId } from '../core';
 import {
   renderProceduralForestBed,
   renderProceduralMapObject,
@@ -237,7 +237,7 @@ describe('Iteration 13 — Adventure Map Terrain-Element Cohesion', () => {
 
   it('renders connected mountains, cavern walls, towns, and faction dwellings cleanly across core & custom factions', () => {
     const factions: CoreFactionId[] = ['castle', 'necropolis', 'rampart', 'tower', 'inferno'];
-    const sampleCreatureByFaction: Record<CoreFactionId, string> = {
+    const sampleCreatureByFaction: Record<CoreFactionId, CreatureId> = {
       castle: 'pikeman',
       necropolis: 'skeleton',
       rampart: 'centaur',
