@@ -53,7 +53,7 @@
 - **Native 2K model [fact]:** `gemini-3.1-flash-image-preview` returns native `2048×2048` (`1024×1024`/cell in `2×2`, ~3.5k–3.7k tokens/sheet), whereas `gemini-2.5-flash-image` returns `1024×1024`. Now preferred first in `generate-assets-v6.mjs` and `factionBuilder/types.ts`.
 - **Terrain flat-lighting rule [fact]:** Never use chiaroscuro prompts on tiling terrain sheets (creates dark `+` seam after toroidal shift); use uniform flat ambient daylight + `process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + `toroidal_seamless_tile(0.22)`.
 - **Never hand-edit `assetManifest.ts`** (681 lines, regenerated via `--manifest-only`). Resolve art only through `spriteFactory.ts` getters. Preserve Iter 12 `isCustomFaction` / `custom_` PNG hooks when restoring HD adventure map art.
-- **Opt-in `hd_v10` slices:** `hd_v10_terrain_slice`, `hd_v10_map_props_slice`, `hd_v10_combat_creatures_slice` (`defaultEnabled: false`, `stylePreset: "hd_dark_fantasy"` — staged under `public/assets/_qa/staging_v10/` awaiting user approval).
+- **Opt-in `hd_v10` slices (PROMOTED):** all 12 native-2K `512×512` assets from `hd_v10_terrain_slice`, `hd_v10_map_props_slice`, and `hd_v10_combat_creatures_slice` (`defaultEnabled: false`, `stylePreset: "hd_dark_fantasy"`) are user-approved & promoted to live `public/assets/` (`skeleton.png`, `grass.png`, `dirt.png` are now upgraded 512px anchors; `_raw_v6/.ref_cache/` cleared).
 - **Known flaky generation modes:** duplicate sprites in a grid cell (regen/cherry-pick), stray raw grid line on margin (trim), fake lettering on shrines/obelisks, grass skirts on artifacts.
 
 ## 6. Token-Efficiency Playbook (do this by default)
@@ -75,7 +75,8 @@
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
-- 2026-12-29: Tier 0–2 HD graphics reset — restored 586 HD PNGs in `AdventureCanvas.ts`, killed cartoon SVG auto-fill + migrated `aiClient.ts` to `:generateContent`/batched sheets, generated native 2K `hd_v10` slices (staged under `_qa/staging_v10/`, 0 QA flags), verified 102/102 headless tests & strict-TS audit.
+- 2026-12-29: HD v10 promotion — user-approved & promoted all 12 native-2K `512×512` assets (`sprites/creatures`, `objects`, `terrain`) into live `public/assets/`; cleared `_raw_v6/.ref_cache/`.
+- 2026-12-29: Tier 0–2 HD graphics reset — restored 586 HD PNGs in `AdventureCanvas.ts`, killed cartoon SVG auto-fill + migrated `aiClient.ts` to `:generateContent`/batched sheets, deployed GREEN on `dev` (run `52567060589`, commits `dd84fd3`, `59d9ba5`, `1cf020c`).
 - 2026-12-29: HD asset reset & workflow docs — added `docs/hd-asset-workflow.md`, updated `docs/art-direction.md` (fixed toroidal claim, `hd_v10` opt-in queue), synced `SKILL.md` with new CLI flags/`qa-assets.py`/`asset-sheets.json`; recorded 586-PNG baseline, Iter 11/12 regressions & `aiClient.ts` findings.
 - 2026-12-28: Iter 12 — added AI-guided Custom Faction Builder, Showcase Room, portable bundles, BYOK token/offline synth, widened IDs & `adventureArt` safety; recorded Bun offline & strict-TS audits.
 - 2026-12-28: Iter 11 — fixed diagonal movement/portals, added procedural Canvas2D adventure art & scenery cohesion; recorded token-efficiency & offline/Chrome QA rules.

@@ -25,11 +25,11 @@ Never overwrite these files. Select **category-specific** anchors (via `scripts/
   - `public/assets/portraits/coronius.png`
 - **Creatures (Combat & Map Stacks):**
   - `public/assets/objects/hero_necropolis.png`
-  - Core dark-fantasy creature sprites under `public/assets/sprites/creatures/`
+  - Core dark-fantasy creature sprites under `public/assets/sprites/creatures/` *(incl. upgraded `512×512` RGBA `skeleton.png`)*
 - **Terrains:**
-  - `public/assets/terrain/grass.png`
+  - `public/assets/terrain/grass.png` *(upgraded `512×512` RGB flat-lit seamless anchor)*
   - `public/assets/terrain/sand.png`
-  - `public/assets/terrain/dirt.png`
+  - `public/assets/terrain/dirt.png` *(upgraded `512×512` RGB flat-lit seamless anchor)*
   - `public/assets/terrain/snow.png`
   - `public/assets/terrain/swamp.png`
   - `public/assets/terrain/lava.png`
@@ -79,9 +79,11 @@ Never overwrite these files. Select **category-specific** anchors (via `scripts/
 - **Vertical Slice #2 (`v7_objects_slice` — 1 API call, cherry-picked):** Replaced `observation_tower.png` (medieval stone watchtower with signal brazier), `artifact_weapon.png` (clean carved stone plinth, zero grass skirt), and `shrine_1.png` (clean rune obelisk, zero fake lettering or grass tufts). Retained existing `artifact_armor.png`, `artifact_pickup.png`, `shrine_2.png`, `shrine_3.png`, and `resource_crystal.png` where originals had superior silhouette and scale.
 - **Additive World Scenery (`v8_world_scenery_1` & `v8_world_scenery_2` — 16 new sprites, strictly additive):** Added `prop_ruins_arch`, `prop_standing_stones`, `prop_boulder_mossy`, `prop_bridge_stone_h`, `prop_bridge_stone_v`, `prop_cavern_fungi`, `prop_cavern_stalagmite`, `prop_bone_cairn`, `prop_bridge_wood_h`, `prop_bridge_wood_v`, `prop_flora_meadow`, `prop_flora_swamp`, `prop_flora_snow`, `prop_flora_lava`, `prop_flora_sand`, and `prop_roadside_shrine` (`mapObjects: 120` in `src/renderer/assetManifest.ts`). Regenerated `v8_world_scenery_1` once to replace duplicate boulders in cell 4 with a clean arched stone bridge; trimmed a stray raw grid line on the right margin of `prop_roadside_shrine.png`.
 - **Additive Storytelling Scenery (`v9_story_scenery_1` & `v9_story_scenery_2` — 16 new sprites, strictly additive):** Added 8 impassable non-functional landmarks (`prop_waterfall_cliff`, `prop_ice_arch`, `prop_snow_ruins`, `prop_scenic_pond`, `prop_fallen_log`, `prop_ancient_statue`, `prop_ruined_wall`, `prop_desert_mesa`) and 8 passable ground storytelling micro-props (`prop_flowers_bed`, `prop_hedge_shrub`, `prop_snow_drift`, `prop_crystal_outcrop`, `prop_ancient_stones`, `prop_dead_stump`, `prop_battle_relic`, `prop_pine_sapling`) (`mapObjects: 136` in `src/renderer/assetManifest.ts`). All 16 passed split dark/snow alpha QA with 0 magenta fringe pixels and 0 stray grid lines on the first generation pass.
+- **HD v10 Vertical Slices #1–#3 (3 native-2K calls via `gemini-3.1-flash-image-preview`, user-approved & promoted at `512×512`):**
+  - `sprites/creatures/{skeleton,zombie,wight,vampire}.png` (`512×512` RGBA, 0 QA flags)
+  - `objects/{mine_gold,mine_ore,bank_crypt,marletto_tower}.png` (`512×512` RGBA, 0 QA flags)
+  - `terrain/{grass,dirt,rock,cursed}.png` (`512×512` RGB, flat ambient daylight + 6% inset + illumination flattening + toroidal blend `0.22`, 0 QA flags)
+  - `skeleton.png`, `grass.png`, and `dirt.png` are now upgraded `512×512` anchors (`public/assets/_raw_v6/.ref_cache/` cleared so subsequent Tier 3 calls pick them up).
 
-### Opt-In `hd_v10` Vertical-Slice Queue (Staged, Not Yet Generated)
-Defined in `scripts/asset-sheets.json` with `defaultEnabled: false` and `stylePreset: "hd_dark_fantasy"` (`2K` `2×2` sheets — run one at a time, stage to `--out-dir=public/assets/_qa/staging_v10`, QA, and obtain user approval before promoting):
-- `hd_v10_terrain_slice` — seamless `512×512` HD terrains (`grass`, `dirt`, `rock`, `cursed`) with real toroidal crossfade *(staged-only proof; `grass` and `dirt` overlap immutable anchors and must **never** overwrite live PNGs without explicit user approval)*
-- `hd_v10_map_props_slice` — HD map structures/props (non-anchor targets only)
-- `hd_v10_combat_creatures_slice` — `512×512` RGBA HD dark-fantasy undead combat sprites (`skeleton`, `zombie`, `wight`, `vampire`) *(staged-only proof; `skeleton` overlaps anchor `creature_skeleton` and must **never** overwrite live PNGs without explicit user approval)*
+### Opt-In `hd_v10` Vertical-Slice Queue (Promoted to Live `public/assets/`)
+All 3 slices in `scripts/asset-sheets.json` (`defaultEnabled: false`, `stylePreset: "hd_dark_fantasy"`, `2K` `2×2`) were staged under `public/assets/_qa/staging_v10/`, passed zero-credit QA with 0 flags, and were user-approved & promoted into live `public/assets/` above.
