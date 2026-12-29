@@ -158,6 +158,8 @@ export interface AdvisorTurnResult {
   reply: string;
   suggestedPrompts: string[];
   patch?: FactionPatch;
+  appliedSummary?: string[];
+  replaceBundle?: boolean;
   usage?: AiTokenUsage;
   offlineFallback?: boolean;
 }

@@ -6,7 +6,7 @@
 // and are NEVER embedded into exported faction bundles or saved games.
 
 import type { CoreFactionId, CustomArtAsset, CustomFactionBundle } from '../core';
-import { synthesizeFactionFromPrompt } from './offlineSynthesizer';
+import { applyOfflineEditTurn, synthesizeFactionFromPrompt } from './offlineSynthesizer';
 import { sanitizeSvgMarkup } from './proceduralArt';
 import {
   ADVISOR_SYSTEM_PROMPT,
@@ -25,7 +25,7 @@ import {
   type FactionPatch,
   type StageProgressEvent,
 } from './types';
-import { applyFactionPatch } from './validator';
+import { applyFactionPatch, summarizeBundleChanges } from './validator';
 
 const LS_TOKEN_KEY = 'chroniclz_faction_ai_token_v1';
 const SS_TOKEN_KEY = 'chroniclz_faction_ai_token_session_v1';
@@ -380,27 +380,7 @@ export async function runFactionAdvisorTurn(
   activeStage: BuilderStage,
 ): Promise<AdvisorTurnResult> {
   if (!isAiTokenReady(config)) {
-    const synthesized = synthesizeFactionFromPrompt(userMessage);
-    return {
-      reply: `Offline synthesizer drafted updates inspired by "${userMessage}". Connect a Gemini API token to co-design stats or generate batched HD dark-fantasy art sheets.`,
-      suggestedPrompts: [
-        'Make Tier 7 a flying dragon with dragon breath',
-        'Shift colors to emerald and antique gold',
-        'Give heroes stronger starting armies',
-      ],
-      patch: {
-        meta: synthesized.meta,
-        townNames: synthesized.townNames,
-        visualTemplate: synthesized.visualTemplate,
-        audioTheme: synthesized.audioTheme,
-        creatures: synthesized.creatures,
-        heroes: synthesized.heroes,
-        spells: synthesized.spells,
-        artifacts: synthesized.artifacts,
-        buildings: synthesized.buildings,
-      },
-      offlineFallback: true,
-    };
+    return applyOfflineEditTurn(bundle, userMessage, activeStage);
   }
 
   const recentTranscript = history
@@ -418,12 +398,17 @@ export async function runFactionAdvisorTurn(
     .join('\n\n');
 
   const res = await runFactionAiJson<RawAdvisorJson>(config, ADVISOR_SYSTEM_PROMPT, prompt, 75000);
+  const patch = res.data.patch && typeof res.data.patch === 'object' ? res.data.patch : undefined;
+  const appliedSummary = patch
+    ? summarizeBundleChanges(bundle, applyFactionPatch(bundle, patch))
+    : undefined;
   return {
     reply: res.data.reply || 'Updated your faction design.',
     suggestedPrompts: Array.isArray(res.data.suggestedPrompts)
       ? res.data.suggestedPrompts.slice(0, 3).map(String)
       : [],
-    patch: res.data.patch && typeof res.data.patch === 'object' ? res.data.patch : undefined,
+    patch,
+    appliedSummary,
     usage: res.usage,
   };
 }
@@ -684,6 +669,32 @@ export async function runStageGeneration(
     };
   }
 
+  if (!isAiTokenReady(config)) {
+    const synth = synthesizeFactionFromPrompt(conceptPrompt || bundle.conceptPrompt || bundle.meta.name);
+    const stagePatch: FactionPatch =
+      stage === 'concept'
+        ? {
+            meta: synth.meta,
+            townNames: synth.townNames,
+            visualTemplate: synth.visualTemplate,
+            audioTheme: synth.audioTheme,
+          }
+        : stage === 'creatures'
+          ? { creatures: synth.creatures }
+          : stage === 'heroes'
+            ? { heroes: synth.heroes }
+            : stage === 'spells'
+              ? { spells: synth.spells, artifacts: synth.artifacts }
+              : stage === 'town'
+                ? { buildings: synth.buildings }
+                : {};
+    const updated = applyFactionPatch(bundle, stagePatch);
+    return {
+      bundle: updated,
+      reply: `Updated the ${stage} section locally using "${conceptPrompt || bundle.meta.name}".`,
+    };
+  }
+
   const instruction = buildStageInstruction(stage, conceptPrompt);
   const turn = await runFactionAdvisorTurn(config, bundle, [], instruction, stage);
   const updated = turn.patch ? applyFactionPatch(bundle, turn.patch) : bundle;
@@ -698,14 +709,16 @@ export async function runFullFactionForge(
   config: AiTokenConfig,
   conceptPrompt: string,
   onProgress?: (ev: StageProgressEvent) => void,
-): Promise<{ bundle: CustomFactionBundle; summary: string; totalTokens: number }> {
+): Promise<{ bundle: CustomFactionBundle; summary: string; appliedSummary: string[]; totalTokens: number }> {
   if (!isAiTokenReady(config)) {
-    onProgress?.({ stage: 'concept', message: 'Synthesizing full faction offline...', progressPct: 50 });
+    onProgress?.({ stage: 'concept', message: 'Synthesizing full faction locally...', progressPct: 50 });
     const bundle = synthesizeFactionFromPrompt(conceptPrompt, conceptPrompt.length);
     onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
+    const appliedSummary = summarizeBundleChanges(null, bundle);
     return {
       bundle,
-      summary: `Forged "${bundle.meta.name}" offline with 14 creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, and ${bundle.artifacts.length} artifacts using ${bundle.visualTemplate} HD template art.`,
+      appliedSummary,
+      summary: `Forged "${bundle.meta.name}" locally with ${bundle.creatures.length} creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, and ${bundle.artifacts.length} relics (${bundle.meta.alignment} · ${bundle.meta.nativeTerrain}).`,
       totalTokens: 0,
     };
   }
@@ -717,7 +730,7 @@ export async function runFullFactionForge(
   const stages: Array<{ stage: BuilderStage; label: string; pct: number }> = [
     { stage: 'concept', label: 'Designing faction lore, colors & realm...', pct: 18 },
     { stage: 'creatures', label: 'Forging 14 creatures (Tiers 1–7)...', pct: 40 },
-    { stage: 'heroes', label: 'Recruiting 4 signature heroes...', pct: 60 },
+    { stage: 'heroes', label: 'Recruiting heroes...', pct: 60 },
     { stage: 'spells', label: 'Inscribing custom spells & relics...', pct: 78 },
     { stage: 'town', label: 'Blueprinting dwellings & special buildings...', pct: 92 },
   ];
@@ -730,8 +743,10 @@ export async function runFullFactionForge(
   }
 
   onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
+  const appliedSummary = summarizeBundleChanges(null, current);
   return {
     bundle: current,
+    appliedSummary,
     summary: `AI forged "${current.meta.name}" using ${config.model} (${totalTokens ? `${totalTokens} tokens` : 'complete'}). Previewing with ${current.visualTemplate} HD template art — use batched HD Art Sheets when ready to generate custom painted rasters.`,
     totalTokens,
   };

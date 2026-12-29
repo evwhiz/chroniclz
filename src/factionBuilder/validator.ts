@@ -148,6 +148,36 @@ export function slugifyFactionId(name: string): CustomFactionId {
   return `custom_${body}`;
 }
 
+export function stripEntityPrefix(
+  rawId: string,
+  factionPrefix: string,
+  kindPrefixes: string[] = [],
+): string {
+  let clean = String(rawId || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const prefixes = [
+    'custom_spell_',
+    'custom_bldg_',
+    'custom_',
+    `${factionPrefix.toLowerCase()}_`,
+    ...kindPrefixes.map((k) => `${k.toLowerCase()}_`),
+  ];
+  let changed = true;
+  while (changed && clean.length > 0) {
+    changed = false;
+    for (const p of prefixes) {
+      if (p.length > 1 && clean.startsWith(p)) {
+        clean = clean.slice(p.length);
+        changed = true;
+      }
+    }
+  }
+  return clean;
+}
+
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -288,11 +318,17 @@ export function validateAndNormalizeFactionBundle(
     const rawUpg = matchingTier.find((c) => c.upgraded) ?? matchingTier[1];
 
     const baseName = cleanStr(rawBase?.name, `${rawName} Tier ${tier}`, 36);
-    const baseSlug = slugifyPart(rawBase?.id?.replace(/^custom_/, '') ?? baseName, `t${tier}`);
+    const baseSlug = slugifyPart(
+      rawBase?.id ? stripEntityPrefix(rawBase.id, shortPrefix) : baseName,
+      `t${tier}`,
+    );
     const baseId = `custom_${shortPrefix}_${baseSlug}` as CreatureId;
 
     const upgName = cleanStr(rawUpg?.name, `Elder ${baseName}`, 36);
-    const upgSlug = slugifyPart(rawUpg?.id?.replace(/^custom_/, '') ?? upgName, `t${tier}_upg`);
+    const upgSlug = slugifyPart(
+      rawUpg?.id ? stripEntityPrefix(rawUpg.id, shortPrefix) : upgName,
+      `t${tier}_upg`,
+    );
     const upgId = (upgSlug === baseSlug ? `custom_${shortPrefix}_${baseSlug}_upg` : `custom_${shortPrefix}_${upgSlug}`) as CreatureId;
 
     if (rawBase?.id) oldToNewCreatureId.set(rawBase.id, baseId);
@@ -385,7 +421,10 @@ export function validateAndNormalizeFactionBundle(
   for (const rs of rawSpells.slice(0, 8)) {
     if (!rs || typeof rs !== 'object') continue;
     const sName = cleanStr(rs.name, 'Arcane Surge', 36);
-    let slug = slugifyPart(String(rs.id ?? sName).replace(/^custom_spell_/i, '').replace(/^custom_/i, ''), 'surge');
+    let slug = slugifyPart(
+      rs.id ? stripEntityPrefix(String(rs.id), shortPrefix) : sName,
+      'surge',
+    );
     let spellId = `custom_spell_${shortPrefix}_${slug}` as SpellId;
     if (seenSpellIds.has(spellId)) {
       slug = `${slug}_${spells.length + 1}`;
@@ -465,7 +504,10 @@ export function validateAndNormalizeFactionBundle(
   for (const rh of rawHeroes.slice(0, 8)) {
     if (!rh || typeof rh !== 'object') continue;
     const hName = cleanStr(rh.name, `${rawName} Champion`, 32);
-    let slug = slugifyPart(String(rh.id ?? hName).replace(/^custom_/i, ''), 'hero');
+    let slug = slugifyPart(
+      rh.id ? stripEntityPrefix(String(rh.id), shortPrefix, ['hero']) : hName,
+      'hero',
+    );
     let heroId = `custom_${shortPrefix}_hero_${slug}`;
     if (seenHeroIds.has(heroId)) {
       heroId = `${heroId}_${heroes.length + 1}`;
@@ -597,7 +639,10 @@ export function validateAndNormalizeFactionBundle(
   for (const ra of rawArtifacts.slice(0, 6)) {
     if (!ra || typeof ra !== 'object') continue;
     const aName = cleanStr(ra.name, `${rawName} Relic`, 40);
-    let artId = `custom_${shortPrefix}_art_${slugifyPart(String(ra.id ?? aName).replace(/^custom_/i, ''), 'relic')}`;
+    let artId = `custom_${shortPrefix}_art_${slugifyPart(
+      ra.id ? stripEntityPrefix(String(ra.id), shortPrefix, ['art']) : aName,
+      'relic',
+    )}`;
     if (seenArtIds.has(artId)) artId = `${artId}_${artifacts.length + 1}`;
     seenArtIds.add(artId);
 
@@ -680,7 +725,10 @@ export function validateAndNormalizeFactionBundle(
   );
   for (const rs of rawSpecials.slice(0, 4)) {
     const spName = cleanStr(rs.name, `${rawName} Sanctum`, 40);
-    let spId = `custom_bldg_${shortPrefix}_${slugifyPart(rs.id.replace(/^custom_bldg_/i, '').replace(/^custom_/i, ''), 'special')}` as BuildingId;
+    let spId = `custom_bldg_${shortPrefix}_${slugifyPart(
+      stripEntityPrefix(rs.id, shortPrefix),
+      'special',
+    )}` as BuildingId;
     if (seenSpecialIds.has(spId)) spId = `${spId}_${seenSpecialIds.size + 1}` as BuildingId;
     seenSpecialIds.add(spId);
 
@@ -896,3 +944,83 @@ export function analyzeFactionBalance(bundle: CustomFactionBundle): FactionBalan
     hints: hints.slice(0, 5),
   };
 }
+
+// -----------------------------------------------------------------------------
+// Change Summary (concise, clickable pills in the Forge chat log)
+// -----------------------------------------------------------------------------
+
+function formatTerrainLabel(t: TerrainType): string {
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+export function summarizeBundleChanges(
+  prev: CustomFactionBundle | null,
+  next: CustomFactionBundle,
+): string[] {
+  const items: string[] = [];
+  const t1Base = next.creatures.find((c) => c.tier === 1 && !c.upgraded) ?? next.creatures[0];
+  const t7Base = next.creatures.find((c) => c.tier === 7 && !c.upgraded) ?? next.creatures[next.creatures.length - 1];
+  const dwellings = next.buildings.filter((b) => b.category === 'dwelling' && !b.upgradedDwelling).length;
+  const specials = next.buildings.filter((b) => b.category === 'special').length;
+
+  const metaChanged =
+    !prev ||
+    prev.meta.name !== next.meta.name ||
+    prev.meta.alignment !== next.meta.alignment ||
+    prev.meta.nativeTerrain !== next.meta.nativeTerrain ||
+    prev.meta.accentHex !== next.meta.accentHex ||
+    prev.meta.secondaryHex !== next.meta.secondaryHex ||
+    prev.meta.description !== next.meta.description ||
+    prev.meta.grailBuildingName !== next.meta.grailBuildingName ||
+    prev.visualTemplate !== next.visualTemplate;
+  if (metaChanged) {
+    items.push(
+      `Faction: ${next.meta.name} (${next.meta.alignment} · ${formatTerrainLabel(next.meta.nativeTerrain)})`,
+    );
+  }
+
+  const creaturesChanged =
+    !prev || JSON.stringify(prev.creatures) !== JSON.stringify(next.creatures);
+  if (creaturesChanged && t1Base && t7Base) {
+    items.push(`Creatures: ${t1Base.name} → ${t7Base.name} (${next.creatures.length})`);
+  }
+
+  const heroesChanged =
+    !prev || JSON.stringify(prev.heroes) !== JSON.stringify(next.heroes);
+  if (heroesChanged) {
+    const names = next.heroes.slice(0, 3).map((h) => h.name).join(', ');
+    const more = next.heroes.length > 3 ? ` +${next.heroes.length - 3}` : '';
+    items.push(`Heroes: ${names}${more}`);
+  }
+
+  const spellsChanged =
+    !prev || JSON.stringify(prev.spells) !== JSON.stringify(next.spells);
+  if (spellsChanged) {
+    const names = next.spells.slice(0, 3).map((s) => s.name).join(', ');
+    const more = next.spells.length > 3 ? ` +${next.spells.length - 3}` : '';
+    items.push(
+      next.spells.length > 0 ? `Spells: ${names}${more}` : 'Spells: none',
+    );
+  }
+
+  const artifactsChanged =
+    !prev || JSON.stringify(prev.artifacts) !== JSON.stringify(next.artifacts);
+  if (artifactsChanged) {
+    const names = next.artifacts.slice(0, 2).map((a) => a.name).join(', ');
+    const more = next.artifacts.length > 2 ? ` +${next.artifacts.length - 2}` : '';
+    items.push(
+      next.artifacts.length > 0 ? `Relics: ${names}${more}` : 'Relics: none',
+    );
+  }
+
+  const townChanged =
+    !prev ||
+    JSON.stringify(prev.buildings) !== JSON.stringify(next.buildings) ||
+    JSON.stringify(prev.townNames) !== JSON.stringify(next.townNames);
+  if (townChanged) {
+    items.push(`Town: ${dwellings} dwellings + ${specials} specials`);
+  }
+
+  return items.slice(0, 6);
+}
+

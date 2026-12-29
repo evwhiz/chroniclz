@@ -18,6 +18,7 @@ import {
   EyeOff,
   Play,
   Plus,
+  PlusCircle,
   RefreshCw,
   Save,
   Send,
@@ -35,16 +36,27 @@ import {
   CORE_FACTIONS,
   RESOURCE_TYPES,
   SPELL_SCHOOLS,
+  type ArtifactEffect,
+  type ArtifactRarity,
+  type ArtifactSlotType,
+  type BuildingId,
   type CoreFactionId,
+  type CreatureAbilityId,
   type CreatureDefinition,
+  type CreatureId,
   type CustomArtAsset,
   type CustomBuildingSpecialEffect,
   type CustomFactionBundle,
   type CustomGrailBonusKind,
   type FactionId,
   type HeroClassId,
+  type PrimaryStats,
   type ResourceType,
+  type SpellId,
   type SpellSchool,
+  type SpellTargetType,
+  type SpellTier,
+  type StatusEffectType,
   type TerrainType,
 } from '../core';
 import {
@@ -55,8 +67,10 @@ import {
   analyzeFactionBalance,
   applyArtAssetToBundle,
   applyFactionPatch,
+  buildSpellScaling,
   clearAiTokenConfig,
   clearArtAssetFromBundle,
+  createBlankCustomFaction,
   generateFactionArtSheet,
   generateSvgArtBatch,
   getStarterFactionBlueprints,
@@ -64,9 +78,9 @@ import {
   loadAiTokenConfig,
   runFactionAdvisorTurn,
   runFullFactionForge,
-  runStageGeneration,
   sanitizeSvgMarkup,
   saveAiTokenConfig,
+  slugifyFactionId,
   testAiConnection,
   upgradeAssetWithGeminiImage,
   validateAndNormalizeFactionBundle,
@@ -75,7 +89,7 @@ import {
   type ArtSheetKind,
   type BuilderArtTarget,
   type BuilderChatMessage,
-  type BuilderStage,
+  type SimpleSpellMode,
   type StageProgressEvent,
 } from '../factionBuilder';
 import { getFactionCreatures, getFactionHeroes } from '../data';
@@ -95,19 +109,58 @@ export interface FactionBuilderModalProps {
 
 type ShowcaseTab = 'overview' | 'creatures' | 'heroes' | 'spells' | 'town' | 'bundle';
 
-const STAGE_STEPS: Array<{ id: BuilderStage; label: string; tab: ShowcaseTab }> = [
-  { id: 'concept', label: 'Concept', tab: 'overview' },
-  { id: 'creatures', label: 'Creatures', tab: 'creatures' },
-  { id: 'heroes', label: 'Heroes', tab: 'heroes' },
-  { id: 'spells', label: 'Spells & Relics', tab: 'spells' },
-  { id: 'town', label: 'Town', tab: 'town' },
-  { id: 'visuals', label: 'Art Code', tab: 'overview' },
-  { id: 'review', label: 'Bundle', tab: 'bundle' },
-];
-
 const TERRAIN_OPTIONS: TerrainType[] = ['grass', 'dirt', 'sand', 'snow', 'swamp', 'rough', 'lava', 'subterranean'];
 const GRAIL_OPTIONS: CustomGrailBonusKind[] = ['morale', 'luck', 'spell_power', 'attack', 'necromancy', 'defense', 'speed'];
 const HERO_CLASSES: HeroClassId[] = ['knight', 'cleric', 'death_knight', 'necromancer', 'ranger', 'druid', 'alchemist', 'wizard', 'demoniac', 'heretic'];
+const PRIMARY_STATS_KEYS: Array<keyof PrimaryStats> = ['attack', 'defense', 'power', 'knowledge'];
+const SPELL_TARGET_OPTIONS: SpellTargetType[] = ['single_enemy', 'all_enemies', 'single_ally', 'all_allies', 'hex_area_1'];
+const SPELL_STATUS_OPTIONS: StatusEffectType[] = ['haste', 'bless', 'shield', 'prayer', 'bloodlust', 'precision', 'slow', 'curse', 'weakness', 'blind', 'misfortune'];
+const ARTIFACT_SLOTS: ArtifactSlotType[] = ['weapon', 'shield', 'helm', 'torso', 'cape', 'neck', 'ring', 'feet', 'misc'];
+const ARTIFACT_RARITIES: ArtifactRarity[] = ['treasure', 'minor', 'major', 'relic'];
+const ARTIFACT_EFFECT_KINDS: Array<{ kind: ArtifactEffect['kind']; label: string }> = [
+  { kind: 'primary_stat', label: 'Primary Stat' },
+  { kind: 'morale', label: 'Morale' },
+  { kind: 'luck', label: 'Luck' },
+  { kind: 'speed', label: 'Combat Speed' },
+  { kind: 'movement', label: 'Adventure Move' },
+  { kind: 'mana_regen', label: 'Mana Regen' },
+];
+const COMMON_CORE_SPELLS: Array<{ id: string; name: string }> = [
+  { id: 'magic_arrow', name: 'Magic Arrow' },
+  { id: 'haste', name: 'Haste' },
+  { id: 'bless', name: 'Bless' },
+  { id: 'cure', name: 'Cure' },
+  { id: 'slow', name: 'Slow' },
+  { id: 'shield', name: 'Shield' },
+];
+const EDITABLE_ABILITIES: CreatureAbilityId[] = [
+  'flying',
+  'shooter',
+  'no_melee_penalty',
+  'no_obstacle_penalty',
+  'double_strike',
+  'double_shot',
+  'no_retaliation',
+  'extra_retaliation',
+  'jousting',
+  'dragon_breath',
+  'morale_aura',
+  'life_drain',
+  'regenerate_top',
+  'fear',
+  'magic_immunity',
+  'spell_immunity_1_3',
+  'undead',
+  'archangel_resurrect',
+];
+
+function tabFromSummaryChip(item: string): ShowcaseTab {
+  if (item.startsWith('Creatures:')) return 'creatures';
+  if (item.startsWith('Heroes:')) return 'heroes';
+  if (item.startsWith('Spells:') || item.startsWith('Relics:')) return 'spells';
+  if (item.startsWith('Town:')) return 'town';
+  return 'overview';
+}
 
 function getAssetForTarget(bundle: CustomFactionBundle, target: BuilderArtTarget): CustomArtAsset | undefined {
   switch (target.kind) {
@@ -232,8 +285,17 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     savedFactions[0] ? JSON.parse(JSON.stringify(savedFactions[0])) as CustomFactionBundle : starters[0],
   );
   const [undoStack, setUndoStack] = useState<CustomFactionBundle[]>([]);
-  const [activeStage, setActiveStage] = useState<BuilderStage>('concept');
   const [activeTab, setActiveTab] = useState<ShowcaseTab>('overview');
+  const [mobilePane, setMobilePane] = useState<'forge' | 'showcase'>('showcase');
+  const [createWizardOpen, setCreateWizardOpen] = useState<boolean>(() => savedFactions.length === 0);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+
+  // Quick-Start Wizard Fields
+  const [wizardName, setWizardName] = useState('');
+  const [wizardAlignment, setWizardAlignment] = useState<'auto' | 'Good' | 'Evil'>('auto');
+  const [wizardTerrain, setWizardTerrain] = useState<'auto' | TerrainType>('auto');
+  const [wizardDesc, setWizardDesc] = useState('');
+
   const [selectedCreatureId, setSelectedCreatureId] = useState<string>(() => bundle.creatures[0]?.id ?? '');
   const [spriteFlipped, setSpriteFlipped] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<string>(() => bundle.heroes[0]?.id ?? '');
@@ -249,12 +311,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Welcome to the Faction Forge & Showcase! Pick a starter blueprint, describe a custom realm to forge it offline for free, or connect a low-cost Gemini / OpenAI-compatible token to co-design stats and SVG artwork code.',
+      text: 'Describe a faction to forge it right away in Local Mode (zero setup needed) — name your units, heroes, spells, alignment, and homeland! Or use the quick edit chips below, or click + New Faction anytime.',
       timestamp: new Date().toISOString(),
       suggestedPrompts: [
-        'A sunken coral empire with tidal magic and sea leviathans',
-        'A clockwork brass sky-citadel with voltaic riflemen',
-        'A fungal deepwood coven with poison spores and bog wyrms',
+        'Make Tier 7 a flying dragon with dragon breath',
+        'Shift colors to emerald and antique gold',
+        'Give heroes stronger starting armies',
       ],
     },
   ]);
@@ -278,12 +340,13 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
   const pushToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3400);
   };
 
-  const commitBundle = (next: CustomFactionBundle) => {
+  const commitBundle = (next: CustomFactionBundle, markDirty = true) => {
     setUndoStack((prev) => [...prev.slice(-9), bundle]);
     setBundle(next);
+    if (markDirty) setHasUnsavedChanges(true);
     if (!next.creatures.some((c) => c.id === selectedCreatureId)) {
       setSelectedCreatureId(next.creatures[0]?.id ?? '');
     }
@@ -297,6 +360,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
       setBundle(last);
+      setHasUnsavedChanges(true);
       return prev.slice(0, -1);
     });
   };
@@ -308,21 +372,37 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     ]);
   };
 
+  const stageForTab = activeTab === 'bundle' ? 'review' : activeTab === 'overview' ? 'concept' : activeTab;
+
   const handleSendPrompt = async (overrideText?: string) => {
     const text = (overrideText ?? promptText).trim();
     if (!text || busy) return;
     setPromptText('');
-    appendChat({ role: 'user', text, stage: activeStage });
+    appendChat({ role: 'user', text, stage: stageForTab });
     setBusy(true);
     try {
-      const res = await runFactionAdvisorTurn(tokenConfig, bundle, chat, text, activeStage);
+      const res = await runFactionAdvisorTurn(tokenConfig, bundle, chat, text, stageForTab);
       if (res.patch) {
-        commitBundle(applyFactionPatch(bundle, res.patch));
+        if (res.replaceBundle) {
+          const nextName = res.patch.meta?.name ?? 'Custom Realm';
+          const forged = validateAndNormalizeFactionBundle({
+            ...res.patch,
+            id: slugifyFactionId(nextName),
+          }).value;
+          commitBundle(forged);
+          setActiveTab('overview');
+          setMobilePane('showcase');
+          pushToast(`Forged "${forged.meta.name}"!`);
+        } else {
+          commitBundle(applyFactionPatch(bundle, res.patch));
+          pushToast(res.appliedSummary?.[0] ?? `Updated "${bundle.meta.name}"!`);
+        }
       }
       appendChat({
         role: 'assistant',
         text: res.reply,
-        stage: activeStage,
+        stage: stageForTab,
+        appliedSummary: res.appliedSummary,
         suggestedPrompts: res.suggestedPrompts,
         usage: res.usage,
       });
@@ -337,23 +417,31 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     }
   };
 
-  const handleForgeFull = async () => {
-    const concept = promptText.trim() || bundle.conceptPrompt || bundle.meta.description || bundle.meta.name;
+  const runForgeWithConcept = async (concept: string) => {
+    const cleanConcept = concept.trim() || bundle.conceptPrompt || bundle.meta.description || bundle.meta.name;
     if (busy) return;
     setBusy(true);
-    setProgress({ stage: 'concept', message: 'Starting faction forge...', progressPct: 5 });
-    appendChat({ role: 'user', text: `Forge full faction: ${concept}`, stage: 'concept' });
+    setProgress({ stage: 'concept', message: 'Starting faction forge...', progressPct: 10 });
+    appendChat({ role: 'user', text: `Forge full faction: ${cleanConcept}`, stage: 'concept' });
     try {
-      const res = await runFullFactionForge(tokenConfig, concept, (ev) => setProgress(ev));
+      const res = await runFullFactionForge(tokenConfig, cleanConcept, (ev) => setProgress(ev));
       commitBundle(res.bundle);
+      setCreateWizardOpen(false);
       setActiveTab('overview');
+      setMobilePane('showcase');
       appendChat({
         role: 'assistant',
         text: res.summary,
         stage: 'review',
+        appliedSummary: res.appliedSummary,
+        suggestedPrompts: [
+          'Make Tier 7 a flying dragon with dragon breath',
+          'Shift colors to emerald and antique gold',
+          'Give heroes stronger starting armies',
+        ],
         usage: res.totalTokens ? { totalTokens: res.totalTokens, model: tokenConfig.model } : undefined,
       });
-      pushToast(`Forged ${res.bundle.meta.name}!`);
+      pushToast(`Forged "${res.bundle.meta.name}"! Review tabs & click Save & Play.`);
     } catch (err) {
       appendChat({
         role: 'assistant',
@@ -366,28 +454,41 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     }
   };
 
-  const handleDraftStage = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await runStageGeneration(
-        tokenConfig,
-        bundle,
-        activeStage,
-        promptText.trim() || bundle.conceptPrompt,
-      );
-      commitBundle(res.bundle);
-      appendChat({ role: 'assistant', text: res.reply, stage: activeStage, usage: res.usage });
-      pushToast(`Updated ${activeStage} stage.`);
-    } catch (err) {
-      appendChat({
-        role: 'assistant',
-        text: err instanceof Error ? err.message : 'Stage draft failed.',
-        error: true,
-      });
-    } finally {
-      setBusy(false);
+  const handleForgeFull = async () => {
+    const concept = promptText.trim() || bundle.conceptPrompt || bundle.meta.description || bundle.meta.name;
+    setPromptText('');
+    await runForgeWithConcept(concept);
+  };
+
+  const handleWizardForge = async () => {
+    const parts: string[] = [];
+    if (wizardName.trim()) parts.push(`The ${wizardName.trim()} faction.`);
+    if (wizardDesc.trim()) parts.push(wizardDesc.trim());
+    if (wizardAlignment !== 'auto') parts.push(`This is a ${wizardAlignment.toLowerCase()} faction.`);
+    if (wizardTerrain !== 'auto') parts.push(`Normally dwelling in ${wizardTerrain === 'grass' ? 'The woodlands' : wizardTerrain}.`);
+    const combined = parts.join(' ').trim();
+    if (!combined) {
+      pushToast('Enter a faction name or description first, or click Start Blank.');
+      return;
     }
+    await runForgeWithConcept(combined);
+  };
+
+  const handleStartBlank = () => {
+    const blank = createBlankCustomFaction(wizardName.trim() || 'My Custom Faction');
+    if (wizardAlignment !== 'auto') blank.meta.alignment = wizardAlignment;
+    if (wizardTerrain !== 'auto') blank.meta.nativeTerrain = wizardTerrain;
+    const normalized = validateAndNormalizeFactionBundle(blank).value;
+    commitBundle(normalized);
+    setCreateWizardOpen(false);
+    setActiveTab('overview');
+    setMobilePane('showcase');
+    appendChat({
+      role: 'assistant',
+      text: `Created blank faction "${normalized.meta.name}". Edit creatures, heroes, spells, relics, and buildings directly in the tabs — then click Save & Play!`,
+      appliedSummary: [`Faction: ${normalized.meta.name} (${normalized.meta.alignment})`],
+    });
+    pushToast(`Created blank faction "${normalized.meta.name}".`);
   };
 
   const handleOpenArtEditor = (target: BuilderArtTarget) => {
@@ -501,12 +602,14 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const handleSaveToLibrary = async () => {
     const validated = validateAndNormalizeFactionBundle(bundle).value;
     setBundle(validated);
+    setHasUnsavedChanges(false);
     await onSaveFaction(validated);
     pushToast(`Saved "${validated.meta.name}" to library.`);
   };
 
   const handlePlayNow = async () => {
     const validated = validateAndNormalizeFactionBundle(bundle).value;
+    setHasUnsavedChanges(false);
     await onSaveFaction(validated);
     onPlayFaction(validated.id);
   };
@@ -529,7 +632,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       try {
         const imported = importCustomFactionJson(String(reader.result ?? ''));
         commitBundle(imported);
+        setCreateWizardOpen(false);
         setActiveTab('overview');
+        setMobilePane('showcase');
         pushToast(`Imported "${imported.meta.name}"!`);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Invalid bundle file.');
@@ -616,35 +721,51 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
       {/* Top Studio Header */}
       <header className="fb-header">
-        <div className="fb-brand">
-          <ArtPreviewImg
-            asset={bundle.assets.crest}
-            fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
-            alt={bundle.meta.name}
-            className="fb-header-crest"
-          />
-          <div>
-            <div className="fb-brand-row">
-              <span className="font-display fb-title">{bundle.meta.name}</span>
-              <span className="fb-badge" style={{ borderColor: ratingColor, color: ratingColor }}>
-                {balance.overallRating}
-              </span>
-              <span className="fb-badge">{bundle.meta.alignment}</span>
-              <span className="fb-badge">{humanizeId(bundle.meta.nativeTerrain)}</span>
+        <div className="fb-brand-top">
+          <div className="fb-brand">
+            <ArtPreviewImg
+              asset={bundle.assets.crest}
+              fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
+              alt={bundle.meta.name}
+              className="fb-header-crest"
+            />
+            <div style={{ minWidth: 0 }}>
+              <div className="fb-brand-row">
+                <span className="font-display fb-title">{bundle.meta.name}</span>
+                <span className="fb-badge" style={{ borderColor: ratingColor, color: ratingColor }}>
+                  {balance.overallRating}
+                </span>
+                <span className="fb-badge">{bundle.meta.alignment}</span>
+                <span className="fb-badge">{humanizeId(bundle.meta.nativeTerrain)}</span>
+              </div>
+              <div className="fb-subtitle">
+                {bundle.meta.subtitle} · {bundleKb} KB bundle{hasUnsavedChanges ? ' · Unsaved' : ''}
+              </div>
             </div>
-            <div className="fb-subtitle">{bundle.meta.subtitle} · {bundleKb} KB bundle</div>
           </div>
+          <button type="button" className="hud-icon-btn fb-close-btn" onClick={onClose} aria-label="Close Faction Builder">
+            <X size={16} />
+          </button>
         </div>
 
         <div className="fb-header-actions">
           <button
             type="button"
+            className="homm-btn fb-accent-btn"
+            onClick={() => setCreateWizardOpen(true)}
+            title="Start a brand-new custom faction"
+          >
+            <PlusCircle size={14} />
+            <span>New Faction</span>
+          </button>
+          <button
+            type="button"
             className="homm-btn"
             onClick={() => setTokenPopoverOpen((v) => !v)}
-            title="Configure BYOK low-cost AI token"
+            title="Configure optional Gemini / OpenAI-compatible AI token"
           >
             <Settings size={14} />
-            <span>{aiReady ? `${tokenConfig.model}` : 'AI Token (Offline)'}</span>
+            <span>{aiReady ? `${tokenConfig.model}` : 'Local Mode · Connect AI'}</span>
           </button>
           <button type="button" className="homm-btn" onClick={() => setLibraryOpen((v) => !v)}>
             <BookOpen size={14} />
@@ -658,16 +779,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
             <Download size={14} />
             <span>Export</span>
           </button>
-          <button type="button" className="homm-btn" onClick={() => void handleSaveToLibrary()}>
+          <button
+            type="button"
+            className="homm-btn"
+            onClick={() => void handleSaveToLibrary()}
+            title={hasUnsavedChanges ? 'You have unsaved changes' : 'All changes saved to library'}
+          >
             <Save size={14} />
-            <span>Save</span>
+            <span>
+              {hasUnsavedChanges ? 'Save*' : 'Saved'}
+              {hasUnsavedChanges && <span className="fb-dirty-dot" aria-hidden="true" />}
+            </span>
           </button>
           <button type="button" className="homm-btn fb-play-btn" onClick={() => void handlePlayNow()}>
             <Play size={14} />
-            <span>Play This Faction</span>
-          </button>
-          <button type="button" className="hud-icon-btn" onClick={onClose} aria-label="Close Faction Builder">
-            <X size={16} />
+            <span>Save &amp; Play</span>
           </button>
         </div>
       </header>
@@ -837,7 +963,10 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   type="button"
                   className="hud-icon-btn"
                   onClick={() => {
-                    commitBundle(JSON.parse(JSON.stringify(sf)) as CustomFactionBundle);
+                    commitBundle(JSON.parse(JSON.stringify(sf)) as CustomFactionBundle, false);
+                    setHasUnsavedChanges(false);
+                    setCreateWizardOpen(false);
+                    setMobilePane('showcase');
                     setLibraryOpen(false);
                   }}
                 >
@@ -859,37 +988,56 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
       {toast && <div className="fb-toast">{toast}</div>}
 
+      {/* Mobile Mode Toggle (shown <= 980px) */}
+      <div className="fb-mobile-mode-bar" role="tablist" aria-label="Studio workspace view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'forge'}
+          className={`fb-mobile-mode-btn ${mobilePane === 'forge' ? 'active' : ''}`}
+          onClick={() => setMobilePane('forge')}
+        >
+          <Wand2 size={14} />
+          <span>Forge &amp; Prompt</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'showcase'}
+          className={`fb-mobile-mode-btn ${mobilePane === 'showcase' ? 'active' : ''}`}
+          onClick={() => setMobilePane('showcase')}
+        >
+          <Shield size={14} />
+          <span>Showcase &amp; Edit</span>
+        </button>
+      </div>
+
       {/* Main Split Workspace */}
-      <div className="fb-workspace">
-        {/* Left Guided AI Co-Pilot Panel */}
+      <div className={`fb-workspace fb-mobile-${mobilePane}`}>
+        {/* Left Guided Forge Panel */}
         <aside className="fb-copilot">
-          <div className="fb-stepper">
-            {STAGE_STEPS.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={`fb-step ${activeStage === st.id ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveStage(st.id);
-                  setActiveTab(st.tab);
-                }}
-              >
-                {st.label}
-              </button>
-            ))}
+          <div className="fb-mode-strip">
+            <span className={`fb-mode-dot ${aiReady ? 'is-ai' : ''}`} aria-hidden="true" />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {aiReady ? `AI Active: ${tokenConfig.model}` : 'Local Forge Active (Instant · Free)'}
+            </span>
+            <button
+              type="button"
+              className="fb-link-btn"
+              onClick={() => setTokenPopoverOpen(true)}
+            >
+              {aiReady ? 'Settings' : 'Optional AI'}
+            </button>
           </div>
 
           <div className="fb-quick-actions">
             <button type="button" className="homm-btn fb-accent-btn" disabled={busy} onClick={() => void handleForgeFull()}>
               <Wand2 size={14} />
-              <span>Forge Full Faction</span>
-            </button>
-            <button type="button" className="homm-btn" disabled={busy} onClick={() => void handleDraftStage()}>
-              <Sparkles size={14} />
-              <span>Draft Stage</span>
+              <span>Forge New Faction</span>
             </button>
             <button type="button" className="hud-icon-btn" disabled={undoStack.length === 0} onClick={handleUndo} title="Undo last change">
               <Undo2 size={14} />
+              <span>Undo</span>
             </button>
           </div>
 
@@ -903,6 +1051,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   className="fb-chip"
                   onClick={() => {
                     commitBundle(JSON.parse(JSON.stringify(bp)) as CustomFactionBundle);
+                    setActiveTab('overview');
+                    setMobilePane('showcase');
                     pushToast(`Loaded "${bp.meta.name}" blueprint.`);
                   }}
                 >
@@ -923,6 +1073,25 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
             {chat.map((m) => (
               <div key={m.id} className={`fb-chat-msg ${m.role} ${m.error ? 'err' : ''}`}>
                 <div className="fb-chat-text">{m.text}</div>
+                {m.appliedSummary?.length ? (
+                  <div className="fb-applied-chips">
+                    {m.appliedSummary.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        className="fb-applied-chip"
+                        onClick={() => {
+                          setActiveTab(tabFromSummaryChip(item));
+                          setMobilePane('showcase');
+                        }}
+                        title="Tap to inspect & edit this section"
+                      >
+                        <Check size={11} />
+                        <span>{item}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 {m.usage?.totalTokens ? (
                   <div className="fb-chat-meta">{m.usage.model} · {m.usage.totalTokens} tokens</div>
                 ) : null}
@@ -948,7 +1117,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           <div className="fb-composer">
             <textarea
               className="homm-input fb-textarea"
-              placeholder="Describe your faction, monsters, heroes, spells, or request edits..."
+              placeholder="Describe a new faction (name, monsters, heroes, spells, alignment, terrain) or request edits like 'Add hero Aria'..."
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
               onKeyDown={(e) => {
@@ -1041,6 +1210,45 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   </div>
                 </div>
 
+                {/* Live Faction Contents Summary */}
+                <div className="fb-card fb-span-2">
+                  <h3 className="fb-card-title">What&apos;s In This Faction (Tap Any Box to Edit)</h3>
+                  <div className="fb-summary-strip">
+                    <button type="button" className="fb-summary-box" onClick={() => setActiveTab('creatures')}>
+                      <div className="fb-summary-label">
+                        <Swords size={13} /> Creatures ({bundle.creatures.length})
+                      </div>
+                      <div className="fb-summary-value">
+                        {bundle.creatures.filter((c) => !c.upgraded).map((c) => c.name).join(' · ')}
+                      </div>
+                    </button>
+                    <button type="button" className="fb-summary-box" onClick={() => setActiveTab('heroes')}>
+                      <div className="fb-summary-label">
+                        <Sparkles size={13} /> Heroes ({bundle.heroes.length})
+                      </div>
+                      <div className="fb-summary-value">
+                        {bundle.heroes.map((h) => h.name).join(' · ')}
+                      </div>
+                    </button>
+                    <button type="button" className="fb-summary-box" onClick={() => setActiveTab('spells')}>
+                      <div className="fb-summary-label">
+                        <BookOpen size={13} /> Spells ({bundle.spells.length})
+                      </div>
+                      <div className="fb-summary-value">
+                        {bundle.spells.length ? bundle.spells.map((s) => s.name).join(' · ') : 'None yet — tap to add'}
+                      </div>
+                    </button>
+                    <button type="button" className="fb-summary-box" onClick={() => setActiveTab('spells')}>
+                      <div className="fb-summary-label">
+                        <Shield size={13} /> Relics ({bundle.artifacts.length})
+                      </div>
+                      <div className="fb-summary-value">
+                        {bundle.artifacts.length ? bundle.artifacts.map((a) => a.name).join(' · ') : 'None yet — tap to add'}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="fb-card">
                   <h3 className="fb-card-title">Realm Identity</h3>
                   <div className="fb-form-grid">
@@ -1051,6 +1259,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     <label className="fb-field">
                       <span>Subtitle</span>
                       <input className="homm-input" value={bundle.meta.subtitle} onChange={(e) => handleUpdateMeta({ subtitle: e.target.value })} />
+                    </label>
+                    <label className="fb-field fb-field-full">
+                      <span>Description</span>
+                      <textarea className="homm-input" rows={2} value={bundle.meta.description} onChange={(e) => handleUpdateMeta({ description: e.target.value })} />
+                    </label>
+                    <label className="fb-field fb-field-full">
+                      <span>Town Names (comma-separated)</span>
+                      <input
+                        className="homm-input"
+                        value={bundle.townNames.join(', ')}
+                        onChange={(e) => {
+                          const names = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                          commitBundle(applyFactionPatch(bundle, { townNames: names.length ? names : [bundle.meta.name] }));
+                        }}
+                      />
                     </label>
                     <label className="fb-field">
                       <span>Alignment</span>
@@ -1218,6 +1441,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   </div>
                   <div className="fb-form-grid" style={{ marginTop: 14 }}>
                     <label className="fb-field"><span>Name</span><input className="homm-input" value={selectedCreature.name} onChange={(e) => handleUpdateCreature(selectedCreature.id, { name: e.target.value })} /></label>
+                    <label className="fb-field"><span>Plural Name</span><input className="homm-input" value={selectedCreature.pluralName} onChange={(e) => handleUpdateCreature(selectedCreature.id, { pluralName: e.target.value })} /></label>
+                    <label className="fb-field fb-field-full"><span>Description</span><textarea className="homm-input" rows={2} value={selectedCreature.description} onChange={(e) => handleUpdateCreature(selectedCreature.id, { description: e.target.value })} /></label>
                     <label className="fb-field"><span>Attack</span><input className="homm-input" type="number" value={selectedCreature.attack} onChange={(e) => handleUpdateCreature(selectedCreature.id, { attack: Number(e.target.value) })} /></label>
                     <label className="fb-field"><span>Defense</span><input className="homm-input" type="number" value={selectedCreature.defense} onChange={(e) => handleUpdateCreature(selectedCreature.id, { defense: Number(e.target.value) })} /></label>
                     <label className="fb-field"><span>Min Dmg</span><input className="homm-input" type="number" value={selectedCreature.minDamage} onChange={(e) => handleUpdateCreature(selectedCreature.id, { minDamage: Number(e.target.value) })} /></label>
@@ -1226,13 +1451,65 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     <label className="fb-field"><span>Speed</span><input className="homm-input" type="number" value={selectedCreature.speed} onChange={(e) => handleUpdateCreature(selectedCreature.id, { speed: Number(e.target.value) })} /></label>
                     <label className="fb-field"><span>Growth / Wk</span><input className="homm-input" type="number" value={selectedCreature.weeklyGrowth} onChange={(e) => handleUpdateCreature(selectedCreature.id, { weeklyGrowth: Number(e.target.value) })} /></label>
                     <label className="fb-field"><span>Gold Cost</span><input className="homm-input" type="number" value={selectedCreature.cost.gold ?? 0} onChange={(e) => handleUpdateCreature(selectedCreature.id, { cost: { ...selectedCreature.cost, gold: Number(e.target.value) } })} /></label>
+                    <label className="fb-field">
+                      <span>Size</span>
+                      <select className="homm-select" value={selectedCreature.size} onChange={(e) => handleUpdateCreature(selectedCreature.id, { size: Number(e.target.value) === 2 ? 2 : 1 })}>
+                        <option value={1}>1-Hex Unit</option>
+                        <option value={2}>2-Hex Large</option>
+                      </select>
+                    </label>
+                    <label className="fb-field">
+                      <span>Ranged Shots</span>
+                      <input
+                        className="homm-input"
+                        type="number"
+                        min={0}
+                        max={48}
+                        value={selectedCreature.shots}
+                        onChange={(e) => {
+                          const shots = Math.max(0, Math.min(48, Number(e.target.value) || 0));
+                          const abs = new Set<CreatureAbilityId>(selectedCreature.abilities);
+                          if (shots > 0) abs.add('shooter');
+                          else abs.delete('shooter');
+                          handleUpdateCreature(selectedCreature.id, { shots, abilities: Array.from(abs) });
+                        }}
+                      />
+                    </label>
                   </div>
-                  <div className="fb-chip-row" style={{ marginTop: 12 }}>
-                    {selectedCreature.abilities.map((ab) => (
-                      <span key={ab} className="fb-badge" title={CREATURE_ABILITY_INFO[ab]?.description}>
-                        {CREATURE_ABILITY_INFO[ab]?.name ?? humanizeId(ab)}
-                      </span>
-                    ))}
+                  <div style={{ marginTop: 12 }}>
+                    <div className="fb-muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase', marginBottom: 6 }}>
+                      Combat Abilities (tap to toggle)
+                    </div>
+                    <div className="fb-ability-picker">
+                      {EDITABLE_ABILITIES.map((ab) => {
+                        const active = selectedCreature.abilities.includes(ab);
+                        return (
+                          <button
+                            key={ab}
+                            type="button"
+                            className={`fb-ability-chip ${active ? 'active' : ''}`}
+                            title={CREATURE_ABILITY_INFO[ab]?.description}
+                            onClick={() => {
+                              const nextSet = new Set<CreatureAbilityId>(selectedCreature.abilities);
+                              let nextShots = selectedCreature.shots;
+                              if (active) {
+                                nextSet.delete(ab);
+                                if (ab === 'shooter') nextShots = 0;
+                              } else {
+                                nextSet.add(ab);
+                                if (ab === 'shooter' && nextShots < 8) nextShots = 12;
+                              }
+                              handleUpdateCreature(selectedCreature.id, {
+                                abilities: Array.from(nextSet),
+                                shots: nextShots,
+                              });
+                            }}
+                          >
+                            {CREATURE_ABILITY_INFO[ab]?.name ?? humanizeId(ab)}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1266,12 +1543,20 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       type="button"
                       className="homm-btn"
                       onClick={() => {
+                        const short = bundle.id.slice(7, 20);
+                        const idx = bundle.heroes.length + 1;
                         const newHero = {
                           ...selectedHero,
-                          id: `${bundle.id}_hero_${Date.now()}`,
-                          name: `Champion ${bundle.heroes.length + 1}`,
+                          id: `custom_${short}_hero_champion_${idx}_${Date.now().toString(36).slice(-3)}`,
+                          name: `Champion ${idx}`,
+                          startingArmy: selectedHero.startingArmy.map((s) => ({ ...s })),
+                          startingSkills: selectedHero.startingSkills.map((s) => ({ ...s })),
+                          startingSpells: [...selectedHero.startingSpells],
+                          specialty: { ...selectedHero.specialty },
                         };
-                        commitBundle(applyFactionPatch(bundle, { heroes: [...bundle.heroes, newHero] }));
+                        const next = applyFactionPatch(bundle, { heroes: [...bundle.heroes, newHero] });
+                        commitBundle(next);
+                        setSelectedHeroId(next.heroes[next.heroes.length - 1]?.id ?? '');
                       }}
                     >
                       <Plus size={14} /> Add Hero
@@ -1287,7 +1572,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       style={{ width: 120, height: 120, borderRadius: 12 }}
                     />
                     <div style={{ flex: 1 }}>
-                      <h3 className="font-display" style={{ margin: 0, color: bundle.meta.accentHex }}>{selectedHero.name}</h3>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <h3 className="font-display" style={{ margin: 0, color: bundle.meta.accentHex }}>{selectedHero.name}</h3>
+                        {bundle.heroes.length > 1 && (
+                          <button
+                            type="button"
+                            className="hud-icon-btn fb-danger-btn"
+                            onClick={() => {
+                              const remaining = bundle.heroes.filter((h) => h.id !== selectedHero.id);
+                              commitBundle(applyFactionPatch(bundle, { heroes: remaining }));
+                            }}
+                          >
+                            <Trash2 size={13} /> Delete Hero
+                          </button>
+                        )}
+                      </div>
                       <div className="fb-muted">{selectedHero.title} · {selectedHero.heroClassLabel ?? humanizeId(selectedHero.heroClass)}</div>
                       <p style={{ fontSize: '0.82rem', margin: '6px 0' }}>{selectedHero.biography}</p>
                       <div className="fb-inline-actions">
@@ -1313,13 +1612,182 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         {HERO_CLASSES.map((c) => <option key={c} value={c}>{humanizeId(c)}</option>)}
                       </select>
                     </label>
+                    <label className="fb-field fb-field-full">
+                      <span>Biography</span>
+                      <textarea className="homm-input" rows={2} value={selectedHero.biography} onChange={(e) => commitBundle(applyFactionPatch(bundle, { heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, biography: e.target.value } : h) }))} />
+                    </label>
+                    {PRIMARY_STATS_KEYS.map((statKey) => (
+                      <label key={statKey} className="fb-field">
+                        <span>Start {humanizeId(statKey)}</span>
+                        <input
+                          className="homm-input"
+                          type="number"
+                          min={0}
+                          max={6}
+                          value={selectedHero.startingStats[statKey]}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.min(6, Number(e.target.value) || 0));
+                            commitBundle(applyFactionPatch(bundle, {
+                              heroes: bundle.heroes.map((h) =>
+                                h.id === selectedHero.id
+                                  ? { ...h, startingStats: { ...h.startingStats, [statKey]: val } }
+                                  : h,
+                              ),
+                            }));
+                          }}
+                        />
+                      </label>
+                    ))}
+                    <label className="fb-field fb-field-full">
+                      <span>Starting Spell</span>
+                      <select
+                        className="homm-select"
+                        value={selectedHero.startingSpells[0] ?? 'magic_arrow'}
+                        onChange={(e) => {
+                          commitBundle(applyFactionPatch(bundle, {
+                            heroes: bundle.heroes.map((h) =>
+                              h.id === selectedHero.id ? { ...h, startingSpells: [e.target.value as SpellId] } : h,
+                            ),
+                          }));
+                        }}
+                      >
+                        {bundle.spells.map((s) => (
+                          <option key={s.id} value={s.id}>Faction Spell: {s.name}</option>
+                        ))}
+                        {COMMON_CORE_SPELLS.map((s) => (
+                          <option key={s.id} value={s.id}>Core Spell: {s.name}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
-                  <div className="fb-muted" style={{ fontSize: '0.78rem', marginTop: 12 }}>
-                    <strong>Specialty:</strong> {selectedHero.specialty.label} — {selectedHero.specialty.description}
+
+                  {/* Starting Army Editor */}
+                  <div style={{ marginTop: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <span className="fb-muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase' }}>Starting Army</span>
+                      {selectedHero.startingArmy.length < 3 && (
+                        <button
+                          type="button"
+                          className="hud-icon-btn"
+                          onClick={() => {
+                            const nextArmy = [...selectedHero.startingArmy, { creatureId: bundle.creatures[0].id, count: 6 }];
+                            commitBundle(applyFactionPatch(bundle, {
+                              heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, startingArmy: nextArmy } : h),
+                            }));
+                          }}
+                        >
+                          <Plus size={12} /> Add Stack
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {selectedHero.startingArmy.map((slot, idx) => (
+                        <div key={`${slot.creatureId}_${idx}`} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <select
+                            className="homm-select"
+                            style={{ flex: 1 }}
+                            value={slot.creatureId}
+                            onChange={(e) => {
+                              const nextArmy = selectedHero.startingArmy.map((a, i) =>
+                                i === idx ? { ...a, creatureId: e.target.value as CreatureId } : a,
+                              );
+                              commitBundle(applyFactionPatch(bundle, {
+                                heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, startingArmy: nextArmy } : h),
+                              }));
+                            }}
+                          >
+                            {bundle.creatures.map((c) => (
+                              <option key={c.id} value={c.id}>T{c.tier}{c.upgraded ? '+' : ''} {c.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            className="homm-input"
+                            style={{ width: 72 }}
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={slot.count}
+                            onChange={(e) => {
+                              const count = Math.max(1, Math.min(60, Number(e.target.value) || 1));
+                              const nextArmy = selectedHero.startingArmy.map((a, i) =>
+                                i === idx ? { ...a, count } : a,
+                              );
+                              commitBundle(applyFactionPatch(bundle, {
+                                heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, startingArmy: nextArmy } : h),
+                              }));
+                            }}
+                          />
+                          {selectedHero.startingArmy.length > 1 && (
+                            <button
+                              type="button"
+                              className="hud-icon-btn fb-danger-btn"
+                              aria-label="Remove starting stack"
+                              onClick={() => {
+                                const nextArmy = selectedHero.startingArmy.filter((_, i) => i !== idx);
+                                commitBundle(applyFactionPatch(bundle, {
+                                  heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, startingArmy: nextArmy } : h),
+                                }));
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="fb-muted" style={{ fontSize: '0.78rem', marginTop: 6 }}>
-                    <strong>Starting Army:</strong>{' '}
-                    {selectedHero.startingArmy.map((s) => `${s.count}× ${bundle.creatures.find((c) => c.id === s.creatureId)?.name ?? s.creatureId}`).join(', ')}
+
+                  {/* Specialty Editor */}
+                  <div className="fb-form-grid" style={{ marginTop: 14 }}>
+                    <label className="fb-field">
+                      <span>Specialty Kind</span>
+                      <select
+                        className="homm-select"
+                        value={selectedHero.specialty.kind}
+                        onChange={(e) => {
+                          const kind = e.target.value as typeof selectedHero.specialty.kind;
+                          commitBundle(applyFactionPatch(bundle, {
+                            heroes: bundle.heroes.map((h) =>
+                              h.id === selectedHero.id
+                                ? {
+                                    ...h,
+                                    specialty: {
+                                      ...h.specialty,
+                                      kind,
+                                      targetId: kind === 'creature' ? bundle.creatures[0]?.id : kind === 'spell' ? bundle.spells[0]?.id : undefined,
+                                    },
+                                  }
+                                : h,
+                            ),
+                          }));
+                        }}
+                      >
+                        <option value="creature">Creature</option>
+                        <option value="spell">Spell</option>
+                        <option value="speed">Army Speed</option>
+                        <option value="stats">Stats</option>
+                      </select>
+                    </label>
+                    <label className="fb-field">
+                      <span>Specialty Label</span>
+                      <input
+                        className="homm-input"
+                        value={selectedHero.specialty.label}
+                        onChange={(e) => commitBundle(applyFactionPatch(bundle, {
+                          heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, specialty: { ...h.specialty, label: e.target.value } } : h),
+                        }))}
+                      />
+                    </label>
+                    <label className="fb-field fb-field-full">
+                      <span>Specialty Description</span>
+                      <input
+                        className="homm-input"
+                        value={selectedHero.specialty.description}
+                        onChange={(e) => commitBundle(applyFactionPatch(bundle, {
+                          heroes: bundle.heroes.map((h) => h.id === selectedHero.id ? { ...h, specialty: { ...h.specialty, description: e.target.value } } : h),
+                        }))}
+                      />
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1329,51 +1797,359 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
             {activeTab === 'spells' && (
               <div className="fb-overview-grid">
                 <div className="fb-card">
-                  <h3 className="fb-card-title">Custom Faction Spells</h3>
-                  {bundle.spells.map((sp) => (
-                    <div key={sp.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.spellIcons[sp.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'spellIcon', id: sp.id, label: sp.name })} alt={sp.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong>{sp.name}</strong>
-                          <span className="fb-badge">T{sp.tier} {humanizeId(sp.school)}</span>
-                          <select
-                            className="homm-select"
-                            style={{ fontSize: '0.7rem', padding: '2px 4px' }}
-                            value={sp.school}
-                            onChange={(e) => commitBundle(applyFactionPatch(bundle, { spells: bundle.spells.map((x) => x.id === sp.id ? { ...x, school: e.target.value as SpellSchool } : x) }))}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <h3 className="fb-card-title" style={{ margin: 0 }}>Custom Faction Spells ({bundle.spells.length}/8)</h3>
+                    {bundle.spells.length < 8 && (
+                      <button
+                        type="button"
+                        className="hud-icon-btn fb-accent-btn"
+                        onClick={() => {
+                          const short = bundle.id.slice(7, 20);
+                          const idx = bundle.spells.length + 1;
+                          const newSpell = {
+                            id: `custom_spell_${short}_spell_${idx}_${Date.now().toString(36).slice(-3)}` as SpellId,
+                            name: `New Spell ${idx}`,
+                            school: 'fire' as SpellSchool,
+                            tier: 2 as SpellTier,
+                            context: 'combat' as const,
+                            targetType: 'single_enemy' as SpellTargetType,
+                            description: 'Deals magic damage to a target enemy stack.',
+                            isDamageSpell: true,
+                            healAmount: false,
+                            vfxColorHex: bundle.meta.accentHex,
+                            factionAffinity: bundle.id,
+                            scaling: buildSpellScaling('damage', 2),
+                          };
+                          commitBundle(applyFactionPatch(bundle, { spells: [...bundle.spells, newSpell] }));
+                        }}
+                      >
+                        <Plus size={13} /> Add Spell
+                      </button>
+                    )}
+                  </div>
+                  {bundle.spells.map((sp) => {
+                    const spellMode: SimpleSpellMode = sp.healAmount
+                      ? 'heal'
+                      : sp.isDamageSpell
+                        ? 'damage'
+                        : sp.targetType === 'all_enemies' || sp.targetType === 'single_enemy'
+                          ? 'debuff'
+                          : 'buff';
+                    const isMass = sp.targetType === 'all_enemies' || sp.targetType === 'all_allies';
+                    const updateSpell = (patch: Partial<typeof sp>) => {
+                      commitBundle(applyFactionPatch(bundle, {
+                        spells: bundle.spells.map((x) => (x.id === sp.id ? { ...x, ...patch } : x)),
+                      }));
+                    };
+                    return (
+                      <div key={sp.id} className="fb-entity-card fb-entity-editor">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <ArtPreviewImg asset={bundle.assets.spellIcons[sp.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'spellIcon', id: sp.id, label: sp.name })} alt={sp.name} style={{ width: 46, height: 46, borderRadius: 8 }} />
+                          <input
+                            className="homm-input"
+                            style={{ flex: 1, fontWeight: 700 }}
+                            value={sp.name}
+                            onChange={(e) => updateSpell({ name: e.target.value })}
+                          />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'spellIcon', id: sp.id, label: sp.name })} title="Edit spell icon SVG">
+                            <Code size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="hud-icon-btn fb-danger-btn"
+                            title="Delete spell"
+                            onClick={() => commitBundle(applyFactionPatch(bundle, { spells: bundle.spells.filter((x) => x.id !== sp.id) }))}
                           >
-                            {SPELL_SCHOOLS.map((sc) => <option key={sc} value={sc}>{humanizeId(sc)}</option>)}
-                          </select>
+                            <Trash2 size={13} />
+                          </button>
                         </div>
-                        <div className="fb-muted" style={{ fontSize: '0.76rem', margin: '3px 0' }}>{sp.description}</div>
-                        <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                          None: {sp.scaling.none.manaCost}mp · Basic: {sp.scaling.basic.manaCost}mp · Adv: {sp.scaling.advanced.manaCost}mp · Exp: {sp.scaling.expert.manaCost}mp
+                        <textarea
+                          className="homm-input"
+                          rows={2}
+                          value={sp.description}
+                          onChange={(e) => updateSpell({ description: e.target.value })}
+                        />
+                        <div className="fb-form-grid">
+                          <label className="fb-field">
+                            <span>School</span>
+                            <select className="homm-select" value={sp.school} onChange={(e) => updateSpell({ school: e.target.value as SpellSchool })}>
+                              {SPELL_SCHOOLS.map((sc) => <option key={sc} value={sc}>{humanizeId(sc)}</option>)}
+                            </select>
+                          </label>
+                          <label className="fb-field">
+                            <span>Tier</span>
+                            <select
+                              className="homm-select"
+                              value={sp.tier}
+                              onChange={(e) => {
+                                const tier = Number(e.target.value) as SpellTier;
+                                updateSpell({
+                                  tier,
+                                  scaling: buildSpellScaling(spellMode, tier, { mass: isMass, statusEffect: sp.statusEffect }),
+                                });
+                              }}
+                            >
+                              {[1, 2, 3, 4, 5].map((t) => <option key={t} value={t}>Tier {t}</option>)}
+                            </select>
+                          </label>
+                          <label className="fb-field">
+                            <span>Type</span>
+                            <select
+                              className="homm-select"
+                              value={spellMode}
+                              onChange={(e) => {
+                                const m = e.target.value as SimpleSpellMode;
+                                const nextTarget: SpellTargetType = m === 'damage' || m === 'debuff' ? (isMass ? 'all_enemies' : 'single_enemy') : (isMass ? 'all_allies' : 'single_ally');
+                                const nextStatus: StatusEffectType | undefined = m === 'buff' ? 'haste' : m === 'debuff' ? 'weakness' : undefined;
+                                updateSpell({
+                                  isDamageSpell: m === 'damage',
+                                  healAmount: m === 'heal',
+                                  targetType: nextTarget,
+                                  statusEffect: nextStatus,
+                                  scaling: buildSpellScaling(m, sp.tier, { mass: isMass, statusEffect: nextStatus }),
+                                });
+                              }}
+                            >
+                              <option value="damage">Damage</option>
+                              <option value="heal">Heal</option>
+                              <option value="buff">Buff</option>
+                              <option value="debuff">Debuff</option>
+                            </select>
+                          </label>
+                          <label className="fb-field">
+                            <span>Target</span>
+                            <select
+                              className="homm-select"
+                              value={sp.targetType}
+                              onChange={(e) => {
+                                const targetType = e.target.value as SpellTargetType;
+                                updateSpell({
+                                  targetType,
+                                  scaling: buildSpellScaling(spellMode, sp.tier, {
+                                    baseMana: sp.scaling.none.manaCost,
+                                    baseValue: sp.scaling.none.baseValue,
+                                    powerMultiplier: sp.scaling.none.powerMultiplier,
+                                    mass: targetType === 'all_enemies' || targetType === 'all_allies',
+                                    statusEffect: sp.statusEffect,
+                                  }),
+                                });
+                              }}
+                            >
+                              {SPELL_TARGET_OPTIONS.map((t) => <option key={t} value={t}>{humanizeId(t)}</option>)}
+                            </select>
+                          </label>
+                          {(spellMode === 'buff' || spellMode === 'debuff') && (
+                            <label className="fb-field">
+                              <span>Status Effect</span>
+                              <select
+                                className="homm-select"
+                                value={sp.statusEffect ?? (spellMode === 'buff' ? 'haste' : 'weakness')}
+                                onChange={(e) => {
+                                  const statusEffect = e.target.value as StatusEffectType;
+                                  updateSpell({
+                                    statusEffect,
+                                    scaling: buildSpellScaling(spellMode, sp.tier, {
+                                      baseMana: sp.scaling.none.manaCost,
+                                      baseValue: sp.scaling.none.baseValue,
+                                      powerMultiplier: sp.scaling.none.powerMultiplier,
+                                      mass: isMass,
+                                      statusEffect,
+                                    }),
+                                  });
+                                }}
+                              >
+                                {SPELL_STATUS_OPTIONS.map((st) => <option key={st} value={st}>{humanizeId(st)}</option>)}
+                              </select>
+                            </label>
+                          )}
+                          <label className="fb-field">
+                            <span>Mana</span>
+                            <input
+                              className="homm-input"
+                              type="number"
+                              min={1}
+                              max={40}
+                              value={sp.scaling.none.manaCost}
+                              onChange={(e) => updateSpell({
+                                scaling: buildSpellScaling(spellMode, sp.tier, {
+                                  baseMana: Math.max(1, Math.min(40, Number(e.target.value) || 1)),
+                                  baseValue: sp.scaling.none.baseValue,
+                                  powerMultiplier: sp.scaling.none.powerMultiplier,
+                                  mass: isMass,
+                                  statusEffect: sp.statusEffect,
+                                }),
+                              })}
+                            />
+                          </label>
+                          <label className="fb-field">
+                            <span>Base Power</span>
+                            <input
+                              className="homm-input"
+                              type="number"
+                              min={0}
+                              max={300}
+                              value={sp.scaling.none.baseValue}
+                              onChange={(e) => updateSpell({
+                                scaling: buildSpellScaling(spellMode, sp.tier, {
+                                  baseMana: sp.scaling.none.manaCost,
+                                  baseValue: Math.max(0, Math.min(300, Number(e.target.value) || 0)),
+                                  powerMultiplier: sp.scaling.none.powerMultiplier,
+                                  mass: isMass,
+                                  statusEffect: sp.statusEffect,
+                                }),
+                              })}
+                            />
+                          </label>
+                          <label className="fb-field">
+                            <span>Power Mult</span>
+                            <input
+                              className="homm-input"
+                              type="number"
+                              min={0}
+                              max={80}
+                              value={sp.scaling.none.powerMultiplier}
+                              onChange={(e) => updateSpell({
+                                scaling: buildSpellScaling(spellMode, sp.tier, {
+                                  baseMana: sp.scaling.none.manaCost,
+                                  baseValue: sp.scaling.none.baseValue,
+                                  powerMultiplier: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
+                                  mass: isMass,
+                                  statusEffect: sp.statusEffect,
+                                }),
+                              })}
+                            />
+                          </label>
                         </div>
                       </div>
-                      <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'spellIcon', id: sp.id, label: sp.name })}>
-                        <Code size={13} />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
+                  {bundle.spells.length === 0 && (
+                    <div className="fb-muted" style={{ padding: '10px 0' }}>No custom spells yet. Click &ldquo;Add Spell&rdquo; above!</div>
+                  )}
                 </div>
+
                 <div className="fb-card">
-                  <h3 className="fb-card-title">Custom Faction Relics</h3>
-                  {bundle.artifacts.map((art) => (
-                    <div key={art.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.artifactIcons[art.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'artifactIcon', id: art.id, label: art.name })} alt={art.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong>{art.name}</strong>
-                          <span className="fb-badge">{humanizeId(art.rarity)} · {humanizeId(art.slotType)}</span>
-                        </div>
-                        <div className="fb-muted" style={{ fontSize: '0.76rem', marginTop: 3 }}>{art.description}</div>
-                      </div>
-                      <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'artifactIcon', id: art.id, label: art.name })}>
-                        <Code size={13} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <h3 className="fb-card-title" style={{ margin: 0 }}>Custom Faction Relics ({bundle.artifacts.length}/6)</h3>
+                    {bundle.artifacts.length < 6 && (
+                      <button
+                        type="button"
+                        className="hud-icon-btn fb-accent-btn"
+                        onClick={() => {
+                          const short = bundle.id.slice(7, 20);
+                          const idx = bundle.artifacts.length + 1;
+                          const newArt = {
+                            id: `custom_${short}_art_relic_${idx}_${Date.now().toString(36).slice(-3)}`,
+                            name: `New Relic ${idx}`,
+                            slotType: 'misc' as ArtifactSlotType,
+                            rarity: 'major' as ArtifactRarity,
+                            cost: 6000,
+                            description: 'Grants +2 Attack.',
+                            effects: [{ kind: 'primary_stat' as const, stat: 'attack' as keyof PrimaryStats, value: 2 }],
+                          };
+                          commitBundle(applyFactionPatch(bundle, { artifacts: [...bundle.artifacts, newArt] }));
+                        }}
+                      >
+                        <Plus size={13} /> Add Relic
                       </button>
-                    </div>
-                  ))}
+                    )}
+                  </div>
+                  {bundle.artifacts.map((art) => {
+                    const fx = art.effects[0] ?? { kind: 'primary_stat' as const, stat: 'attack' as keyof PrimaryStats, value: 2 };
+                    const updateArt = (patch: Partial<typeof art>) => {
+                      commitBundle(applyFactionPatch(bundle, {
+                        artifacts: bundle.artifacts.map((x) => (x.id === art.id ? { ...x, ...patch } : x)),
+                      }));
+                    };
+                    return (
+                      <div key={art.id} className="fb-entity-card fb-entity-editor">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <ArtPreviewImg asset={bundle.assets.artifactIcons[art.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'artifactIcon', id: art.id, label: art.name })} alt={art.name} style={{ width: 46, height: 46, borderRadius: 8 }} />
+                          <input
+                            className="homm-input"
+                            style={{ flex: 1, fontWeight: 700 }}
+                            value={art.name}
+                            onChange={(e) => updateArt({ name: e.target.value })}
+                          />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'artifactIcon', id: art.id, label: art.name })} title="Edit relic icon SVG">
+                            <Code size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="hud-icon-btn fb-danger-btn"
+                            title="Delete relic"
+                            onClick={() => commitBundle(applyFactionPatch(bundle, { artifacts: bundle.artifacts.filter((x) => x.id !== art.id) }))}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <input
+                          className="homm-input"
+                          value={art.description}
+                          onChange={(e) => updateArt({ description: e.target.value })}
+                        />
+                        <div className="fb-form-grid">
+                          <label className="fb-field">
+                            <span>Slot</span>
+                            <select className="homm-select" value={art.slotType} onChange={(e) => updateArt({ slotType: e.target.value as ArtifactSlotType })}>
+                              {ARTIFACT_SLOTS.map((sl) => <option key={sl} value={sl}>{humanizeId(sl)}</option>)}
+                            </select>
+                          </label>
+                          <label className="fb-field">
+                            <span>Rarity</span>
+                            <select className="homm-select" value={art.rarity} onChange={(e) => updateArt({ rarity: e.target.value as ArtifactRarity })}>
+                              {ARTIFACT_RARITIES.map((r) => <option key={r} value={r}>{humanizeId(r)}</option>)}
+                            </select>
+                          </label>
+                          <label className="fb-field">
+                            <span>Gold Cost</span>
+                            <input className="homm-input" type="number" min={500} max={30000} step={500} value={art.cost} onChange={(e) => updateArt({ cost: Number(e.target.value) || 3000 })} />
+                          </label>
+                          <label className="fb-field">
+                            <span>Effect</span>
+                            <select
+                              className="homm-select"
+                              value={fx.kind}
+                              onChange={(e) => {
+                                const kind = e.target.value as ArtifactEffect['kind'];
+                                updateArt({
+                                  effects: [{ kind, stat: kind === 'primary_stat' ? (fx.stat ?? 'attack') : undefined, value: fx.value || 1 }],
+                                });
+                              }}
+                            >
+                              {ARTIFACT_EFFECT_KINDS.map((ef) => <option key={ef.kind} value={ef.kind}>{ef.label}</option>)}
+                            </select>
+                          </label>
+                          {fx.kind === 'primary_stat' && (
+                            <label className="fb-field">
+                              <span>Stat</span>
+                              <select
+                                className="homm-select"
+                                value={fx.stat ?? 'attack'}
+                                onChange={(e) => updateArt({ effects: [{ ...fx, stat: e.target.value as keyof PrimaryStats }] })}
+                              >
+                                {PRIMARY_STATS_KEYS.map((sk) => <option key={sk} value={sk}>{humanizeId(sk)}</option>)}
+                              </select>
+                            </label>
+                          )}
+                          <label className="fb-field">
+                            <span>Bonus Value</span>
+                            <input
+                              className="homm-input"
+                              type="number"
+                              min={1}
+                              max={500}
+                              value={fx.value}
+                              onChange={(e) => updateArt({ effects: [{ ...fx, value: Math.max(1, Number(e.target.value) || 1) }] })}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {bundle.artifacts.length === 0 && (
+                    <div className="fb-muted" style={{ padding: '10px 0' }}>No custom relics yet. Click &ldquo;Add Relic&rdquo; above!</div>
+                  )}
                 </div>
               </div>
             )}
@@ -1383,21 +2159,53 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
               <div className="fb-overview-grid">
                 <div className="fb-card">
                   <h3 className="fb-card-title">Dwellings (Tiers 1–7)</h3>
-                  {bundle.buildings.filter((b) => b.category === 'dwelling').map((b) => (
-                    <div key={b.id} className="fb-entity-card" style={{ padding: '6px 8px' }}>
-                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>{b.name}</div>
-                        <div className="fb-muted" style={{ fontSize: '0.7rem' }}>{b.description}</div>
+                  {bundle.buildings.filter((b) => b.category === 'dwelling').map((b) => {
+                    const updateBldg = (patch: Partial<typeof b>) => {
+                      commitBundle(applyFactionPatch(bundle, {
+                        buildings: bundle.buildings.map((x) => (x.id === b.id ? { ...x, ...patch } : x)),
+                      }));
+                    };
+                    return (
+                      <div key={b.id} className="fb-entity-card" style={{ padding: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
+                          <input className="homm-input" style={{ flex: 1, fontWeight: 700 }} value={b.name} onChange={(e) => updateBldg({ name: e.target.value })} />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'buildingIcon', id: b.id, label: b.name })}>
+                            <Code size={12} />
+                          </button>
+                        </div>
+                        <input className="homm-input" value={b.description} onChange={(e) => updateBldg({ description: e.target.value })} />
                       </div>
-                      <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'buildingIcon', id: b.id, label: b.name })}>
-                        <Code size={12} />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 <div className="fb-card">
-                  <h3 className="fb-card-title">Special Buildings &amp; Grail</h3>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <h3 className="fb-card-title" style={{ margin: 0 }}>Special Buildings &amp; Grail</h3>
+                    {bundle.buildings.filter((b) => b.category === 'special').length < 4 && (
+                      <button
+                        type="button"
+                        className="hud-icon-btn fb-accent-btn"
+                        onClick={() => {
+                          const short = bundle.id.slice(7, 20);
+                          const idx = bundle.buildings.filter((b) => b.category === 'special').length + 1;
+                          const newBldg = {
+                            id: `custom_bldg_${short}_special_${idx}_${Date.now().toString(36).slice(-3)}` as BuildingId,
+                            name: `${bundle.meta.name.split(/\s+/)[0] || 'Realm'} Hall ${idx}`,
+                            faction: bundle.id,
+                            category: 'special' as const,
+                            description: 'Visiting heroes permanently gain +1 Knowledge once.',
+                            cost: { gold: 2500, wood: 5, ore: 5 },
+                            prerequisites: ['fort' as BuildingId],
+                            specialEffect: { kind: 'visit_stat_bonus' as const, stat: 'knowledge' as keyof PrimaryStats, amount: 1 },
+                          };
+                          commitBundle(applyFactionPatch(bundle, { buildings: [...bundle.buildings, newBldg] }));
+                        }}
+                      >
+                        <Plus size={13} /> Add Special
+                      </button>
+                    )}
+                  </div>
                   <div className="fb-entity-card">
                     <ArtPreviewImg asset={bundle.assets.crest} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })} alt="Grail" style={{ width: 44, height: 44, borderRadius: 6 }} />
                     <div>
@@ -1405,42 +2213,85 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       <div className="fb-muted" style={{ fontSize: '0.75rem' }}>{bundle.meta.grailBonusDescription}</div>
                     </div>
                   </div>
-                  {bundle.buildings.filter((b) => b.category === 'special').map((b) => (
-                    <div key={b.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 44, height: 44, borderRadius: 6 }} />
-                      <div style={{ flex: 1 }}>
-                        <strong>{b.name}</strong>
-                        <div className="fb-muted" style={{ fontSize: '0.74rem' }}>{b.description}</div>
-                        <select
-                          className="homm-select"
-                          style={{ marginTop: 4, fontSize: '0.7rem' }}
-                          value={b.specialEffect?.kind ?? 'visit_stat_bonus'}
-                          onChange={(e) => {
-                            const k = e.target.value as CustomBuildingSpecialEffect['kind'];
-                            const fx: CustomBuildingSpecialEffect =
-                              k === 'daily_gold_interest_pct'
-                                ? { kind: 'daily_gold_interest_pct', pct: 10 }
-                                : k === 'mage_guild_extra_spell'
-                                  ? { kind: 'mage_guild_extra_spell' }
-                                  : k === 'allied_morale_aura'
-                                    ? { kind: 'allied_morale_aura', amount: 2 }
-                                    : k === 'scouting_radius_bonus'
-                                      ? { kind: 'scouting_radius_bonus', amount: 3 }
-                                      : { kind: 'visit_stat_bonus', stat: 'knowledge', amount: 1 };
-                            commitBundle(applyFactionPatch(bundle, {
-                              buildings: bundle.buildings.map((x) => x.id === b.id ? { ...x, specialEffect: fx } : x),
-                            }));
-                          }}
-                        >
-                          <option value="visit_stat_bonus">Visit: +1 Stat</option>
-                          <option value="mage_guild_extra_spell">Mage Guild +1 Spell</option>
-                          <option value="daily_gold_interest_pct">Weekly +10% Gold Interest</option>
-                          <option value="allied_morale_aura">Defender +2 Morale Aura</option>
-                          <option value="scouting_radius_bonus">Town +3 Vision Radius</option>
-                        </select>
+                  {bundle.buildings.filter((b) => b.category === 'special').map((b) => {
+                    const updateSpecial = (patch: Partial<typeof b>) => {
+                      commitBundle(applyFactionPatch(bundle, {
+                        buildings: bundle.buildings.map((x) => (x.id === b.id ? { ...x, ...patch } : x)),
+                      }));
+                    };
+                    return (
+                      <div key={b.id} className="fb-entity-card fb-entity-editor">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 40, height: 40, borderRadius: 6 }} />
+                          <input className="homm-input" style={{ flex: 1, fontWeight: 700 }} value={b.name} onChange={(e) => updateSpecial({ name: e.target.value })} />
+                          <button
+                            type="button"
+                            className="hud-icon-btn fb-danger-btn"
+                            title="Delete special building"
+                            onClick={() => commitBundle(applyFactionPatch(bundle, { buildings: bundle.buildings.filter((x) => x.id !== b.id) }))}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <input className="homm-input" value={b.description} onChange={(e) => updateSpecial({ description: e.target.value })} />
+                        <div className="fb-form-grid">
+                          <label className="fb-field">
+                            <span>Gold Cost</span>
+                            <input
+                              className="homm-input"
+                              type="number"
+                              min={500}
+                              max={20000}
+                              step={500}
+                              value={b.cost.gold ?? 2500}
+                              onChange={(e) => updateSpecial({ cost: { ...b.cost, gold: Math.max(500, Number(e.target.value) || 2500) } })}
+                            />
+                          </label>
+                          <label className="fb-field">
+                            <span>Effect</span>
+                            <select
+                              className="homm-select"
+                              value={b.specialEffect?.kind ?? 'visit_stat_bonus'}
+                              onChange={(e) => {
+                                const k = e.target.value as CustomBuildingSpecialEffect['kind'];
+                                const fx: CustomBuildingSpecialEffect =
+                                  k === 'daily_gold_interest_pct'
+                                    ? { kind: 'daily_gold_interest_pct', pct: 10 }
+                                    : k === 'mage_guild_extra_spell'
+                                      ? { kind: 'mage_guild_extra_spell' }
+                                      : k === 'allied_morale_aura'
+                                        ? { kind: 'allied_morale_aura', amount: 2 }
+                                        : k === 'scouting_radius_bonus'
+                                          ? { kind: 'scouting_radius_bonus', amount: 3 }
+                                          : { kind: 'visit_stat_bonus', stat: 'knowledge', amount: 1 };
+                                updateSpecial({ specialEffect: fx });
+                              }}
+                            >
+                              <option value="visit_stat_bonus">Visit: +1 Stat</option>
+                              <option value="mage_guild_extra_spell">Mage Guild +1 Spell</option>
+                              <option value="daily_gold_interest_pct">Weekly +10% Gold Interest</option>
+                              <option value="allied_morale_aura">Defender +2 Morale Aura</option>
+                              <option value="scouting_radius_bonus">Town +3 Vision Radius</option>
+                            </select>
+                          </label>
+                          {b.specialEffect?.kind === 'visit_stat_bonus' && (
+                            <label className="fb-field">
+                              <span>Stat Bonus</span>
+                              <select
+                                className="homm-select"
+                                value={b.specialEffect.stat}
+                                onChange={(e) => updateSpecial({
+                                  specialEffect: { kind: 'visit_stat_bonus', stat: e.target.value as keyof PrimaryStats, amount: 1 },
+                                })}
+                              >
+                                {PRIMARY_STATS_KEYS.map((sk) => <option key={sk} value={sk}>{humanizeId(sk)}</option>)}
+                              </select>
+                            </label>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1540,6 +2391,156 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   <button type="button" className="homm-btn" onClick={() => setArtEditorTarget(null)}>Cancel</button>
                   <button type="button" className="homm-btn fb-accent-btn" onClick={handleSaveArtSvg}>Apply Sanitized SVG</button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Guided Create New Faction Quick-Start Wizard */}
+      {createWizardOpen && (
+        <div
+          className="fb-wizard-backdrop"
+          onClick={() => setCreateWizardOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fb-wizard-title"
+        >
+          <div className="fb-wizard-card" onClick={(e) => e.stopPropagation()}>
+            <div className="fb-popover-head">
+              <strong id="fb-wizard-title" className="font-display" style={{ fontSize: '1.05rem' }}>
+                Forge a New Playable Faction
+              </strong>
+              <button
+                type="button"
+                className="hud-icon-btn"
+                onClick={() => setCreateWizardOpen(false)}
+                aria-label="Close Create Faction wizard"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <p className="fb-muted" style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.45 }}>
+              Works <strong style={{ color: '#86efac' }}>instantly in Local Mode</strong> with zero setup — name your monsters, heroes, spells, alignment, and homeland to generate a real playable faction immediately. Connect an optional Gemini API key anytime for deeper AI writing &amp; HD painted art.
+            </p>
+
+            <div className="fb-wizard-grid">
+              <label className="fb-field">
+                <span>Faction Name (Optional)</span>
+                <input
+                  className="homm-input"
+                  placeholder="e.g. Sportagen, Frostfang Clan..."
+                  value={wizardName}
+                  onChange={(e) => setWizardName(e.target.value)}
+                />
+              </label>
+              <label className="fb-field">
+                <span>Alignment</span>
+                <select
+                  className="homm-select"
+                  value={wizardAlignment}
+                  onChange={(e) => setWizardAlignment(e.target.value as 'auto' | 'Good' | 'Evil')}
+                >
+                  <option value="auto">Auto-detect from description</option>
+                  <option value="Good">Good</option>
+                  <option value="Evil">Evil</option>
+                </select>
+              </label>
+              <label className="fb-field">
+                <span>Homeland Terrain</span>
+                <select
+                  className="homm-select"
+                  value={wizardTerrain}
+                  onChange={(e) => setWizardTerrain(e.target.value as 'auto' | TerrainType)}
+                >
+                  <option value="auto">Auto-detect from description</option>
+                  <option value="grass">Woodlands (Grass)</option>
+                  <option value="snow">Snow / Tundra</option>
+                  <option value="sand">Desert (Sand)</option>
+                  <option value="swamp">Swamp / Marsh</option>
+                  <option value="lava">Volcanic (Lava)</option>
+                  <option value="subterranean">Underground</option>
+                  <option value="rough">Rough Crags</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="fb-field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>Describe Your Faction</span>
+                <button
+                  type="button"
+                  className="fb-link-btn"
+                  onClick={() => {
+                    setWizardName('Emberclaw');
+                    setWizardAlignment('Evil');
+                    setWizardTerrain('lava');
+                    setWizardDesc(
+                      'Monsters include ash imps, magma hounds, cinder archers, obsidian knights, lava golems, and the final tier monster is the Volcanic Dragon. Two heroes. Ignis and Vexara. Spells include Meteor Rain that inflicts damage upon all enemies. Another spell is Molten Shield that protects allied units.',
+                    );
+                  }}
+                >
+                  Fill Example
+                </button>
+              </div>
+              <textarea
+                className="homm-input fb-wizard-textarea"
+                rows={5}
+                placeholder="Describe your theme, monsters (e.g. 'Monsters include goblins, wolf riders, and the final tier monster is the Hydra'), heroes ('Two heroes. Aria and Kael'), and spells ('Spells include Firestorm that damages all enemies. Another spell is Heal that heals allies.')."
+                value={wizardDesc}
+                onChange={(e) => setWizardDesc(e.target.value)}
+              />
+            </label>
+
+            <div className="fb-wizard-actions">
+              <button
+                type="button"
+                className="homm-btn fb-accent-btn"
+                disabled={busy}
+                onClick={() => void handleWizardForge()}
+                style={{ padding: '9px 16px', fontSize: '0.88rem' }}
+              >
+                <Wand2 size={15} />
+                <span>{busy ? 'Forging...' : 'Forge My Faction'}</span>
+              </button>
+              <button
+                type="button"
+                className="homm-btn"
+                disabled={busy}
+                onClick={handleStartBlank}
+              >
+                <Plus size={14} />
+                <span>Start Blank &amp; Edit Manually</span>
+              </button>
+              <button
+                type="button"
+                className="homm-btn"
+                onClick={() => setCreateWizardOpen(false)}
+              >
+                <span>Keep Editing Current</span>
+              </button>
+            </div>
+
+            <div className="fb-blueprints" style={{ marginTop: 4 }}>
+              <span className="fb-muted" style={{ fontSize: '0.68rem', textTransform: 'uppercase' }}>
+                Or Remix a Starter Blueprint:
+              </span>
+              <div className="fb-chip-row">
+                {starters.map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    className="fb-chip"
+                    onClick={() => {
+                      commitBundle(JSON.parse(JSON.stringify(bp)) as CustomFactionBundle);
+                      setCreateWizardOpen(false);
+                      setActiveTab('overview');
+                      setMobilePane('showcase');
+                      pushToast(`Loaded "${bp.meta.name}" blueprint.`);
+                    }}
+                  >
+                    {bp.meta.name}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
