@@ -182,8 +182,8 @@ const TEMPLATE_SIEGE_ARENA_BY_FACTION: Record<CoreFactionId, string> = {
   inferno: 'arena_inferno_lava',
 };
 
-function resolveCoreTemplateFaction(faction?: FactionId): CoreFactionId {
-  if (!faction) return 'castle';
+function resolveCoreTemplateFaction(faction?: FactionOrNeutral): CoreFactionId {
+  if (!faction || faction === 'neutral') return 'castle';
   if (isCoreFaction(faction)) return faction;
   return getFactionMeta(faction).visualTemplate ?? 'castle';
 }
