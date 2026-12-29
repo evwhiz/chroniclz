@@ -45,7 +45,7 @@ import {
   SPELLS,
   getFactionBuildings,
 } from './data';
-import { findPath, updateFogOfWar } from './map';
+import { annotatePlannedPath, findPath, updateFogOfWar } from './map';
 import {
   buildShip,
   buildStructure,
@@ -825,6 +825,10 @@ export function App(): React.ReactElement {
       const hero = state.activeHeroId ? state.heroes[state.activeHeroId] : null;
       const plannedPath =
         hero && hero.alive && hero.ownerId === viewer?.id ? hero.plannedPath ?? [] : [];
+      const pathBreakdown =
+        hero && plannedPath.length > 0
+          ? annotatePlannedPath(state, hero, plannedPath)
+          : null;
       const dimensionDoorTiles =
         pendingDimensionDoor && hero && hero.alive && hero.ownerId === viewer?.id
           ? getDimensionDoorValidTiles(state, hero.id)
@@ -835,6 +839,8 @@ export function App(): React.ReactElement {
           activeLayer: layer,
           viewerPlayerId: viewer?.id,
           plannedPath,
+          turn1EndIndex: pathBreakdown?.turn1EndIndex,
+          dayBadges: pathBreakdown?.dayBadges,
           dimensionDoorTiles,
           showGrid: showAdventureGrid,
           guardZoneTiles,
@@ -1183,9 +1189,16 @@ export function App(): React.ReactElement {
         adventureControllerRef.current &&
         hero.coord.layer === startCoord.layer
       ) {
+        const walkedPlanned =
+          prevPlanned.length > 0 &&
+          prevPlanned[0].x === startCoord.x &&
+          prevPlanned[0].y === startCoord.y &&
+          prevPlanned[0].layer === startCoord.layer
+            ? prevPlanned.slice(1)
+            : prevPlanned;
         const animCoords: MapCoord[] = [
           startCoord,
-          ...prevPlanned
+          ...walkedPlanned
             .slice(0, res.stepsMoved)
             .filter((c) => c.layer === startCoord.layer),
         ];

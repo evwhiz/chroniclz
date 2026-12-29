@@ -9,7 +9,7 @@
 - Layers: `core/ data/ map/ engine/ audio/` are headless & Node-safe (no DOM/React/Pixi). `renderer/` = Pixi. `ui/` + `App.tsx` = React. `net/` = P2P multiplayer (host-authoritative). Rules never go in React/Pixi.
 - Determinism: `SeededRng` (Mulberry32), never `Math.random()` in sim/map/AI/combat.
 - Tests: 17 suites in `src/__tests__/`, named `iterationNFeatures` for cross-cutting work, else by domain (`mapAndRmg`, `combatEngine`, `mapObjectRules`, ...). Vitest env = node.
-- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign). Tags `v0.x.0-alpha`. Next new iteration = 11 unless told otherwise.
+- Iteration history: Iter 1–6 (Dec 6–21: data, RMG, art, factions), 7 (multiplayer, hotseat+P2P), 8 (mobile touch UX, scenarios), 9 (map worldbuilding / scenery), 10 (HUD redesign), 11 (diagonal movement fix, 100% procedural Canvas2D adventure map art in `src/renderer/adventureArt/`, biome scenery cohesion). Tags `v0.x.0-alpha`.
 
 ## 2. Workflow Rules (verified from AGENTS.md + CI) [fact]
 - **Branching:** base on `origin/dev`; push to `dev`; CI `Deploy Dev to GitHub Pages` runs `npm ci → typecheck → test → build → deploy` to https://evwhiz.github.io/chroniclz/dev/. Never push `main`/tag unless asked. Promotion `dev → main` happens ONLY after the user's explicit approval (see Release gate in §4) via PR ("Release: …" PRs #3,#4,#8,#9,#10,#11 — each lists Highlights/Commits/Verification with CI run IDs).
@@ -28,7 +28,9 @@
 | Hidden state in manual `stepHero` tests | `b097ae4` | Clear `garrisonedTownId` etc. before manual stepping in fixtures. |
 | Building prerequisite in tests (tavern prebuilt, need `town_hall`) | `fb4264d` | Check prebuilt buildings before assuming. |
 | Asset filename ≠ artwork after generation | `a318480`, #2 (dwelling/hero sprite shifts) | View the PNG after processing; verify names vs content; fix by swapping files, then `--manifest-only`. |
-| Procedural/code-generated art regressed look | `f68483d` → reverted `f4a9164` | **Never replace painterly raster sprites with code-drawn art.** |
+| Procedural/code-generated art quality bar | `f68483d`→`f4a9164`, Iter 11 | Iter 11 moved **adventure map art** to 100% procedural Canvas2D (`src/renderer/adventureArt/`), keeping `public/assets/` PNGs & `assetManifest.ts` intact for combat/portraits/icons/modals. Never regress to flat geometric shapes — always match hand-inked style anchors. |
+| Offline VM without `node_modules` | Iter 11 | Check `test -d node_modules` once (never retry `npm ci` offline); run static import/arity check + Node 22 `--experimental-transform-types`, then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. |
+| Headless Chrome QA crashes / deadlocks | Iter 11 | Run static import & arity check before Chrome; spawn Chrome async (never `execFileSync` inside an HTTP server); filter `dbus/` stderr so JS `CONSOLE` errors surface immediately. |
 
 ## 4. User Preferences & Working Style [inferred, evidence-backed]
 - **Wants large, cohesive "iteration" drops** (multi-feature commits, e.g. `7a26f40`, `8954827`, `cf43c08`) with tests added in the same change, then a PR summary with highlights + verification. Don't ship half-features.
@@ -49,13 +51,15 @@
 
 ## 6. Token-Efficiency Playbook (do this by default)
 1. **Read order:** `docs/memory.md` → `AGENTS.md` → only the relevant `.agents/skills/<x>/SKILL.md` → targeted code. Skip `README.md` unless touching deploy/Pages/Drive CI.
-2. **Never `cat` big files.** Use `rg -n "symbol" src/` then `view_file` with line ranges. The 13 files listed in §1 are all >1.7k lines.
+2. **Never `cat` big files.** Use `rg -n "symbol" src/` then `view_file` with line ranges. The 13 files listed in §1 are all >1.7k lines (plus `adventureArt/*.ts` now ~6.6k LOC total).
 3. **Tool outputs get truncated** around ~50 lines when many commands are chained: pipe long output to a file under the artifact `scratch/` dir, or use `| head -n`, `--jq`, `--stat`, `wc -l`. Re-running is costlier than scoping once.
 4. **Run targeted tests while iterating** (`npx vitest run src/__tests__/<suite>.test.ts`); run the full gate once before push.
 5. **Parallelize independent reads/commands** in one tool block; delegate broad exploration or visual QA to subagents (`research`, `browser`) so main context stays small.
 6. **Batch API/asset calls**; never 1-sprite-per-call.
-7. **Don't re-ask answered questions:** branch = dev, deploy = push dev, model tiers, art approval gate are already decided. Ask only on genuinely new product decisions.
-8. **End-of-task:** update this file (only durable learnings), commit with the work.
+7. **Prototype 1 slice before bulk procedural code:** validate shared painterly helpers on 1 small style-anchor slice first; keep art modules compact & data-driven instead of multi-pass full-file rewrites (avoids quadratic context growth & compaction/quota burn).
+8. **Check `src/core/types.ts` once & batch edits:** avoid sequential single-hunk turns on the same file or guessing fixture field names (`players[0].heroIds[0]`, `RoadType: 'cobblestone'`, `NewGameConfig.rmgArchetype`, `AdventureObjectData.resourceType`/`portalChannel`, `visitedByHeroIds`).
+9. **Don't re-ask answered questions:** branch = dev, deploy = push dev, model tiers, art approval gate are already decided. Ask only on genuinely new product decisions.
+10. **End-of-task:** update this file (only durable learnings), commit with the work.
 
 ## 7. Open Items / Watchlist
 - `origin/dev` and `main` diverge only by merge commits; no unreleased content as of `e7c5584`.
@@ -64,5 +68,6 @@
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-28: Iter 11 — fixed diagonal movement/portals, added 100% procedural Canvas2D adventure art & scenery cohesion; recorded token-efficiency & offline/Chrome QA rules.
 - 2026-12-28: User set explicit release gate: dev for testing/approval, then main/prod (AGENTS.md Approval Gate).
 - 2026-12-28: Created memory system (`docs/memory.md` + AGENTS.md Memory Protocol). Surveyed repo; no code changes.

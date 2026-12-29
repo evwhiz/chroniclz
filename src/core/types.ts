@@ -169,7 +169,10 @@ export type MapObstacleKind =
   | 'fallen_log'
   | 'ancient_statue'
   | 'ruined_wall'
-  | 'desert_mesa';
+  | 'desert_mesa'
+  | 'ancient_oak'
+  | 'crag_arch'
+  | 'sunken_shrine';
 
 export type MapDecorKind =
   | 'meadow_flora'
@@ -185,7 +188,11 @@ export type MapDecorKind =
   | 'ancient_stones'
   | 'dead_stump'
   | 'battle_relic'
-  | 'pine_sapling';
+  | 'pine_sapling'
+  | 'mushroom_ring'
+  | 'pebble_cairn'
+  | 'fallen_leaves'
+  | 'cracked_earth';
 
 export type MapBridgeKind = 'stone_h' | 'stone_v' | 'wood_h' | 'wood_v';
 

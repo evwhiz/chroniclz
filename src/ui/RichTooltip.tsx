@@ -1551,6 +1551,9 @@ export const AdventureHoverTooltipBody: React.FC<{
     cavern_fungi: 'Bioluminescent Cavern Fungi',
     stalagmite: 'Crystal Cavern Stalagmites',
     bone_cairn: 'Grim Bone Cairn',
+    ancient_oak: 'Ancient Elder Oak',
+    crag_arch: 'Natural Crag Arch',
+    sunken_shrine: 'Sunken Wayside Shrine',
   };
 
   const DECOR_FLORA_LABELS: Record<string, string> = {
@@ -1568,6 +1571,84 @@ export const AdventureHoverTooltipBody: React.FC<{
     dead_stump: 'Mossy Hollow Stump',
     battle_relic: 'Forgotten Battle Relic',
     pine_sapling: 'Alpine Pine Saplings',
+    mushroom_ring: 'Fairy Mushroom Ring',
+    pebble_cairn: 'Weathered Waystone Cairn',
+    fallen_leaves: 'Scattered Autumn Leaves',
+    cracked_earth: 'Fissured Dry Earth',
+  };
+
+  const getBiomeAwareObstacleLabel = (kind: string, terrain: string): string => {
+    if (kind === 'scenic_pond') {
+      if (terrain === 'swamp' || terrain === 'dirt') return 'Misty Bog Pool';
+      if (terrain === 'snow') return 'Frozen Glacial Tarn';
+      if (terrain === 'sand') return 'Desert Oasis Pool';
+      if (terrain === 'lava') return 'Steaming Basalt Pool';
+      return 'Woodland Spring Pond';
+    }
+    if (kind === 'ancient_statue') {
+      if (terrain === 'dirt' || terrain === 'swamp' || terrain === 'lava') {
+        return 'Dark Obsidian Monument';
+      }
+      if (terrain === 'snow') return 'Frostbound Sentinel';
+      if (terrain === 'sand') return 'Weathered Sun Idol';
+      return 'Ancient Knight Statue';
+    }
+    if (kind === 'ancient_oak') {
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Gnarled Blighted Oak';
+      if (terrain === 'snow') return 'Rime-Crowned Elder Pine';
+      if (terrain === 'lava') return 'Charred Ironwood Husk';
+      return 'Ancient Elder Oak';
+    }
+    if (kind === 'sunken_shrine') {
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Desecrated Marsh Shrine';
+      if (terrain === 'snow') return 'Snowbound Relic Shrine';
+      if (terrain === 'sand') return 'Buried Sandstone Shrine';
+      return 'Sunken Wayside Shrine';
+    }
+    if (kind === 'crag_arch') {
+      if (terrain === 'lava') return 'Scorched Basalt Arch';
+      if (terrain === 'snow') return 'Rime-Forged Stone Arch';
+      if (terrain === 'sand') return 'Wind-Carved Sandstone Arch';
+      return 'Natural Crag Arch';
+    }
+    if (kind === 'waterfall_cliff') {
+      if (terrain === 'snow') return 'Frozen Cascade Cliff';
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Dark Mire Falls';
+      return 'Cascading Waterfall Cliff';
+    }
+    return SCENIC_OBSTACLE_LABELS[kind] ?? humanizeId(kind);
+  };
+
+  const getBiomeAwareDecorLabel = (kind: string, terrain: string): string => {
+    if (kind === 'hedge_shrub') {
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Dead Bramble Thicket';
+      if (terrain === 'snow') return 'Frost-Laden Brush';
+      if (terrain === 'sand') return 'Dry Thorn Scrub';
+      return 'Berry & Blossom Thicket';
+    }
+    if (kind === 'ancient_stones') {
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Broken Graveyard Flags';
+      if (terrain === 'snow') return 'Frost-Etched Flagstones';
+      if (terrain === 'sand') return 'Half-Buried Temple Stones';
+      return 'Ancient Carved Flagstones';
+    }
+    if (kind === 'fallen_leaves') {
+      if (terrain === 'dirt' || terrain === 'swamp') return 'Withered Leaf Litter';
+      if (terrain === 'lava') return 'Drifting Ash & Embers';
+      return 'Scattered Autumn Leaves';
+    }
+    if (kind === 'cracked_earth') {
+      if (terrain === 'lava') return 'Glowing Magma Fissures';
+      if (terrain === 'snow') return 'Frost-Heaved Ground';
+      return 'Fissured Dry Earth';
+    }
+    if (kind === 'mushroom_ring') {
+      if (terrain === 'dirt' || terrain === 'swamp' || terrain === 'subterranean') {
+        return 'Sporecap Toadstool Ring';
+      }
+      return 'Fairy Mushroom Ring';
+    }
+    return DECOR_FLORA_LABELS[kind] ?? humanizeId(kind);
   };
 
   const bridgeLabel = tile.bridge
@@ -1576,10 +1657,10 @@ export const AdventureHoverTooltipBody: React.FC<{
       : 'Wooden Bridge'
     : null;
   const obstacleLabel = tile.obstacleKind
-    ? SCENIC_OBSTACLE_LABELS[tile.obstacleKind] ?? humanizeId(tile.obstacleKind)
+    ? getBiomeAwareObstacleLabel(tile.obstacleKind, tile.terrain)
     : null;
   const decorLabel = tile.decorKind
-    ? DECOR_FLORA_LABELS[tile.decorKind] ?? humanizeId(tile.decorKind)
+    ? getBiomeAwareDecorLabel(tile.decorKind, tile.terrain)
     : null;
   const terrainMoveCost = TERRAIN_MOVEMENT_COST[tile.terrain];
   return (

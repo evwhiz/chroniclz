@@ -1687,6 +1687,18 @@ export function verifyMapFairness(
         const nt = map.layers[layer][ny][nx];
         if (!nt.passable || nt.terrain === 'rock') continue;
 
+        if (d >= 4) {
+          const adj1 = map.layers[layer][cy][nx];
+          const adj2 = map.layers[layer][ny][cx];
+          const w1 = adj1.terrain === 'water' && !adj1.bridge;
+          const w2 = adj2.terrain === 'water' && !adj2.bridge;
+          if (!onWater && nt.terrain !== 'water') {
+            if (w1 && w2) continue;
+          } else if (onWater && nt.terrain === 'water') {
+            if (!w1 && !w2) continue;
+          }
+        }
+
         const nObj = nt.objectId ? map.objects[nt.objectId] : undefined;
         // Land can only step into water via an empty boat; water can step to water or disembark to land.
         if (!onWater && nt.terrain === 'water') {
@@ -2007,6 +2019,18 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
         const nt = map.layers[layer][ny][nx];
         if (!nt.passable || nt.terrain === 'rock') continue;
 
+        if (d >= 4) {
+          const adj1 = map.layers[layer][cy][nx];
+          const adj2 = map.layers[layer][ny][cx];
+          const w1 = adj1.terrain === 'water' && !adj1.bridge;
+          const w2 = adj2.terrain === 'water' && !adj2.bridge;
+          if (!onWater && nt.terrain !== 'water') {
+            if (w1 && w2) continue;
+          } else if (onWater && nt.terrain === 'water') {
+            if (!w1 && !w2) continue;
+          }
+        }
+
         const nObj = nt.objectId ? map.objects[nt.objectId] : undefined;
         if (!onWater && nt.terrain === 'water') {
           if (!(nObj && nObj.type === 'boat')) continue;
@@ -2308,6 +2332,21 @@ export function ensureAllObjectsReachable(map: AdventureMap): EnsureReachableRes
             }
           }
           if (obsNeighbors === 0) clearObs.push([x, y]);
+        }
+        if (tile.obstacleKind === 'waterfall_cliff') {
+          let hasMtn = false;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nt = grid[y + dy]?.[x + dx];
+              if (nt && (nt.obstacleKind === 'mountain' || nt.obstacleKind === 'waterfall_cliff')) {
+                hasMtn = true;
+              }
+            }
+          }
+          if (!hasMtn) {
+            tile.obstacleKind = 'boulder';
+          }
         }
         if (tile.decorKind && (!tile.passable || tile.objectId || tile.road !== 'none' || tile.terrain === 'water' || tile.terrain === 'rock')) {
           tile.decorKind = undefined;

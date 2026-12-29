@@ -4826,6 +4826,8 @@ export class SpriteFactory {
   private readonly urlCache = new Map<string, string>();
   private readonly terrainAtlasCache = new Map<string, Texture>();
   private readonly terrainSubTexCache = new Map<string, Texture>();
+  private readonly adventureTerrainCanvasCache = new Map<string, HTMLCanvasElement>();
+  private readonly adventureTerrainTexCache = new Map<string, Texture>();
   private readonly roadImages = new Map<string, HTMLImageElement>();
   private readonly terrainImages = new Map<string, HTMLImageElement>();
   private readonly assetListeners = new Set<() => void>();
@@ -5242,6 +5244,9 @@ export class SpriteFactory {
     if (kind === 'ancient_statue') return 'prop_ancient_statue';
     if (kind === 'ruined_wall') return 'prop_ruined_wall';
     if (kind === 'desert_mesa') return 'prop_desert_mesa';
+    if (kind === 'ancient_oak') return terrain === 'dirt' || terrain === 'lava' ? 'tree_dead' : 'tree_elven';
+    if (kind === 'crag_arch') return terrain === 'snow' ? 'prop_ice_arch' : 'prop_desert_mesa';
+    if (kind === 'sunken_shrine') return 'prop_ruins_arch';
     if (kind === 'forest') {
       if (terrain === 'snow') return 'tree_snow_pine';
       if (terrain === 'lava') return 'tree_charred';
@@ -5298,7 +5303,182 @@ export class SpriteFactory {
         return 'prop_battle_relic';
       case 'pine_sapling':
         return 'prop_pine_sapling';
+      case 'mushroom_ring':
+        return 'prop_flora_swamp';
+      case 'pebble_cairn':
+        return 'prop_boulder_mossy';
+      case 'fallen_leaves':
+        return 'prop_flora_meadow';
+      case 'cracked_earth':
+        return 'prop_ancient_stones';
     }
+  }
+
+  // --- 100% Code-Generated Painterly Adventure Map Art (Zero PNG Fetches) ---
+
+  private getAdventureTerrainAtlas(biomeKey: string): {
+    canvas: HTMLCanvasElement;
+    tex: Texture;
+  } {
+    let canvas = this.adventureTerrainCanvasCache.get(biomeKey);
+    let tex = this.adventureTerrainTexCache.get(biomeKey);
+    if (!canvas || !tex) {
+      canvas = renderProceduralTerrainAtlas(biomeKey);
+      tex = Texture.from(canvas);
+      this.adventureTerrainCanvasCache.set(biomeKey, canvas);
+      this.adventureTerrainTexCache.set(biomeKey, tex);
+    }
+    return { canvas, tex };
+  }
+
+  public getAdventureTerrainTexture(
+    biomeKey: string,
+    tileX: number,
+    tileY: number,
+  ): Texture {
+    const { tex } = this.getAdventureTerrainAtlas(biomeKey);
+    const div = 8;
+    const subX = ((tileX % div) + div) % div;
+    const subY = ((tileY % div) + div) % div;
+    const cacheKey = `adv_terrain:${biomeKey}:${subX}:${subY}`;
+    const cached = this.terrainSubTexCache.get(cacheKey);
+    if (cached) return cached;
+
+    const srcW = Math.max(8, tex.source.pixelWidth || tex.width || 512);
+    const srcH = Math.max(8, tex.source.pixelHeight || tex.height || 512);
+    const stepX = Math.floor(srcW / div);
+    const stepY = Math.floor(srcH / div);
+    const sub = new Texture({
+      source: tex.source,
+      frame: new Rectangle(subX * stepX, subY * stepY, stepX, stepY),
+    });
+    this.terrainSubTexCache.set(cacheKey, sub);
+    return sub;
+  }
+
+  public getAdventureBiomeEdgeTexture(
+    neighborBiomeKey: string,
+    side: 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw',
+  ): Texture {
+    const key = `adv_edge:${neighborBiomeKey}:${side}`;
+    return this.getOrCreateTexture(key, () => {
+      const { canvas } = this.getAdventureTerrainAtlas(neighborBiomeKey);
+      return renderProceduralBiomeEdge(neighborBiomeKey, side, canvas);
+    });
+  }
+
+  public getAdventureRoadTexture(
+    road: RoadType,
+    mask: number,
+    biomeKey = 'grass',
+  ): Texture {
+    const m = mask & 0x0f;
+    const key = `adv_road:${road}:${m}:${biomeKey}`;
+    return this.getOrCreateTexture(key, () =>
+      renderProceduralRoadTile(road, m, biomeKey),
+    );
+  }
+
+  public getAdventureBridgeTexture(
+    kind: MapBridgeKind,
+    overLava = false,
+  ): Texture {
+    const key = `adv_bridge:${kind}:${overLava ? 1 : 0}`;
+    return this.getOrCreateTexture(key, () =>
+      renderProceduralBridge(kind, overLava),
+    );
+  }
+
+  public getAdventureWaterShimmerTexture(frame: number): Texture {
+    const f = Math.abs(Math.floor(frame)) % 6;
+    return this.getOrCreateTexture(`adv_shimmer:${f}`, () =>
+      renderProceduralWaterShimmer(f),
+    );
+  }
+
+  public getAdventureShorelineTexture(landMask: number): Texture {
+    const m = landMask & 0xff;
+    return this.getOrCreateTexture(`adv_shore:${m}`, () =>
+      renderProceduralShoreline(m),
+    );
+  }
+
+  public getAdventureFogTexture(
+    state: 'shroud' | 'explored',
+    edgeMask = 0,
+  ): Texture {
+    const m = state === 'shroud' ? edgeMask & 0x0f : 0;
+    return this.getOrCreateTexture(`adv_fog:${state}:${m}`, () =>
+      renderProceduralFogTile(state, m),
+    );
+  }
+
+  public getAdventureObstacleTexture(
+    kind: MapObstacleKind,
+    biomeKey: string,
+    variant = 0,
+  ): Texture {
+    const v = ((variant % 4) + 4) % 4;
+    return this.getOrCreateTexture(`adv_obs:${kind}:${biomeKey}:${v}`, () =>
+      renderProceduralObstacle(kind, biomeKey, v),
+    );
+  }
+
+  public getAdventureDecorTexture(
+    kind: MapDecorKind,
+    biomeKey: string,
+    variant = 0,
+  ): Texture {
+    const v = ((variant % 3) + 3) % 3;
+    return this.getOrCreateTexture(`adv_dec:${kind}:${biomeKey}:${v}`, () =>
+      renderProceduralDecor(kind, biomeKey, v),
+    );
+  }
+
+  public getAdventureTownTexture(
+    faction: FactionId,
+    tier: 0 | 1 | 2 | 3,
+    hasGrail: boolean,
+    biomeKey: string,
+  ): Texture {
+    return this.getOrCreateTexture(
+      `adv_town:${faction}:${tier}:${hasGrail ? 1 : 0}:${biomeKey}`,
+      () => renderProceduralTown(faction, tier, hasGrail, biomeKey),
+    );
+  }
+
+  public getAdventureObjectTexture(
+    type: MapObjectType,
+    data: AdventureObject['data'] = {},
+    faction: FactionId = 'castle',
+    biomeKey = 'grass',
+    variant = 0,
+  ): Texture {
+    const v = ((variant % 2) + 2) % 2;
+    const key = `adv_obj:${type}:${data.resourceType ?? ''}:${data.bankType ?? ''}:${data.keyColor ?? ''}:${data.creatureId ?? ''}:${faction}:${biomeKey}:${v}`;
+    return this.getOrCreateTexture(key, () =>
+      renderProceduralMapObject(type, data, faction, biomeKey, v),
+    );
+  }
+
+  public getAdventureHeroTexture(
+    faction: FactionId,
+    heroClass: HeroClassId | undefined,
+    playerColor: PlayerColor,
+    inBoat: boolean,
+    frame = 0,
+  ): Texture {
+    const f = inBoat ? 0 : Math.abs(Math.floor(frame)) % 4;
+    return this.getOrCreateTexture(
+      `adv_hero:${faction}:${heroClass ?? ''}:${playerColor}:${inBoat ? 1 : 0}:${f}`,
+      () => renderProceduralHero(faction, heroClass, playerColor, inBoat, f),
+    );
+  }
+
+  public getAdventureCreatureTexture(creatureId: string): Texture {
+    return this.getOrCreateTexture(`adv_cr:${creatureId}`, () =>
+      renderProceduralCreature(creatureId),
+    );
   }
 
   public getBridgeAssetKey(kind: MapBridgeKind): string {
@@ -5709,6 +5889,11 @@ export class SpriteFactory {
     for (const tex of this.textureCache.values()) {
       tex.destroy(true);
     }
+    for (const tex of this.adventureTerrainTexCache.values()) {
+      tex.destroy(true);
+    }
+    this.adventureTerrainTexCache.clear();
+    this.adventureTerrainCanvasCache.clear();
     this.textureCache.clear();
     this.terrainSubTexCache.clear();
     this.urlCache.clear();

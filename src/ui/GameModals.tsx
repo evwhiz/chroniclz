@@ -2084,7 +2084,11 @@ export const RightClickInspectTooltip: React.FC<RightClickInspectTooltipProps> =
             </span>
           </div>
           <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-            {data.tile.passable ? 'Passable terrain' : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
+            {data.tile.passable
+              ? data.tile.decorKind
+                ? `Passable · ${humanizeId(data.tile.decorKind)}`
+                : 'Passable terrain'
+              : `Impassable (${humanizeId(data.tile.obstacleKind ?? 'obstacle')})`}
             {data.tile.bridge
               ? ` · ${data.tile.bridge.startsWith('stone') ? 'Stone Bridge' : 'Wooden Bridge'}`
               : data.tile.road !== 'none'

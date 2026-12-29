@@ -33,6 +33,8 @@ export {
   findPath,
   getTileMoveCost,
   getHeroSeaMaxMovement,
+  canTakeMoveStepThisTurn,
+  annotatePlannedPath,
 } from './pathfinding';
 export type {
   PathStep,
