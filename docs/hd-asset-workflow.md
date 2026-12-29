@@ -14,39 +14,38 @@ Concise, credit-first operating guide for restoring and upgrading Chroniclz's da
 
 ## 2. 4-Tier Hyper-Efficient Workflow (Credits First)
 
-### Tier 0 — Restore Existing HD Assets (0 Credits)
+### Tier 0 — Restore Existing HD Assets (COMPLETE — `59d9ba5`, `1cf020c`, `d8af7f3`, PR #13)
 Before spending a single API credit, restore everything we already paid for:
-1. **Adventure Map ([`AdventureCanvas.ts`](../src/renderer/AdventureCanvas.ts)):** Re-enable `preloadAdventureAssets()` + `onAssetsUpdated` and switch the 10 static `getAdventure*Texture` sites back to existing HD PNG getters in [`spriteFactory.ts`](../src/renderer/spriteFactory.ts) (terrains, biome edges, roads, bridges, decor, obstacles, towns, mines/objects, creature stacks, mounted heroes/boats). Keep `src/renderer/adventureArt/` only as a fallback for custom factions or unloaded frames.
-2. **Keep dynamic procedural effects layered on top:** Water shimmer (`getAdventureWaterShimmerTexture` / `getWaterShimmerTexture`), shorelines (`getAdventureShorelineTexture` / `getShorelineTexture`), fog shroud/explored veil (`getAdventureFogTexture` / `getFogTileTexture`), lighting/vignette, particles, selection rings, waving player flags, and contact shadows.
-3. **Kill flat SVG auto-fill in Custom Faction Builder:** Stop `ensureCompleteFactionAssets` (`validator.ts:724`) from stuffing `generateCreatureSpriteSvg` / `generateHeroPortraitSvg` into empty `bundle.assets.*` slots so `spriteFactory.ts` naturally falls back to `visualTemplate` HD portraits/sprites/panoramas/icons. Preserve Iter 12 `isCustomFaction` / `custom_` PNG hooks.
+1. **Adventure Map ([`AdventureCanvas.ts`](../src/renderer/AdventureCanvas.ts)):** Re-enabled `preloadAdventureAssets()` + `onAssetsUpdated` and switched the 10 static `getAdventure*Texture` sites back to existing HD PNG getters in [`spriteFactory.ts`](../src/renderer/spriteFactory.ts) (terrains, biome edges, roads, bridges, decor, obstacles, towns, mines/objects, creature stacks, mounted heroes/boats). `src/renderer/adventureArt/` serves dynamic effects, Iteration 13 runtime terrain-element cohesion beds/pads/wraps, and unloaded/custom fallbacks.
+2. **Keep dynamic & grounding layers on top:** Water shimmer (`getWaterShimmerTexture`), shorelines (`getShorelineTexture`), fog shroud/explored veil (`getAdventureFogTexture`), lighting/vignette, particles, selection rings, waving player flags, soft SE directional contact shadows, and Iter 13 real-terrain `groundBlendLayer`/`objectGroundLayer`/`seam_wrap` cohesion (`d8af7f3`).
+3. **Kill flat SVG auto-fill in Custom Faction Builder:** Stopped `ensureCompleteFactionAssets` (`validator.ts`) from stuffing cartoon SVGs into empty `bundle.assets.*` slots so `spriteFactory.ts` falls back to `visualTemplate` HD portraits/sprites/panoramas/icons/dwellings. Iter 12 `isCustomFaction` / `custom_` PNG hooks preserved.
 
-### Tier 1 — Pipeline Setup & Zero-Credit QA (0 Credits)
+### Tier 1 — Pipeline Setup & Zero-Credit QA (COMPLETE — `b3d4785`, `dd84fd3`)
 Harden the toolchain so every future API call is minimal, deterministic, and inspectable before touching `public/assets/`:
 - **Single source of truth:** `scripts/asset-sheets.json` drives both `scripts/generate-assets-v6.mjs` and `scripts/process-assets-v6.py`, eliminating ~700 lines of duplicate `SHEETS` config and adding category-specific style anchors (instead of sending `orrin.png` for buildings/creatures).
-- **JPEG-cached lazy style anchors:** Only load anchors required by the selected sheet, downscaled to max `512px` JPEG q80 in `public/assets/_raw_v6/.ref_cache/` (measured **-88%**: `879.3 KB raw → 106.0 KB sent` across the 3 `hd_v10` slices, `-85%` to `-90%` per slice; **~95%+** vs legacy eager-loaded `9.13 MB` raw / `12.17 MB` b64).
+- **Native 2K model preference:** `gemini-3.1-flash-image-preview` is prioritized first in `scripts/generate-assets-v6.mjs` and `src/factionBuilder/types.ts` (returns native `2048×2048` / `1024×1024` per `2×2` cell, vs. `1024×1024` on `gemini-2.5-flash-image`).
+- **JPEG-cached lazy style anchors:** Only load anchors required by the selected sheet, downscaled to max `512px` JPEG q80 in `public/assets/_raw_v6/.ref_cache/` (measured **-88%**: `879.3 KB raw → 106.0 KB sent` across the 3 `hd_v10` slices, `-85%` to `-90%` per slice; **~95%+** vs legacy eager-loaded `9.13 MB` raw / `12.17 MB` b64). Clear `_raw_v6/.ref_cache/` whenever an anchor PNG is promoted/replaced.
 - **SHA-256 prompt cache:** `public/assets/_raw_v6/.cache.json` hashes model + `imageSize` + `aspectRatio` + prompt + ref hashes so unchanged sheets skip automatically and edited prompts auto-invalidate without `--force`.
 - **Dry-run & hard budget gate:** `--dry-run` prints planned sheets, model, cell count, anchor byte sizes, and cache status with 0 credits spent; `--budget=<N>` aborts before exceeding N API calls. Usage metadata logs to `public/assets/_raw_v6/usage-log.jsonl`.
-- **Real toroidal terrain crossfade:** `scripts/process-assets-v6.py` now runs pure-Pillow `ImageChops.offset` + smooth cosine blend (`--blend-ratio=0.18`) for `kind: "terrain"` (fixing the previously missing crossfade documented in `docs/art-direction.md`).
+- **Flat-lit toroidal terrain crossfade:** Never use chiaroscuro prompts on tiling terrain sheets (creates a dark `+` seam after toroidal shift). Use uniform flat ambient daylight + `scripts/process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + pure-Pillow `ImageChops.offset` cosine blend (`--blend-ratio=0.22`).
 - **Staging & cherry-picking:** Use `--out-dir=<stagingDir>`, `--cells=0,2`, and `--size=512` to review and promote individual winners without mutating `public/assets/` or `assetManifest.ts`.
 - **Automated zero-credit QA:** `scripts/qa-assets.py` checks resolution/color modes, `#FF00FF` magenta fringes, stray edge grid lines, alpha-bbox bottom anchoring (`y≈0.90`), perceptual-hash duplicate cells, manifest/disk sync, and >1.5 MB size flags, generating dark (`#141824`) / snow (`#e5e6df`) split-background contact sheets next to style anchors.
 
-### Tier 2 — Vertical-Slice Gate (1 Sheet / ≤3 API Calls Total)
-Generate **one slice at a time** into a staging directory using `stylePreset: "hd_dark_fantasy"` at `2K` `2×2` (giving true ~512px+ raw cells instead of cramped 1K `4×2` cells):
-1. `hd_v10_terrain_slice` — seamless 512px HD terrains (`grass`, `dirt`, `rock`, `cursed`)
-2. `hd_v10_map_props_slice` — non-anchor HD map structures/props
-3. `hd_v10_combat_creatures_slice` — 512px HD dark-fantasy undead combat sprites (`skeleton`, `zombie`, `wight`, `vampire`)
+### Tier 2 — Vertical-Slice Gate (COMPLETE & PROMOTED — `5405860`, PR #13)
+All 3 opt-in `stylePreset: "hd_dark_fantasy"` `2K` `2×2` slices passed zero-credit QA with 0 flags, received user approval, and were promoted into live `public/assets/` at `512×512` (`_raw_v6/.ref_cache/` cleared):
+1. `hd_v10_terrain_slice` — `terrain/{grass,dirt,rock,cursed}.png` (`512×512` RGB, flat ambient daylight + 6% inset + illumination flattening + toroidal blend `0.22`; `grass.png` & `dirt.png` are now upgraded anchors)
+2. `hd_v10_map_props_slice` — `objects/{mine_gold,mine_ore,bank_crypt,marletto_tower}.png` (`512×512` RGBA)
+3. `hd_v10_combat_creatures_slice` — `sprites/creatures/{skeleton,zombie,wight,vampire}.png` (`512×512` RGBA; `skeleton.png` is now an upgraded anchor)
 
-**Approval gate:** Run `scripts/qa-assets.py --contact-sheet=...` on the staged output, inspect the split dark/snow contact sheet side-by-side against style anchors, and **wait for explicit user approval** before promoting any PNG into `public/assets/` or regenerating `assetManifest.ts`.
+**Approval gate (applies to every future slice):** Run `scripts/qa-assets.py --contact-sheet=...` on the staged output, inspect the split dark/snow contact sheet side-by-side against style anchors, and **wait for explicit user approval** before promoting any PNG into `public/assets/` or regenerating `assetManifest.ts`.
 
-### Tier 3 — Full Cohesive Upgrade & Custom Factions (After Slice Approval)
+### Tier 3 — Full Cohesive Upgrade & Custom Factions (Ongoing)
 Roll out in highest-impact visual order:
-1. **Adventure Map Terrains, Roads & Coasts** (`512×512` true toroidal seamless tiles).
-2. **High-impact Undead & Monster Combat Sprites** (`512×512` RGBA for Retina/Fold clarity, standardizing the 8 RGB creature portraits and 16 RGB hero portraits along the way).
+1. **Remaining Adventure Map Terrains, Roads & Coasts** (`512×512` flat-lit true toroidal seamless tiles).
+2. **High-impact Monster Combat Sprites & Portraits** (`512×512` RGBA for Retina/Fold clarity, standardizing the remaining RGB creature/hero portraits along the way).
 3. **Map Objects & Towns** (grouped by category-specific anchors; preserve immutable anchors).
-4. **Custom Faction Builder BYOK Generator ([`aiClient.ts`](../src/factionBuilder/aiClient.ts)):**
-   - Migrate from outdated `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite-image` and `/v1beta/interactions` to `v1beta/models/${model}:generateContent` with dynamic model discovery matching `scripts/generate-assets-v6.mjs` (`gemini-2.5-flash-image`, `gemini-3.1-flash-image-preview`, etc.).
-   - Attach JPEG-downscaled style-anchor `inlineData` references.
-   - Replace 1-asset-per-call "HD Portrait" button and text-model inline SVG JSON generation with batched `4×2` / `2×2` `#FF00FF` sheet generation + client-side Canvas chroma-keying and resize, behind an explicit API-call count confirmation.
+4. **Custom Faction Builder BYOK Generator ([`aiClient.ts`](../src/factionBuilder/aiClient.ts)) — MIGRATED (`59d9ba5`):**
+   - Migrated to `v1beta/models/${model}:generateContent` (`gemini-3.1-flash-image-preview` prioritized first) with JPEG-downscaled style-anchor `inlineData` references and batched `#FF00FF` sheet generation + client-side chroma-keying.
 5. **Optional WebP delivery pass:** The 14 × `1536×864` RGB town/arena/bg PNGs account for **29.8 MB (42% of the 70 MB total)** — evaluate WebP export only after visual upgrades stabilize.
 
 ---
@@ -77,12 +76,13 @@ node scripts/generate-assets-v6.mjs --dry-run --only=hd_v10_terrain_slice,hd_v10
 node scripts/generate-assets-v6.mjs --only=hd_v10_terrain_slice --image-size=2K --budget=1
 
 # 4. Slice & process into staging (never overwrites live public/assets/)
-python3 scripts/process-assets-v6.py --only=hd_v10_terrain_slice --size=512 --blend-ratio=0.18 --out-dir=public/assets/_qa/staging_v10
+python3 scripts/process-assets-v6.py --only=hd_v10_terrain_slice --size=512 --blend-ratio=0.22 --out-dir=public/assets/_qa/staging_v10
 
 # 5. QA staged output side-by-side against anchors (wait for user approval before promoting!)
 python3 scripts/qa-assets.py --dir=public/assets/_qa/staging_v10 --contact-sheet=all
 
-# 6. After user approves & promotes files: refresh manifest & verify
+# 6. After user approves & promotes files: clear ref cache if anchors changed, refresh manifest & verify
+rm -rf public/assets/_raw_v6/.ref_cache   # only when an anchor PNG was replaced
 python3 scripts/process-assets-v6.py --manifest-only
 npm run typecheck && npm test && npm run build
 ```

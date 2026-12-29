@@ -16,6 +16,7 @@ Consult [docs/hd-asset-workflow.md](../../../docs/hd-asset-workflow.md) (credit-
 - **Stage before promoting:** Use `--out-dir=<stagingDir>` and inspect contact sheets via `scripts/qa-assets.py` before overwriting live assets in `public/assets/`. Wait for explicit user approval after each vertical slice.
 - Never hand-edit `src/renderer/assetManifest.ts` — always regenerate it from disk so every manifest entry is guaranteed to exist (zero 404s).
 - Never replace painterly raster sprites with procedural 2D Canvas/SVG geometric drawings or flat cartoon SVGs.
+- **No baked grass skirts on cutouts:** Map object, dwelling, mine, and artifact PNGs must remain clean transparent cutouts — Iteration 13 runtime terrain cohesion (`groundBlendLayer`, `objectGroundLayer`, foreground `seam_wrap`) grounds them per biome.
 
 ## Single Source of Truth (`scripts/asset-sheets.json`)
 
@@ -23,7 +24,9 @@ Both `generate-assets-v6.mjs` and `process-assets-v6.py` read sheet definitions,
 
 ## Asset Generation (Gemini API)
 
-Requires `GEMINI_API_KEY` in environment or `.env` (sent via `x-goog-api-key` header; never print, commit, or put keys in URLs). Style anchors are lazy-loaded and JPEG-downscaled (`512px` q80) into `public/assets/_raw_v6/.ref_cache/` (measured **-88%** on the 3 `hd_v10` slices: `879.3 KB raw → 106.0 KB sent`, `-85%` to `-90%` per slice; **~95%+** vs legacy eager-loaded `9.13 MB` raw / `12.17 MB` b64). Unchanged sheets skip automatically via SHA-256 prompt/ref/model cache (`public/assets/_raw_v6/.cache.json`).
+Requires `GEMINI_API_KEY` in environment or `.env` (sent via `x-goog-api-key` header; never print, commit, or put keys in URLs). **`gemini-3.1-flash-image-preview` is prioritized first** for native `2048×2048` (`2K`) sheets (`1024×1024` per `2×2` cell, vs. `1024×1024` on `gemini-2.5-flash-image`). Style anchors are lazy-loaded and JPEG-downscaled (`512px` q80) into `public/assets/_raw_v6/.ref_cache/` (measured **-88%** on the 3 `hd_v10` slices: `879.3 KB raw → 106.0 KB sent`, `-85%` to `-90%` per slice; **~95%+** vs legacy eager-loaded `9.13 MB` raw / `12.17 MB` b64). Unchanged sheets skip automatically via SHA-256 prompt/ref/model cache (`public/assets/_raw_v6/.cache.json`).
+
+**Tiling Terrain Flat-Lighting Rule:** Never use chiaroscuro/directional-lighting prompts on tiling terrain sheets (creates a dark `+` seam after toroidal shift). Use uniform flat ambient daylight + `process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + `--blend-ratio=0.22`.
 
 ```bash
 # Always dry-run first (0 API credits: shows sheets, model, imageSize, anchor bytes, cache status)
@@ -52,17 +55,20 @@ Usage metadata logs to `public/assets/_raw_v6/usage-log.jsonl`.
 
 ## Asset Processing & Manifest Sync (macOS `sips` or Linux Pillow)
 
-Processes `#FF00FF` chroma-key sprites/objects (BFS flood-fill, hole clearing, component pruning, despill/feathering), applies real **toroidal seamless crossfade** (`ImageChops.offset` + cosine blend) for `kind: "terrain"`, resizes panoramas/arenas (`1536×864`), portraits (`256×256`), icons (`128×128`), and opt-in HD sprites/terrains (`--size=512`), and regenerates `src/renderer/assetManifest.ts` (skipped when `--out-dir` is used).
+Processes `#FF00FF` chroma-key sprites/objects (BFS flood-fill, hole clearing, component pruning, despill/feathering), applies 6% inset + `flatten_terrain_illumination` + real **toroidal seamless crossfade** (`ImageChops.offset` + cosine blend) for `kind: "terrain"`, resizes panoramas/arenas (`1536×864`), portraits (`256×256`), icons (`128×128`), and opt-in HD sprites/terrains (`--size=512`), and regenerates `src/renderer/assetManifest.ts` (skipped when `--out-dir` is used).
 
 ```bash
 # Process new raw sheets + update assetManifest.ts
 python3 scripts/process-assets-v6.py
 
 # Stage opt-in HD v10 slice without touching live public/assets/ or assetManifest.ts
-python3 scripts/process-assets-v6.py --only=hd_v10_terrain_slice --size=512 --blend-ratio=0.18 --out-dir=public/assets/_qa/staging_v10
+python3 scripts/process-assets-v6.py --only=hd_v10_terrain_slice --size=512 --blend-ratio=0.22 --out-dir=public/assets/_qa/staging_v10
 
 # Cherry-pick specific cells from a sliced sheet (0-indexed)
 python3 scripts/process-assets-v6.py --only=hd_v10_combat_creatures_slice --cells=0,2 --size=512 --out-dir=public/assets/_qa/staging_v10
+
+# After promoting an upgraded anchor PNG into public/assets/, clear cached anchor JPEGs
+rm -rf public/assets/_raw_v6/.ref_cache
 
 # Refresh src/renderer/assetManifest.ts only (fast, no image reprocessing)
 python3 scripts/process-assets-v6.py --manifest-only
@@ -88,4 +94,5 @@ python3 scripts/qa-assets.py --dir=public/assets/_qa/staging_v10 --contact-sheet
 
 1. Confirm `src/renderer/assetManifest.ts` reflects the new asset IDs without unexpected deletions (0 missing PNGs).
 2. Run `npm run typecheck && npm test && npm run build` (or verify via `dev` CI).
-3. Inspect staged contact sheets side-by-side against style anchors (`town_castle.png`, `fountain_of_youth.png`, `hero_castle.png`, `orrin.png`) — verify transparency, 0 magenta fringes, seamless terrain tiling, and zero 404 network requests before promoting.
+3. Inspect staged contact sheets side-by-side against style anchors (`town_castle.png`, `fountain_of_youth.png`, `hero_castle.png`, `orrin.png`, plus upgraded `512px` anchors `skeleton.png`, `grass.png`, `dirt.png`) — verify transparency, 0 magenta fringes, seamless terrain tiling, and zero 404 network requests before promoting.
+4. Keep `public/assets/` commits separate from `src/renderer/` commits.

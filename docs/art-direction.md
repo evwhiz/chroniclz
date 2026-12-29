@@ -4,10 +4,15 @@
 
 ## Visual Identity
 - **Style:** Modern **HD 3D-feel dark-fantasy painterly** illustration inspired by classic *Heroes of Might and Magic III* storybook realism — dramatic chiaroscuro lighting, rich weathered materials (stone, forged iron, oiled leather, parchment), warm top-left key light with cool slate-violet rim/shadows, and crisp grounded silhouettes matching our gold-standard painted portraits (`mephala.png`, `coronius.png`, `orrin.png`).
-- **Return to HD Painted Assets (Post-Iter 11/12 Reset):**
-  - **Iteration 11 (`68249b7`)** temporarily replaced 10 static adventure map asset layers in `src/renderer/AdventureCanvas.ts` with procedural Canvas2D renderers (`src/renderer/adventureArt/`). All 586 on-disk HD PNGs remained intact (`0` missing in `src/renderer/assetManifest.ts`). Adventure map visuals are being restored to those HD PNGs, keeping procedural Canvas2D strictly for **dynamic effects** (water shimmer, shoreline foam, fog shroud/explored veil, lighting/vignette, particles, selection rings, waving player flags, contact shadows) and fallback frames.
-  - **Iteration 12 (`681b650`)** introduced flat cartoon SVG generators in `src/factionBuilder/proceduralArt.ts` (oval-head smiling portraits, flat geometric silhouettes) that `ensureCompleteFactionAssets` auto-filled into missing slots. Un-upgraded custom faction slots must fall back to `visualTemplate` HD raster assets — never flat cartoon SVGs.
-- **Asset Hygiene:** Do not delete live PNGs without approval, and never hand-edit `src/renderer/assetManifest.ts`.
+- **Return to HD Painted Assets (Completed — PR #13, `3325a89`):**
+  - **Iteration 11 (`68249b7`)** temporarily replaced 10 static adventure map asset layers in `src/renderer/AdventureCanvas.ts` with procedural Canvas2D renderers (`src/renderer/adventureArt/`). All 586 on-disk HD PNGs remained intact (`0` missing in `src/renderer/assetManifest.ts`). **Restored (`59d9ba5`, `1cf020c`, live on `main` via PR #13):** adventure map static layers render the 586 HD PNGs, keeping procedural Canvas2D strictly for **dynamic effects** (water shimmer, shoreline foam, fog shroud/explored veil, lighting/vignette, particles, selection rings, waving player flags, contact shadows), runtime terrain-element cohesion layers, and fallback frames.
+  - **Iteration 12 (`681b650`)** introduced flat cartoon SVG generators in `src/factionBuilder/proceduralArt.ts` (oval-head smiling portraits, flat geometric silhouettes) that `ensureCompleteFactionAssets` auto-filled into missing slots. **Fixed (`59d9ba5`):** un-upgraded custom faction slots inherit `visualTemplate` HD raster assets (including custom dwellings falling back to `visualTemplate` HD dwelling PNGs as of `d8af7f3`) — never flat cartoon SVGs.
+- **Runtime Terrain-Element Cohesion (Iteration 13, `d8af7f3`):** Chroma-keyed HD PNG cutouts intentionally omit baked grass/terrain skirts so every sprite works across all biomes. At runtime, `AdventureCanvas.ts` + `spriteFactory.ts` + `src/renderer/adventureArt/terrainArt.ts` ground them using **real loaded HD terrain/road PNG patterns**:
+  - `groundBlendLayer` (below `bridgeLayer`/`roadLayer`): connected `144×144` `mountain_bed` plateaus (`N/E/S/W` cardinal masks), connected `144×144` `forest_bed` woodland duff floors, and `ruins` scatter beds.
+  - `objectGroundLayer` (below `roadLayer` so roads flow straight into plazas): `144×112` `site_pad` cleared earth verges, feathered southern approach lanes, and kind-matched isometric terraces (`town`, `dwelling_stone`, `dwelling_earth`, `mine`, `structure`).
+  - Foreground `seam_wrap` (`128×64`, `zIndex + 0.5` on `obstacleLayer`/`objectLayer`): feathered real-terrain fringe wrapping over bottom cutout edges, using a **U-shaped flank-hugging mask** on towns/dwellings/mines/structures so doorways and mine adits stay crisp.
+  - Soft directional southeast contact shadows (no centered dark oval coasters under mountains or buildings) + subtle biome ambient harmonization tints (`getBiomeHarmonizeTint`).
+- **Asset Hygiene:** Do not delete live PNGs without approval, and never hand-edit `src/renderer/assetManifest.ts`. Clear `public/assets/_raw_v6/.ref_cache/` whenever an anchor PNG is replaced.
 
 ## Immutable Style Anchor Sprites
 Never overwrite these files. Select **category-specific** anchors (via `scripts/asset-sheets.json`, lazy-encoded as max `512px` JPEG q80 into `public/assets/_raw_v6/.ref_cache/`) instead of defaulting every call to `orrin.png`:
@@ -46,7 +51,8 @@ Never overwrite these files. Select **category-specific** anchors (via `scripts/
 - **Lighting:** Warm top-left directional sunlight with cool slate-violet shadows and subtle rim highlights.
 - **Baseline & Framing:** Transparent `256×256` RGBA PNGs (or opt-in `512×512` RGBA for HD v10 combat/retina sprites) anchored at `0.90` (`4–5%` bottom padding).
 - **Color Mode Consistency:** Standardize portraits/creatures to consistent modes (currently 8 RGB in `public/assets/creatures/` undead set and 16 RGB in `public/assets/portraits/`).
-- **Clean Cutouts:** Zero baked-in grass/terrain skirts on collectible artifacts or resource piles. Zero baked-in text, letters, numbers, UI frames, or labels. Zero cartoon cel outlines or smiling/toy proportions.
+- **Clean Cutouts:** Zero baked-in grass/terrain skirts on collectible artifacts, map objects, or dwellings (runtime terrain cohesion grounds structures per biome). Zero baked-in text, letters, numbers, UI frames, or labels. Zero cartoon cel outlines or smiling/toy proportions.
+- **Tiling Terrain Flat-Lighting Rule:** Never use chiaroscuro/directional-lighting prompts on tiling terrain sheets (creates a dark `+` seam after toroidal shift). Use uniform flat ambient daylight + `process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + cosine toroidal blend (`--blend-ratio=0.22`).
 - **Measured Terrain Averages (for `BIOME_PALETTE` & road fallbacks):**
   - `grass`: `#6d6d1b` | `dirt`: `#805a34` | `cursed`: `#35382b` | `sand`: `#da9a46`
   - `snow`: `#e5e6df` | `swamp`: `#454420` | `rough`: `#ab8058` | `lava`: `#342e29`
@@ -66,9 +72,9 @@ Never overwrite these files. Select **category-specific** anchors (via `scripts/
 - `arenas/`: 8 × `1536×864` RGB (`16.33 MB`) | `towns/`: 5 × `1536×864` RGB (`11.55 MB`) | `bg/`: 1 × `1536×864` RGB (`1.92 MB`) — **29.8 MB (42% of total; future WebP candidate)**
 - `creatures/`: 72 × `256×256` (64 RGBA, 8 RGB undead; `9.66 MB`)
 - `portraits/`: 40 × `256×256` (24 RGBA, 16 RGB; `5.35 MB`)
-- `sprites/`: 82 × `256×256` RGBA (`72` creatures + `10` heroes; `5.10 MB`)
-- `objects/`: 136 × `256×256` RGBA (`9.07 MB`)
-- `terrain/`: 13 × `256×256` RGB (`1.43 MB`)
+- `sprites/`: 82 RGBA (`72` creatures + `10` heroes; `256×256` baseline + 4 promoted `512×512` `hd_v10` undead: `skeleton`, `zombie`, `wight`, `vampire`)
+- `objects/`: 136 RGBA (`256×256` baseline + 4 promoted `512×512` `hd_v10`: `mine_gold`, `mine_ore`, `bank_crypt`, `marletto_tower`)
+- `terrain/`: 13 RGB (`256×256` baseline + 4 promoted `512×512` `hd_v10` flat-lit seamless tiles: `grass`, `dirt`, `rock`, `cursed`)
 - `icons/`: 229 PNGs (`228` × `128×128` RGBA + `chroniclz_crest.png` at `256×256`; `7.96 MB`)
 
 ### Fixed

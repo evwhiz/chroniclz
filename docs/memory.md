@@ -1,7 +1,7 @@
 # Chroniclz Working Memory
 
 > Read this file FIRST in any Chroniclz task (≈2 min, saves re-exploring ~80k LOC). Update it at the end of every task per the **Memory Protocol** in `AGENTS.md`. Keep it under **~200 lines**; prune stale items instead of appending forever.
-> Source: distilled from git history (58+ commits), PRs #1–#12, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, `.agents/skills/*`, and scripts. Mark new entries `[fact]` (verified) or `[inferred]`.
+> Source: distilled from git history (58+ commits), PRs #1–#13, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, `.agents/skills/*`, and scripts. Mark new entries `[fact]` (verified) or `[inferred]`.
 
 ## 1. Project Snapshot [fact]
 - HoMM III-style, HD dark-fantasy painterly turn-based strategy. React 19 + PixiJS 8 + TS (strict) + Vite 6 + Vitest 4. Deps are tiny (`lucide-react`, `pixi.js`, `react`); **zero-new-dependencies** is a pattern (P2P multiplayer in #2 hand-implements PeerJS-protocol WebSocket signaling + WebRTC in `src/net/peerClient.ts`). Don't add npm deps without asking.
@@ -32,7 +32,7 @@
 | Outdated Gemini client in `src/factionBuilder/aiClient.ts` | Iter 12 audit | **Migrated:** switched from `/v1beta/interactions` to `v1beta/models/{model}:generateContent` + JPEG anchors + batched `#FF00FF` sheets (`gemini-3.1-flash-image-preview` preferred first in `generate-assets-v6.mjs` & `factionBuilder/types.ts`). |
 | Terrain seam `+` artifact / missing toroidal crossfade | Tier 2 v10 QA | **Rule:** never use chiaroscuro prompts on tiling terrain sheets (creates dark `+` seam after toroidal shift). Use uniform flat ambient daylight + `process-assets-v6.py` 6% inset + `flatten_terrain_illumination` + `toroidal_seamless_tile(0.22)`. |
 | Widened `FactionId`/`CreatureId`/`SpellId`/`BuildingId` (`Core* \| Custom*`) | Iter 12 | Never index `FACTION_META[f]` directly outside `constants.ts`/`customFactionRegistry.ts` — use `getFactionMeta(f)` & `isCoreFaction(f)`. Use `Record<CoreFactionId, …>` for core-only maps. |
-| Offline VM without `node_modules` | Iter 11–12 | Check `test -d node_modules` once (never retry `npm ci` offline); run `bun test $(ls src/__tests__/*.test.ts \| grep -v -E "iteration10HudRedesign\|mobileUxAndFixes")` + Python unused-import/`FACTION_META[`/`Record<FactionId` audit, then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. |
+| Offline VM without `node_modules` | Iter 11–13 | Check `test -d node_modules` once (never retry `npm ci` offline); run `bun test $(ls src/__tests__/*.test.ts \| grep -v -E "iteration10HudRedesign\|mobileUxAndFixes")` + Python unused-import/`FACTION_META[`/`Record<FactionId` audit (type creature test fixtures as `CreatureId`), then let `origin/dev` CI run authoritative `tsc`/`vitest`/`vite build`. If `gh run view --log-failed` fails in sandbox, fetch annotations via `gh api "repos/evwhiz/chroniclz/check-runs/<job_id>/annotations?per_page=100"`. |
 | Headless Chrome QA crashes / deadlocks | Iter 11 | Run static import & arity check before Chrome; spawn Chrome async (never `execFileSync` inside an HTTP server); filter `dbus/` stderr so JS `CONSOLE` errors surface immediately. |
 
 ## 4. User Preferences & Working Style [inferred, evidence-backed]
@@ -70,12 +70,14 @@
 10. **End-of-task:** update this file (only durable learnings), commit with the work.
 
 ## 7. Open Items / Watchlist
-- `origin/dev` (`5405860`) includes PR #12 + HD restoration + promoted `hd_v10` assets.
+- `origin/main` is at `3325a89` (PR #13: HD restoration + promoted `hd_v10` assets + Iter 13 terrain cohesion); `dev` fast-forwarded to `3325a89`.
 - CI also writes a bounded summary to Google Drive (`chroniclz_cicd_run_summary.json`, ≤20 runs, ≤32 KB) via `scripts/update-drive-ci-log.mjs`. Don't expand it.
 - `generate-assets.mjs` / `process-assets.py` are legacy (v1–v5); use the `-v6` scripts + `scripts/asset-sheets.json`.
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-29: Docs & skills sync — updated `README.md`, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, and all 4 `.agents/skills/chroniclz-*/SKILL.md` files post-PR #13 (`3325a89`); replaced stale "100% procedural" skill guidance.
+- 2026-12-29: PR #13 merged to `main` (`3325a89`, prod run `52617838184` GREEN) — shipped HD restoration, 12 `hd_v10` 512px assets & Iter 13 terrain cohesion.
 - 2026-12-29: Iter 13 — layered real-terrain `mountain_bed`/`forest_bed`/`site_pad`/`seam_wrap` cohesion, biome tints & soft SE shadows onto restored HD PNG adventure map (`terrainArt.ts`, `spriteFactory.ts`, `AdventureCanvas.ts`) + custom-faction dwelling key fallback + tests.
 - 2026-12-29: HD v10 promotion — user-approved & promoted all 12 native-2K `512×512` assets (`sprites/creatures`, `objects`, `terrain`) into live `public/assets/`; cleared `_raw_v6/.ref_cache/`.
 - 2026-12-29: Tier 0–2 HD graphics reset — restored 586 HD PNGs in `AdventureCanvas.ts`, killed cartoon SVG auto-fill + migrated `aiClient.ts` to `:generateContent`/batched sheets, deployed GREEN on `dev` (run `52567060589`, commits `dd84fd3`, `59d9ba5`, `1cf020c`).
