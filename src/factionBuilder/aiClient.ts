@@ -1,11 +1,11 @@
 // =============================================================================
 // Custom Faction Builder — Multi-Provider AI Client (Gemini / OpenAI / Offline)
 // =============================================================================
-// Browser-safe (Node-safe guards on storage & canvas).
+// Browser-safe (Node-safe guards on storage, fetch & canvas).
 // BYOK tokens are stored ONLY in localStorage (if persistToken) or sessionStorage
 // and are NEVER embedded into exported faction bundles or saved games.
 
-import type { CustomArtAsset, CustomFactionBundle } from '../core';
+import type { CoreFactionId, CustomArtAsset, CustomFactionBundle } from '../core';
 import { synthesizeFactionFromPrompt } from './offlineSynthesizer';
 import { sanitizeSvgMarkup } from './proceduralArt';
 import {
@@ -29,6 +29,21 @@ import { applyFactionPatch } from './validator';
 
 const LS_TOKEN_KEY = 'chroniclz_faction_ai_token_v1';
 const SS_TOKEN_KEY = 'chroniclz_faction_ai_token_session_v1';
+
+export const GEMINI_IMAGE_MODEL_CANDIDATES = [
+  'gemini-3.1-flash-image-preview',
+  'gemini-2.5-flash-image',
+  'gemini-2.5-flash-image-preview',
+] as const;
+
+export type ArtSheetKind = 'heroes' | 'creatures_t1_t4' | 'creatures_t5_t7' | 'icons';
+
+export interface SheetRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 // -----------------------------------------------------------------------------
 // Safe Token Persistence (never written to bundles or game saves)
@@ -57,12 +72,16 @@ export function loadAiTokenConfig(): AiTokenConfig {
           ? parsed.provider
           : 'offline',
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_AI_TOKEN_CONFIG.model,
+      model:
+        typeof parsed.model === 'string' && parsed.model.trim()
+          ? parsed.model.trim()
+          : DEFAULT_AI_TOKEN_CONFIG.model,
       imageModel:
         typeof parsed.imageModel === 'string' && parsed.imageModel.trim()
           ? parsed.imageModel.trim()
           : DEFAULT_AI_TOKEN_CONFIG.imageModel,
-      customEndpointUrl: typeof parsed.customEndpointUrl === 'string' ? parsed.customEndpointUrl.trim() : '',
+      customEndpointUrl:
+        typeof parsed.customEndpointUrl === 'string' ? parsed.customEndpointUrl.trim() : '',
       persistToken: Boolean(parsed.persistToken),
     };
   } catch {
@@ -94,30 +113,32 @@ export function isAiTokenReady(config: AiTokenConfig): boolean {
 }
 
 // -----------------------------------------------------------------------------
-// JSON Extraction & Provider Dispatch
+// Gemini generateContent Types & Pure Helpers (Node-safe & Unit-Testable)
 // -----------------------------------------------------------------------------
 
-interface InteractionStepContent {
-  type?: string;
+interface GeminiContentPart {
   text?: string;
-  data?: string;
-  mime_type?: string;
+  inlineData?: { mimeType?: string; data?: string };
+  inline_data?: { mime_type?: string; data?: string };
 }
 
-interface InteractionStep {
-  type?: string;
-  content?: InteractionStepContent[];
-}
-
-interface GeminiInteractionResponse {
-  steps?: InteractionStep[];
-  output_text?: string;
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    total_tokens?: number;
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiContentPart[];
+    };
+  }>;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
   };
   error?: { message?: string };
+}
+
+function normalizeEndpoint(url: string, fallback: string): string {
+  const trimmed = url.trim().replace(/\/+$/, '');
+  return trimmed || fallback;
 }
 
 function extractJsonObject<T>(rawText: string): T {
@@ -138,26 +159,94 @@ function extractJsonObject<T>(rawText: string): T {
   }
 }
 
-function extractGeminiText(resp: GeminiInteractionResponse): string {
-  if (typeof resp.output_text === 'string' && resp.output_text.trim()) {
-    return resp.output_text;
-  }
+export function buildGeminiJsonPayload(systemInstruction: string, userPrompt: string): Record<string, unknown> {
+  return {
+    systemInstruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+    },
+  };
+}
+
+function extractGeminiCandidateText(resp: GeminiGenerateContentResponse): string {
   const chunks: string[] = [];
-  for (const step of resp.steps ?? []) {
-    if (step.type !== 'model_output') continue;
-    for (const part of step.content ?? []) {
-      if (part.type === 'text' && typeof part.text === 'string') {
-        chunks.push(part.text);
-      }
-    }
+  for (const part of resp.candidates?.[0]?.content?.parts ?? []) {
+    if (typeof part.text === 'string') chunks.push(part.text);
   }
   return chunks.join('').trim();
 }
 
-function normalizeEndpoint(url: string, fallback: string): string {
-  const trimmed = url.trim().replace(/\/+$/, '');
-  return trimmed || fallback;
+function extractGeminiCandidateImage(
+  resp: GeminiGenerateContentResponse,
+): { data: string; mime: string } | null {
+  for (const cand of resp.candidates ?? []) {
+    for (const part of cand.content?.parts ?? []) {
+      const inline = part.inlineData ?? part.inline_data;
+      if (inline?.data) {
+        const mime =
+          ('mimeType' in inline ? inline.mimeType : undefined) ??
+          ('mime_type' in inline ? inline.mime_type : undefined) ??
+          'image/png';
+        return { data: inline.data, mime };
+      }
+    }
+  }
+  return null;
 }
+
+/**
+ * Classifies whether an RGB pixel matches the `#FF00FF` chroma-key backdrop.
+ * Pure Node-safe helper reused by client-side BFS cutout & unit tests.
+ */
+export function classifyChromaPixel(r: number, g: number, b: number): boolean {
+  const maxRB = Math.max(r, b);
+  const minRB = Math.min(r, b);
+  if (r >= 170 && b >= 160 && g <= 105 && minRB - g >= 65) return true;
+  const distSq = (r - 255) ** 2 + g ** 2 + (b - 255) ** 2;
+  if (distSq <= 125 * 125 && maxRB - g >= 80) return true;
+  return false;
+}
+
+/**
+ * Computes evenly spaced grid cell crop rectangles inside a generated sprite sheet.
+ * `trimRatio` insets each cell slightly to avoid stray grid border lines.
+ */
+export function computeSheetGridRects(
+  imgW: number,
+  imgH: number,
+  cols: number,
+  rows: number,
+  trimRatio = 0.03,
+): SheetRect[] {
+  const rects: SheetRect[] = [];
+  const cellW = imgW / Math.max(1, cols);
+  const cellH = imgH / Math.max(1, rows);
+  const padX = cellW * Math.max(0, Math.min(0.2, trimRatio));
+  const padY = cellH * Math.max(0, Math.min(0.2, trimRatio));
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      rects.push({
+        x: Math.round(col * cellW + padX),
+        y: Math.round(row * cellH + padY),
+        w: Math.max(1, Math.round(cellW - padX * 2)),
+        h: Math.max(1, Math.round(cellH - padY * 2)),
+      });
+    }
+  }
+  return rects;
+}
+
+// -----------------------------------------------------------------------------
+// Provider Dispatch (Gemini :generateContent / OpenAI-Compatible)
+// -----------------------------------------------------------------------------
 
 export async function runFactionAiJson<T>(
   config: AiTokenConfig,
@@ -170,7 +259,10 @@ export async function runFactionAiJson<T>(
   try {
     if (config.provider === 'gemini') {
       const base = normalizeEndpoint(config.customEndpointUrl, 'https://generativelanguage.googleapis.com');
-      const url = base.endsWith('/interactions') ? base : `${base}/v1/interactions`;
+      const model = config.model || DEFAULT_AI_TOKEN_CONFIG.model;
+      const url = base.includes(':generateContent')
+        ? base
+        : `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (config.apiKey.trim()) headers['x-goog-api-key'] = config.apiKey.trim();
 
@@ -178,31 +270,22 @@ export async function runFactionAiJson<T>(
         method: 'POST',
         headers,
         signal: ctrl.signal,
-        body: JSON.stringify({
-          model: config.model || 'gemini-3.5-flash-lite',
-          system_instruction: systemInstruction,
-          input: userPrompt,
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-          },
-        }),
+        body: JSON.stringify(buildGeminiJsonPayload(systemInstruction, userPrompt)),
       });
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
         throw new Error(`Gemini API error (${res.status}): ${errBody.slice(0, 220) || res.statusText}`);
       }
-      const json = (await res.json()) as GeminiInteractionResponse;
-      const text = extractGeminiText(json);
+      const json = (await res.json()) as GeminiGenerateContentResponse;
+      const text = extractGeminiCandidateText(json);
       if (!text) throw new Error('Gemini returned an empty response.');
       return {
         data: extractJsonObject<T>(text),
         usage: {
-          inputTokens: json.usage?.input_tokens,
-          outputTokens: json.usage?.output_tokens,
-          totalTokens: json.usage?.total_tokens,
-          model: config.model || 'gemini-3.5-flash-lite',
+          inputTokens: json.usageMetadata?.promptTokenCount,
+          outputTokens: json.usageMetadata?.candidatesTokenCount,
+          totalTokens: json.usageMetadata?.totalTokenCount,
+          model,
         },
       };
     }
@@ -280,7 +363,7 @@ export async function testAiConnection(
 }
 
 // -----------------------------------------------------------------------------
-// Guided Co-Pilot Turn, Stage Generation & Full Forge
+// Guided Co-Pilot Turn, Stage Generation & Full Forge (JSON data only)
 // -----------------------------------------------------------------------------
 
 interface RawAdvisorJson {
@@ -299,11 +382,11 @@ export async function runFactionAdvisorTurn(
   if (!isAiTokenReady(config)) {
     const synthesized = synthesizeFactionFromPrompt(userMessage);
     return {
-      reply: `Offline synthesizer drafted updates inspired by "${userMessage}". Connect a low-cost Gemini or OpenAI-compatible token anytime for custom AI co-design and authored SVG code.`,
+      reply: `Offline synthesizer drafted updates inspired by "${userMessage}". Connect a Gemini API token to co-design stats or generate batched HD dark-fantasy art sheets.`,
       suggestedPrompts: [
         'Make Tier 7 a flying dragon with dragon breath',
         'Shift colors to emerald and antique gold',
-        'Generate SVG art code for the crest and heroes',
+        'Give heroes stronger starting armies',
       ],
       patch: {
         meta: synthesized.meta,
@@ -352,13 +435,14 @@ interface RawArtBatchJson {
 function targetSpecForArt(
   bundle: CustomFactionBundle,
   target: BuilderArtTarget,
-): { key: string; width: number; height: number; desc: string } {
+): { key: string; width: number; height: number; desc: string; aspectRatio: string } {
   switch (target.kind) {
     case 'crest':
       return {
         key: 'crest',
         width: 256,
         height: 256,
+        aspectRatio: '1:1',
         desc: `Heraldic shield crest emblem for "${bundle.meta.name}" (${bundle.meta.subtitle}), accent ${bundle.meta.accentHex}, secondary ${bundle.meta.secondaryHex}, alignment ${bundle.meta.alignment}.`,
       };
     case 'townPanorama':
@@ -366,21 +450,24 @@ function targetSpecForArt(
         key: 'townPanorama',
         width: 1536,
         height: 864,
-        desc: `Wide fantasy town skyline panorama for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain} terrain, central citadel + spires + glowing windows, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
+        aspectRatio: '16:9',
+        desc: `Wide dark-fantasy town skyline panorama for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain} terrain, central citadel, spires, dramatic chiaroscuro lighting, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
       };
     case 'townMapIcon':
       return {
         key: 'townMapIcon',
         width: 256,
         height: 256,
-        desc: `Isometric fortress map cutout (transparent background) for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain}.`,
+        aspectRatio: '1:1',
+        desc: `3/4 isometric fortress map cutout for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain}, warm top-left key light, slate-violet shadows, no ground grass skirt.`,
       };
     case 'combatArena':
       return {
         key: 'combatArena',
         width: 1536,
         height: 864,
-        desc: `Atmospheric battlefield arena horizon & ground for "${bundle.meta.name}" (${bundle.meta.nativeTerrain} terrain, distant spires, moody sky).`,
+        aspectRatio: '16:9',
+        desc: `Atmospheric battlefield arena horizon & ground for "${bundle.meta.name}" (${bundle.meta.nativeTerrain} terrain, distant fortress spires, moody dark-fantasy sky).`,
       };
     case 'creatureSprite': {
       const c = bundle.creatures.find((x) => x.id === target.id);
@@ -388,7 +475,8 @@ function targetSpecForArt(
         key: target.id,
         width: 256,
         height: 256,
-        desc: `Full-body transparent dark-fantasy creature sprite facing RIGHT: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''}`,
+        aspectRatio: '1:1',
+        desc: `Full-body dark-fantasy creature battle sprite facing RIGHT: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''}`,
       };
     }
     case 'creaturePortrait': {
@@ -397,7 +485,8 @@ function targetSpecForArt(
         key: target.id,
         width: 256,
         height: 256,
-        desc: `Ornate framed creature bust portrait of "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}) matching ${bundle.meta.accentHex} border.`,
+        aspectRatio: '1:1',
+        desc: `Ornate framed dark-fantasy creature bust portrait of "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}), painted chiaroscuro lighting, matching ${bundle.meta.accentHex} metallic frame.`,
       };
     }
     case 'heroPortrait': {
@@ -406,7 +495,8 @@ function targetSpecForArt(
         key: target.id,
         width: 256,
         height: 256,
-        desc: `Dark-fantasy hero portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}). Palette: ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
+        aspectRatio: '1:1',
+        desc: `Grim, painterly dark-fantasy hero bust portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}). Serious stoic expression, weathered armor/robes, dramatic rim lighting. Palette: ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
       };
     }
     case 'spellIcon': {
@@ -415,7 +505,8 @@ function targetSpecForArt(
         key: target.id,
         width: 128,
         height: 128,
-        desc: `Square arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic). ${s?.description ?? ''}`,
+        aspectRatio: '1:1',
+        desc: `Square painted arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic). ${s?.description ?? ''}`,
       };
     }
     case 'buildingIcon': {
@@ -424,7 +515,8 @@ function targetSpecForArt(
         key: target.id,
         width: 128,
         height: 128,
-        desc: `Architectural building icon for "${b?.name ?? target.label}" in "${bundle.meta.name}".`,
+        aspectRatio: '1:1',
+        desc: `Painted architectural building icon for "${b?.name ?? target.label}" in "${bundle.meta.name}".`,
       };
     }
     case 'artifactIcon': {
@@ -433,7 +525,8 @@ function targetSpecForArt(
         key: target.id,
         width: 128,
         height: 128,
-        desc: `Glowing ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}).`,
+        aspectRatio: '1:1',
+        desc: `Glowing painted ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}).`,
       };
     }
   }
@@ -488,6 +581,54 @@ export function applyArtAssetToBundle(
   return { ...bundle, assets, updatedAt: new Date().toISOString() };
 }
 
+export function clearArtAssetFromBundle(
+  bundle: CustomFactionBundle,
+  target: BuilderArtTarget,
+): CustomFactionBundle {
+  const assets = {
+    ...bundle.assets,
+    creatureSprites: { ...bundle.assets.creatureSprites },
+    creaturePortraits: { ...bundle.assets.creaturePortraits },
+    heroPortraits: { ...bundle.assets.heroPortraits },
+    spellIcons: { ...bundle.assets.spellIcons },
+    buildingIcons: { ...bundle.assets.buildingIcons },
+    artifactIcons: { ...bundle.assets.artifactIcons },
+  };
+  switch (target.kind) {
+    case 'crest':
+      delete assets.crest;
+      break;
+    case 'townPanorama':
+      delete assets.townPanorama;
+      break;
+    case 'townMapIcon':
+      delete assets.townMapIcon;
+      break;
+    case 'combatArena':
+      delete assets.combatArena;
+      break;
+    case 'creatureSprite':
+      delete assets.creatureSprites[target.id];
+      break;
+    case 'creaturePortrait':
+      delete assets.creaturePortraits[target.id];
+      break;
+    case 'heroPortrait':
+      delete assets.heroPortraits[target.id];
+      break;
+    case 'spellIcon':
+      delete assets.spellIcons[target.id];
+      break;
+    case 'buildingIcon':
+      delete assets.buildingIcons[target.id];
+      break;
+    case 'artifactIcon':
+      delete assets.artifactIcons[target.id];
+      break;
+  }
+  return { ...bundle, assets, updatedAt: new Date().toISOString() };
+}
+
 export async function generateSvgArtBatch(
   config: AiTokenConfig,
   bundle: CustomFactionBundle,
@@ -536,16 +677,10 @@ export async function runStageGeneration(
   conceptPrompt: string,
 ): Promise<{ bundle: CustomFactionBundle; reply: string; usage?: AiTokenUsage }> {
   if (stage === 'visuals') {
-    const res = await generateSvgArtBatch(config, bundle, [
-      { kind: 'crest' },
-      { kind: 'townMapIcon' },
-      { kind: 'creatureSprite', id: bundle.creatures[0].id, label: bundle.creatures[0].name },
-      { kind: 'creatureSprite', id: bundle.creatures[12].id, label: bundle.creatures[12].name },
-    ]);
     return {
-      bundle: res.bundle,
-      reply: `Generated ${res.updatedCount} custom dark-fantasy SVG artifact(s).`,
-      usage: res.usage,
+      bundle,
+      reply:
+        'Un-upgraded visual slots automatically inherit your template HD dark-fantasy PNGs. Use the batched Gemini HD Sheet buttons to generate custom painted hero portraits or creature sprites.',
     };
   }
 
@@ -570,7 +705,7 @@ export async function runFullFactionForge(
     onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
     return {
       bundle,
-      summary: `Forged "${bundle.meta.name}" offline with 14 creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, ${bundle.artifacts.length} artifacts, and complete SVG artwork.`,
+      summary: `Forged "${bundle.meta.name}" offline with 14 creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, and ${bundle.artifacts.length} artifacts using ${bundle.visualTemplate} HD template art.`,
       totalTokens: 0,
     };
   }
@@ -580,11 +715,11 @@ export async function runFullFactionForge(
   let totalTokens = 0;
 
   const stages: Array<{ stage: BuilderStage; label: string; pct: number }> = [
-    { stage: 'concept', label: 'Designing faction lore, colors & realm...', pct: 16 },
-    { stage: 'creatures', label: 'Forging 14 creatures (Tiers 1–7)...', pct: 38 },
-    { stage: 'heroes', label: 'Recruiting 4 signature heroes...', pct: 56 },
-    { stage: 'spells', label: 'Inscribing custom spells & relics...', pct: 72 },
-    { stage: 'town', label: 'Blueprinting dwellings & special buildings...', pct: 86 },
+    { stage: 'concept', label: 'Designing faction lore, colors & realm...', pct: 18 },
+    { stage: 'creatures', label: 'Forging 14 creatures (Tiers 1–7)...', pct: 40 },
+    { stage: 'heroes', label: 'Recruiting 4 signature heroes...', pct: 60 },
+    { stage: 'spells', label: 'Inscribing custom spells & relics...', pct: 78 },
+    { stage: 'town', label: 'Blueprinting dwellings & special buildings...', pct: 92 },
   ];
 
   for (const s of stages) {
@@ -594,65 +729,289 @@ export async function runFullFactionForge(
     totalTokens += res.usage?.totalTokens ?? 0;
   }
 
-  onProgress?.({ stage: 'visuals', message: 'Authoring emblem, panorama & apex SVG code...', progressPct: 94 });
-  try {
-    const artRes = await generateSvgArtBatch(config, current, [
-      { kind: 'crest' },
-      { kind: 'townMapIcon' },
-      { kind: 'creatureSprite', id: current.creatures[12].id, label: current.creatures[12].name },
-      { kind: 'creatureSprite', id: current.creatures[13].id, label: current.creatures[13].name },
-    ]);
-    current = artRes.bundle;
-    totalTokens += artRes.usage?.totalTokens ?? 0;
-  } catch {
-    // Keep procedural SVGs if art code batch times out
-  }
-
   onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
   return {
     bundle: current,
-    summary: `AI forged "${current.meta.name}" using ${config.model} (${totalTokens ? `${totalTokens} tokens` : 'complete'}). All 14 creatures, heroes, spells, buildings & SVG art are live in the Showcase Room.`,
+    summary: `AI forged "${current.meta.name}" using ${config.model} (${totalTokens ? `${totalTokens} tokens` : 'complete'}). Previewing with ${current.visualTemplate} HD template art — use batched HD Art Sheets when ready to generate custom painted rasters.`,
     totalTokens,
   };
 }
 
 // -----------------------------------------------------------------------------
-// Optional Gemini Fast Image Generation Upgrade (HD Raster per Artifact)
+// Gemini Image Generation (:generateContent + Style Anchors + #FF00FF Cutouts)
 // -----------------------------------------------------------------------------
 
-async function compressBase64Image(
-  base64: string,
-  mimeType: string,
-  maxWidth: number,
-  maxHeight: number,
-  preserveAlpha: boolean,
-): Promise<string> {
-  const fallbackUrl = `data:${mimeType};base64,${base64}`;
-  if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    return fallbackUrl;
-  }
-  return new Promise<string>((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const scale = Math.min(1, maxWidth / Math.max(1, img.width), maxHeight / Math.max(1, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(fallbackUrl);
-        ctx.drawImage(img, 0, 0, w, h);
-        const outMime = preserveAlpha ? 'image/png' : 'image/webp';
-        resolve(canvas.toDataURL(outMime, preserveAlpha ? undefined : 0.84));
-      } catch {
-        resolve(fallbackUrl);
-      }
+const STYLE_CORE_PROMPT =
+  'Mature modern HD dark-fantasy painterly strategy game artwork inspired by Heroes of Might and Magic III HD. Rich oil-painted materials, dramatic chiaroscuro lighting, warm top-left key light, cool slate-violet shadows, crisp dark silhouettes, grim serious tone. NO cartoon style, NO flat vector clipart, NO smiling chibi faces, NO text, NO letters, NO UI labels.';
+
+function resolveAppAssetUrl(relPath: string): string {
+  const clean = relPath.replace(/^\/+/, '');
+  const base =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.BASE_URL === 'string'
+      ? import.meta.env.BASE_URL
+      : '/';
+  return `${base.replace(/\/+$/, '/')}${clean}`;
+}
+
+export async function discoverGeminiImageModel(config: AiTokenConfig): Promise<string> {
+  const fallback = config.imageModel?.trim() || GEMINI_IMAGE_MODEL_CANDIDATES[0];
+  if (config.provider !== 'gemini' || !config.apiKey.trim()) return fallback;
+  const base = normalizeEndpoint(config.customEndpointUrl, 'https://generativelanguage.googleapis.com');
+  try {
+    const res = await fetch(`${base}/v1beta/models?pageSize=200`, {
+      headers: { 'x-goog-api-key': config.apiKey.trim() },
+    });
+    if (!res.ok) return fallback;
+    const json = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
     };
-    img.onerror = () => resolve(fallbackUrl);
-    img.src = fallbackUrl;
+    const names = new Set(
+      (json.models ?? [])
+        .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
+        .map((m) => (m.name ?? '').replace(/^models\//, '')),
+    );
+    if (names.has(fallback)) return fallback;
+    for (const candidate of GEMINI_IMAGE_MODEL_CANDIDATES) {
+      if (names.has(candidate)) return candidate;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function fetchDownscaledAnchorPart(
+  relPath: string,
+  maxDim = 512,
+): Promise<GeminiContentPart | null> {
+  if (typeof fetch === 'undefined' || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  try {
+    const res = await fetch(resolveAppAssetUrl(relPath));
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Anchor load failed'));
+        el.src = objUrl;
+      });
+      const scale = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#141720';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) return null;
+      return {
+        inlineData: {
+          mimeType: 'image/jpeg',
+          data: dataUrl.slice(comma + 1),
+        },
+      };
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function loadStyleAnchorInlineData(
+  visualTemplate: CoreFactionId,
+  category: 'portrait' | 'creature' | 'town' | 'arena' | 'icon',
+): Promise<GeminiContentPart[]> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return [];
+  const heroAnchor =
+    visualTemplate === 'necropolis' ? 'assets/portraits/sandro.png' : 'assets/portraits/orrin.png';
+  const paths: string[] =
+    category === 'portrait'
+      ? [heroAnchor]
+      : category === 'creature'
+        ? ['assets/objects/hero_necropolis.png', 'assets/objects/town_castle.png']
+        : category === 'town'
+          ? ['assets/objects/town_castle.png', 'assets/objects/fountain_of_youth.png']
+          : category === 'arena'
+            ? ['assets/arenas/arena_grass.png']
+            : ['assets/portraits/orrin.png', 'assets/objects/fountain_of_youth.png'];
+
+  const loaded = await Promise.all(paths.map((p) => fetchDownscaledAnchorPart(p, 512)));
+  return loaded.filter((x): x is GeminiContentPart => x !== null);
+}
+
+function chromaKeyAndFitCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  outW: number,
+  outH: number,
+  preserveAlpha: boolean,
+): string {
+  const sCtx = sourceCanvas.getContext('2d');
+  if (!sCtx) return sourceCanvas.toDataURL('image/png');
+
+  if (!preserveAlpha) {
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const oCtx = out.getContext('2d');
+    if (!oCtx) return sourceCanvas.toDataURL('image/webp', 0.84);
+    oCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    return out.toDataURL('image/webp', 0.84);
+  }
+
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const imgData = sCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const isBg = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const tryPush = (idx: number) => {
+    if (visited[idx]) return;
+    const o = idx * 4;
+    if (classifyChromaPixel(d[o], d[o + 1], d[o + 2])) {
+      visited[idx] = 1;
+      isBg[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    tryPush(x);
+    tryPush((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    tryPush(y * w);
+    tryPush(y * w + (w - 1));
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+    if (x > 0) tryPush(idx - 1);
+    if (x + 1 < w) tryPush(idx + 1);
+    if (y > 0) tryPush(idx - w);
+    if (y + 1 < h) tryPush(idx + w);
+  }
+
+  // Clear background + magenta despill on adjacent edge pixels
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    if (isBg[i]) {
+      d[o + 3] = 0;
+    } else if (d[o] > d[o + 1] + 24 && d[o + 2] > d[o + 1] + 24) {
+      const cap = d[o + 1] + 20;
+      d[o] = Math.min(d[o], cap);
+      d[o + 2] = Math.min(d[o + 2], cap);
+    }
+  }
+  sCtx.putImageData(imgData, 0, 0);
+
+  // Crop to non-transparent bounding box and fit anchored slightly low
+  let minX = w;
+  let minY = h;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] > 24) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return sourceCanvas.toDataURL('image/png');
+
+  if (maxX <= minX || maxY <= minY) {
+    oCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    return out.toDataURL('image/png');
+  }
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const scale = Math.min((outW * 0.9) / bw, (outH * 0.9) / bh);
+  const dw = Math.max(1, Math.round(bw * scale));
+  const dh = Math.max(1, Math.round(bh * scale));
+  const dx = Math.round((outW - dw) / 2);
+  const dy = Math.round(outH * 0.94 - dh);
+  oCtx.drawImage(sourceCanvas, minX, minY, bw, bh, dx, Math.max(0, dy), dw, dh);
+  return out.toDataURL('image/png');
+}
+
+async function decodeBase64ToImage(base64: string, mime: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to decode generated image.'));
+    img.src = `data:${mime};base64,${base64}`;
   });
+}
+
+async function callGeminiImageGenerate(
+  config: AiTokenConfig,
+  model: string,
+  parts: GeminiContentPart[],
+  aspectRatio: string,
+): Promise<{ data: string; mime: string }> {
+  const base = normalizeEndpoint(config.customEndpointUrl, 'https://generativelanguage.googleapis.com');
+  const url = base.includes(':generateContent')
+    ? base
+    : `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (config.apiKey.trim()) headers['x-goog-api-key'] = config.apiKey.trim();
+
+  let useImageConfig = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: useImageConfig
+          ? { responseModalities: ['IMAGE', 'TEXT'], imageConfig: { aspectRatio } }
+          : { responseModalities: ['IMAGE', 'TEXT'] },
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      if (
+        res.status === 400 &&
+        useImageConfig &&
+        /imageConfig|aspectRatio|Unknown name/i.test(errBody)
+      ) {
+        useImageConfig = false;
+        continue;
+      }
+      throw new Error(`Gemini image API error (${res.status}): ${errBody.slice(0, 220) || res.statusText}`);
+    }
+    const json = (await res.json()) as GeminiGenerateContentResponse;
+    const found = extractGeminiCandidateImage(json);
+    if (!found) throw new Error('Gemini image API did not return an image payload.');
+    return found;
+  }
+  throw new Error('Gemini image request failed after fallback retry.');
 }
 
 export async function upgradeAssetWithGeminiImage(
@@ -664,45 +1023,54 @@ export async function upgradeAssetWithGeminiImage(
     throw new Error('HD Raster Upgrade requires a Gemini API token.');
   }
   const spec = targetSpecForArt(bundle, target);
-  const preserveAlpha = target.kind === 'creatureSprite' || target.kind === 'townMapIcon' || target.kind === 'crest';
-  const base = normalizeEndpoint(config.customEndpointUrl, 'https://generativelanguage.googleapis.com');
-  const url = base.endsWith('/interactions') ? base : `${base}/v1beta/interactions`;
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (config.apiKey.trim()) headers['x-goog-api-key'] = config.apiKey.trim();
+  const preserveAlpha =
+    target.kind === 'creatureSprite' ||
+    target.kind === 'townMapIcon' ||
+    target.kind === 'crest';
+  const anchorCategory =
+    target.kind === 'heroPortrait' || target.kind === 'creaturePortrait'
+      ? 'portrait'
+      : target.kind === 'creatureSprite'
+        ? 'creature'
+        : target.kind === 'townPanorama' || target.kind === 'townMapIcon'
+          ? 'town'
+          : target.kind === 'combatArena'
+            ? 'arena'
+            : 'icon';
 
-  const prompt = `Painterly hand-inked dark-fantasy strategy game artwork matching Heroes of Might & Magic III HD aesthetic. ${spec.desc}${preserveAlpha ? ' Isolated centered subject on a clean transparent or flat dark obsidian backdrop, crisp silhouette, no text.' : ' Rich lighting, cinematic atmosphere, no text or UI labels.'}`;
+  const model = await discoverGeminiImageModel(config);
+  const anchors = await loadStyleAnchorInlineData(bundle.visualTemplate, anchorCategory);
+  const prompt = [
+    STYLE_CORE_PROMPT,
+    `Match the painterly lighting and rendering quality of the attached reference image(s).`,
+    spec.desc,
+    preserveAlpha
+      ? 'Isolated centered subject on a solid flat pure magenta #FF00FF chroma-key background with zero shadows or gradients on the background.'
+      : 'Rich cinematic dark-fantasy lighting, full frame composition.',
+  ].join(' ');
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: config.imageModel || 'gemini-3.1-flash-lite-image',
-      input: prompt,
-      store: false,
-      response_format: [{ type: 'image' }],
-    }),
-  });
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    throw new Error(`Gemini image API error (${res.status}): ${errBody.slice(0, 220) || res.statusText}`);
-  }
-  const json = (await res.json()) as GeminiInteractionResponse;
-  let foundImg: { data: string; mime: string } | null = null;
-  for (const step of json.steps ?? []) {
-    if (step.type !== 'model_output') continue;
-    for (const part of step.content ?? []) {
-      if (part.type === 'image' && part.data) {
-        foundImg = { data: part.data, mime: part.mime_type || 'image/png' };
-      }
-    }
-  }
-  if (!foundImg) {
-    throw new Error('Gemini image API did not return an image payload.');
-  }
+  const foundImg = await callGeminiImageGenerate(
+    config,
+    model,
+    [...anchors, { text: prompt }],
+    spec.aspectRatio,
+  );
 
   const maxW = target.kind === 'townPanorama' || target.kind === 'combatArena' ? 1280 : 256;
   const maxH = target.kind === 'townPanorama' || target.kind === 'combatArena' ? 720 : 256;
-  const dataUrl = await compressBase64Image(foundImg.data, foundImg.mime, maxW, maxH, preserveAlpha);
+  let dataUrl = `data:${foundImg.mime};base64,${foundImg.data}`;
+
+  if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const img = await decodeBase64ToImage(foundImg.data, foundImg.mime);
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, 0, 0);
+      dataUrl = chromaKeyAndFitCanvas(canvas, maxW, maxH, preserveAlpha);
+    }
+  }
 
   return applyArtAssetToBundle(bundle, target, {
     format: 'image_data_url',
@@ -710,6 +1078,141 @@ export async function upgradeAssetWithGeminiImage(
     width: spec.width,
     height: spec.height,
     artPrompt: spec.desc,
-    generatorNote: `HD Raster via ${config.imageModel || 'gemini-3.1-flash-lite-image'}`,
+    generatorNote: `HD Raster via ${model}`,
   });
+}
+
+/**
+ * Generates a batched 2×2 or 4×2 sprite/portrait sheet in ONE Gemini API call,
+ * slices each cell via `computeSheetGridRects`, chroma-keys `#FF00FF` cutouts,
+ * and saves every cell directly into `bundle.assets`.
+ */
+export async function generateFactionArtSheet(
+  config: AiTokenConfig,
+  bundle: CustomFactionBundle,
+  kind: ArtSheetKind,
+): Promise<{ bundle: CustomFactionBundle; updatedCount: number; model: string }> {
+  if (config.provider !== 'gemini' || !isAiTokenReady(config)) {
+    throw new Error('Batched HD Art Sheets require a Gemini API token.');
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('Batched HD Art Sheets require a browser Canvas environment.');
+  }
+
+  let cols = 2;
+  let rows = 2;
+  let aspectRatio = '1:1';
+  let preserveAlpha = false;
+  let anchorCategory: 'portrait' | 'creature' | 'town' | 'arena' | 'icon' = 'portrait';
+  let entries: Array<{ target: BuilderArtTarget; label: string }> = [];
+
+  if (kind === 'heroes') {
+    cols = 2;
+    rows = 2;
+    aspectRatio = '1:1';
+    preserveAlpha = false;
+    anchorCategory = 'portrait';
+    entries = bundle.heroes.slice(0, 4).map((h) => ({
+      target: { kind: 'heroPortrait', id: h.id, label: h.name },
+      label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, serious grim dark-fantasy bust portrait, no smiling)`,
+    }));
+  } else if (kind === 'creatures_t1_t4') {
+    cols = 4;
+    rows = 2;
+    aspectRatio = '16:9';
+    preserveAlpha = true;
+    anchorCategory = 'creature';
+    entries = bundle.creatures
+      .filter((c) => c.tier >= 1 && c.tier <= 4)
+      .slice(0, 8)
+      .map((c) => ({
+        target: { kind: 'creatureSprite', id: c.id, label: c.name },
+        label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'})`,
+      }));
+  } else if (kind === 'creatures_t5_t7') {
+    cols = 3;
+    rows = 2;
+    aspectRatio = '16:9';
+    preserveAlpha = true;
+    anchorCategory = 'creature';
+    entries = bundle.creatures
+      .filter((c) => c.tier >= 5 && c.tier <= 7)
+      .slice(0, 6)
+      .map((c) => ({
+        target: { kind: 'creatureSprite', id: c.id, label: c.name },
+        label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'})`,
+      }));
+  } else {
+    cols = 2;
+    rows = 2;
+    aspectRatio = '1:1';
+    preserveAlpha = true;
+    anchorCategory = 'icon';
+    entries = [
+      { target: { kind: 'crest' }, label: `Heraldic shield crest for ${bundle.meta.name}` },
+      { target: { kind: 'townMapIcon' }, label: `3/4 isometric fortress icon for ${bundle.meta.name}` },
+      ...(bundle.spells[0]
+        ? [{ target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name }, label: `Spell emblem: ${bundle.spells[0].name}` }]
+        : []),
+      ...(bundle.artifacts[0]
+        ? [{ target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name }, label: `Relic icon: ${bundle.artifacts[0].name}` }]
+        : []),
+    ];
+  }
+
+  if (entries.length === 0) {
+    return { bundle, updatedCount: 0, model: config.imageModel };
+  }
+
+  const model = await discoverGeminiImageModel(config);
+  const anchors = await loadStyleAnchorInlineData(bundle.visualTemplate, anchorCategory);
+  const cellPrompt = entries
+    .map((e, idx) => `Cell ${idx + 1} (row ${Math.floor(idx / cols) + 1}, col ${(idx % cols) + 1}): ${e.label}`)
+    .join('\n');
+
+  const prompt = [
+    STYLE_CORE_PROMPT,
+    `Generate a clean, evenly spaced ${cols}x${rows} sprite sheet grid with NO borders, NO grid lines, and NO labels.`,
+    `Faction theme: "${bundle.meta.name}" (${bundle.meta.subtitle}), accent ${bundle.meta.accentHex}, secondary ${bundle.meta.secondaryHex}, terrain ${bundle.meta.nativeTerrain}.`,
+    preserveAlpha
+      ? 'Background MUST be completely solid flat pure magenta #FF00FF everywhere outside the subjects.'
+      : 'Each cell is a richly framed square bust portrait filling its cell evenly.',
+    cellPrompt,
+  ].join('\n');
+
+  const foundImg = await callGeminiImageGenerate(
+    config,
+    model,
+    [...anchors, { text: prompt }],
+    aspectRatio,
+  );
+  const sheetImg = await decodeBase64ToImage(foundImg.data, foundImg.mime);
+  const rects = computeSheetGridRects(sheetImg.width, sheetImg.height, cols, rows, 0.025);
+
+  let next = bundle;
+  let updatedCount = 0;
+
+  for (let i = 0; i < entries.length && i < rects.length; i++) {
+    const r = rects[i];
+    const cellCanvas = document.createElement('canvas');
+    cellCanvas.width = r.w;
+    cellCanvas.height = r.h;
+    const ctx = cellCanvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.drawImage(sheetImg, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+
+    const outSize = entries[i].target.kind === 'spellIcon' || entries[i].target.kind === 'artifactIcon' ? 128 : 256;
+    const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha);
+    next = applyArtAssetToBundle(next, entries[i].target, {
+      format: 'image_data_url',
+      dataUrl,
+      width: outSize,
+      height: outSize,
+      artPrompt: entries[i].label,
+      generatorNote: `HD Sheet (${cols}x${rows}) via ${model}`,
+    });
+    updatedCount++;
+  }
+
+  return { bundle: next, updatedCount, model };
 }

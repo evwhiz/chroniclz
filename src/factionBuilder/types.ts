@@ -28,14 +28,14 @@ export interface AiTokenConfig {
 }
 
 export const GEMINI_TEXT_MODEL_PRESETS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Lowest Cost, Fast)' },
-  { id: 'gemini-helium', label: 'Gemini Helium (Balanced Code & Design)' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ultra-Light)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Lowest Cost, Fast)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Balanced Design & JSON)' },
 ] as const;
 
 export const GEMINI_IMAGE_MODEL_PRESETS = [
-  { id: 'gemini-3.1-flash-lite-image', label: 'Nano Banana 2 Lite (Fast & Low Cost)' },
-  { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1 (Higher Detail)' },
+  { id: 'gemini-3.1-flash-image-preview', label: 'Gemini 3.1 Flash Image Preview (Recommended 2K HD)' },
+  { id: 'gemini-2.5-flash-image', label: 'Gemini 2.5 Flash Image (Fast 1K HD)' },
+  { id: 'gemini-2.5-flash-image-preview', label: 'Gemini 2.5 Flash Image Preview' },
 ] as const;
 
 export const OPENAI_TEXT_MODEL_PRESETS = [
@@ -46,8 +46,8 @@ export const OPENAI_TEXT_MODEL_PRESETS = [
 export const DEFAULT_AI_TOKEN_CONFIG: AiTokenConfig = {
   provider: 'offline',
   apiKey: '',
-  model: 'gemini-3.5-flash-lite',
-  imageModel: 'gemini-3.1-flash-lite-image',
+  model: 'gemini-2.5-flash-lite',
+  imageModel: 'gemini-3.1-flash-image-preview',
   customEndpointUrl: '',
   persistToken: false,
 };

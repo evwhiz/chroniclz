@@ -1,27 +1,35 @@
 #!/usr/bin/env node
 // =============================================================================
-// Chroniclz — Iteration 6 Additive Gemini HD Fantasy Asset Generator
+// Chroniclz — Credit-Frugal HD Gemini Asset Generator (v6–v10)
 // =============================================================================
-// Strictly ADDITIVE v6 pipeline generating into public/assets/_raw_v6/ without
-// touching any of the existing 336 processed PNGs or public/assets/_raw/.
+// Reads sheet definitions, style presets, and category-specific style anchors
+// from `scripts/asset-sheets.json` (single source of truth shared with
+// `scripts/process-assets-v6.py`).
 //
-// Generates 29 sheets (202 new HD PNGs across Rampart, Tower, Inferno, biomes,
-// hero classes, distinct map structures, and faction building icons):
-//   - 3 Town Panoramas (16:9 -> 1536x864)
-//   - 3 Biome Combat Arenas (16:9 -> 1536x864)
-//   - 24 Hero Portraits (3 x 4x2 -> 256x256)
-//   - 40 New Creature Portraits + 40 Full-Body Transparent Sprites (10 x 4x2)
-//     (preserving existing green_dragon & gold_dragon untouched -> 42 total)
-//   - 56 Unique Adventure Map Sprites & Biome Props (7 x 4x2 -> #FF00FF)
-//   - 36 Faction Building & Grail Icons (3 sheets -> 128x128)
+// Features:
+//   - Lazy-loaded, JPEG-downscaled style anchors (max 512px q80 via Pillow,
+//     cached under `public/assets/_raw_v6/.ref_cache/`) — cuts payload ~95%.
+//   - `--dry-run`: prints sheets, model, imageSize, aspectRatio, cell counts,
+//     cache hits/misses, anchor byte sizes (raw vs JPEG), and total API calls
+//     while spending 0 credits.
+//   - `--budget=<N>`: hard safety cap on max API calls per invocation.
+//   - `--image-size=1K|2K|4K`: passes `imageConfig.imageSize` (default `1K`;
+//     use `2K` for HD 512px 2x2 sheets).
+//   - `--style-preset=v6|hd_dark_fantasy`: optional style preset override.
+//   - SHA-256 content cache (`public/assets/_raw_v6/.cache.json`) hashing
+//     model + imageSize + aspectRatio + stylePreset + prompt + ref hashes so
+//     unchanged sheets skip and edited prompts/refs auto-invalidate.
+//   - Usage/cost telemetry appended to `public/assets/_raw_v6/usage-log.jsonl`.
 //
 // Usage:
-//   node scripts/generate-assets-v6.mjs
-//   node scripts/generate-assets-v6.mjs --only=v6_town_rampart_panorama,v6_arena_tower_snow
-//   node scripts/generate-assets-v6.mjs --force --concurrency=4
-//   node scripts/generate-assets-v6.mjs --model=gemini-2.5-flash-image
+//   node scripts/generate-assets-v6.mjs --dry-run
+//   node scripts/generate-assets-v6.mjs --dry-run --only=hd_v10_terrain_slice,hd_v10_combat_creatures_slice
+//   node scripts/generate-assets-v6.mjs --only=hd_v10_terrain_slice --image-size=2K --budget=1
+//   node scripts/generate-assets-v6.mjs --force --concurrency=2 --model=gemini-2.5-flash-image
 // =============================================================================
 
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +37,16 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
-const RAW_DIR = path.join(ROOT, 'public', 'assets', '_raw_v6');
+const ASSETS_DIR = path.join(ROOT, 'public', 'assets');
+const RAW_DIR = path.join(ASSETS_DIR, '_raw_v6');
+const REF_CACHE_DIR = path.join(RAW_DIR, '.ref_cache');
+const CACHE_PATH = path.join(RAW_DIR, '.cache.json');
+const USAGE_LOG_PATH = path.join(RAW_DIR, 'usage-log.jsonl');
+const SHEETS_MANIFEST_PATH = path.join(__dirname, 'asset-sheets.json');
+
+const REF_MAX_PX = 512;
+const REF_JPEG_QUALITY = 80;
+const VALID_IMAGE_SIZES = new Set(['1K', '2K', '4K']);
 
 function loadDotEnv() {
   const envPath = path.join(ROOT, '.env');
@@ -54,838 +71,283 @@ function loadDotEnv() {
   }
 }
 
+function parseArgs(argv) {
+  const opts = {
+    onlyFilter: null,
+    forceOverwrite: false,
+    concurrency: 4,
+    forcedModel: null,
+    dryRun: false,
+    budget: null,
+    imageSize: '1K',
+    stylePresetOverride: null,
+    help: false,
+  };
+
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg.startsWith('--only=')) {
+      const list = arg
+        .slice('--only='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      opts.onlyFilter = new Set([...(opts.onlyFilter || []), ...list]);
+    } else if (arg === '--force') {
+      opts.forceOverwrite = true;
+    } else if (arg === '--dry-run') {
+      opts.dryRun = true;
+    } else if (arg.startsWith('--concurrency=')) {
+      opts.concurrency = Math.max(1, Math.min(8, Number(arg.slice('--concurrency='.length)) || 4));
+    } else if (arg.startsWith('--model=')) {
+      opts.forcedModel = arg.slice('--model='.length).trim();
+    } else if (arg.startsWith('--budget=')) {
+      const n = Number(arg.slice('--budget='.length));
+      if (!Number.isInteger(n) || n < 0) {
+        console.error(`ERROR: Invalid --budget value "${arg.slice('--budget='.length)}". Must be a non-negative integer.`);
+        process.exit(1);
+      }
+      opts.budget = n;
+    } else if (arg.startsWith('--image-size=')) {
+      const size = arg.slice('--image-size='.length).trim().toUpperCase();
+      if (!VALID_IMAGE_SIZES.has(size)) {
+        console.error(`ERROR: Invalid --image-size="${size}". Allowed: 1K, 2K, 4K.`);
+        process.exit(1);
+      }
+      opts.imageSize = size;
+    } else if (arg.startsWith('--style-preset=')) {
+      opts.stylePresetOverride = arg.slice('--style-preset='.length).trim();
+    } else {
+      console.warn(`[warn] Unknown argument ignored: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+function printHelp() {
+  console.log(`Chroniclz Asset Generator (single source of truth: scripts/asset-sheets.json)
+
+Usage:
+  node scripts/generate-assets-v6.mjs [options]
+
+Options:
+  --only=id1,id2               Only process specified sheet IDs (required for opt-in v7/v8/v9/v10 sheets)
+  --dry-run                    Print plan, ref sizes, cache status, and total API calls (0 credits)
+  --budget=<N>                 Hard cap on max API calls in this run (stops cleanly before exceeding N)
+  --image-size=1K|2K|4K        Target imageConfig.imageSize (default: 1K; recommend 2K for HD 512px 2x2)
+  --style-preset=<name>        Override sheet style preset (e.g. v6, hd_dark_fantasy)
+  --model=<model-name>         Force a specific Gemini image model
+  --concurrency=<1..8>         Parallel requests (default: 4)
+  --force                      Ignore existing raw files & SHA-256 cache
+  -h, --help                   Show this help text
+`);
+}
+
 loadDotEnv();
+const OPTS = parseArgs(process.argv.slice(2));
+if (OPTS.help) {
+  printHelp();
+  process.exit(0);
+}
 
 const API_KEY = process.env.GEMINI_API_KEY;
-if (!API_KEY) {
-  console.error('ERROR: GEMINI_API_KEY is not set in the environment or .env');
+if (!API_KEY && !OPTS.dryRun) {
+  console.error('ERROR: GEMINI_API_KEY is not set in the environment or .env (use --dry-run to inspect without a key)');
   process.exit(1);
 }
 
-const args = process.argv.slice(2);
-let onlyFilter = null;
-let forceOverwrite = false;
-let concurrency = 4;
-let forcedModel = null;
+// =============================================================================
+// LOAD SINGLE SOURCE OF TRUTH (scripts/asset-sheets.json)
+// =============================================================================
+if (!fs.existsSync(SHEETS_MANIFEST_PATH)) {
+  console.error(`ERROR: Missing sheet manifest: ${SHEETS_MANIFEST_PATH}`);
+  process.exit(1);
+}
+const MANIFEST = JSON.parse(fs.readFileSync(SHEETS_MANIFEST_PATH, 'utf8'));
+const STYLE_PRESETS = MANIFEST.stylePresets || {};
+const ANCHORS = MANIFEST.anchors || {};
+const SHEETS = MANIFEST.sheets || [];
 
-for (const arg of args) {
-  if (arg.startsWith('--only=')) {
-    const list = arg
-      .slice('--only='.length)
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    onlyFilter = new Set([...(onlyFilter || []), ...list]);
-  } else if (arg === '--force') {
-    forceOverwrite = true;
-  } else if (arg.startsWith('--concurrency=')) {
-    concurrency = Math.max(1, Math.min(8, Number(arg.slice('--concurrency='.length)) || 4));
-  } else if (arg.startsWith('--model=')) {
-    forcedModel = arg.slice('--model='.length).trim();
+if (OPTS.stylePresetOverride && !STYLE_PRESETS[OPTS.stylePresetOverride]) {
+  console.error(
+    `ERROR: Unknown --style-preset="${OPTS.stylePresetOverride}". Available: ${Object.keys(STYLE_PRESETS).join(', ')}`
+  );
+  process.exit(1);
+}
+
+// =============================================================================
+// SHA-256 CACHE HELPERS
+// =============================================================================
+function sha256Hex(input) {
+  return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function loadCache() {
+  if (!fs.existsSync(CACHE_PATH)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8')) || {};
+  } catch {
+    return {};
   }
 }
 
-function loadInlineImage(filePath) {
-  if (!fs.existsSync(filePath)) return null;
-  const ext = path.extname(filePath).toLowerCase();
-  const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
-  const data = fs.readFileSync(filePath).toString('base64');
-  return { inlineData: { mimeType, data } };
+function saveCache(cache) {
+  fs.mkdirSync(RAW_DIR, { recursive: true });
+  fs.writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2) + '\n', 'utf8');
 }
 
-const REF_ORRIN = loadInlineImage(path.join(ROOT, 'public', 'assets', 'portraits', 'orrin.png'));
-const REF_CASTLE = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'towns', 'castle_panorama.png')
-);
-const REF_NECRO = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'towns', 'necropolis_panorama.png')
-);
-const REF_ARENA_GRASS = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'arenas', 'arena_grass.png')
-);
-const REF_ARENA_CURSED = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'arenas', 'arena_cursed.png')
-);
-const REF_TOWN_CASTLE = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'objects', 'town_castle.png')
-);
-const REF_FOUNTAIN = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'objects', 'fountain_of_youth.png')
-);
-const REF_HERO_CASTLE = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'objects', 'hero_castle.png')
-);
-const REF_TERRAIN_GRASS = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'terrain', 'grass.png')
-);
-const REF_TERRAIN_LAVA = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'terrain', 'lava.png')
-);
-const REF_TERRAIN_DIRT = loadInlineImage(
-  path.join(ROOT, 'public', 'assets', 'terrain', 'dirt.png')
-);
-
-const STYLE_CORE =
-  'Hand-inked graphic-novel dark-fantasy illustration matching the exact crisp black ink outlines, cel-painted atmospheric shading, and dramatic rim lighting of the reference artwork. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO labels, ZERO watermarks, ZERO UI borders or frames.';
-
-function buildGridPrompt({ cols, rows, subjectIntro, cells, extraRules }) {
-  const rowLines = [];
-  for (let r = 0; r < rows; r++) {
-    const items = cells.slice(r * cols, (r + 1) * cols);
-    rowLines.push(`Row ${r + 1} (left to right): ${items.map((c, idx) => `${idx + 1}. ${c}`).join(' | ')}`);
+function existingRawFile(sheetId) {
+  for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
+    const p = path.join(RAW_DIR, `${sheetId}${ext}`);
+    if (fs.existsSync(p) && fs.statSync(p).size > 4096) return p;
   }
-  return [
-    STYLE_CORE,
-    `Create an exact ${cols} columns by ${rows} rows uniform grid atlas (${cols * rows} equal-sized cells filling the entire image edge-to-edge with zero outer margins, separated only by a razor-thin 2px black line or flush edge-to-edge alignment).`,
-    subjectIntro,
-    ...rowLines,
-    extraRules,
-  ].join('\n');
-}
-
-function buildSpriteSheetPrompt(cells, factionNote) {
-  return buildGridPrompt({
-    cols: 4,
-    rows: 2,
-    subjectIntro: `Full-body fantasy RPG tactical combat creature sprites in dynamic 3/4 side combat stance ALL FACING RIGHT. ${factionNote}`,
-    cells,
-    extraRules:
-      'CRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the crisp black ink linework and rich painted shading style of the reference image — DO NOT copy its dark background! Draw every single creature completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background filling every cell. Leave generous empty #FF00FF margin around the head, feet, wings, and weapon tips so nothing touches any cell edge. ZERO ground shadows, ZERO floor tiles, ZERO magenta-blended fog/smoke, ZERO borders, ZERO grid divider lines, ZERO text or labels! STRICTLY AVOID pink, hot-pink, or magenta hues on the creatures themselves (use crimson-scarlet, molten amber-orange, sapphire-cyan, emerald, steel, or bone instead).',
-  });
-}
-
-function buildObjectSheetPrompt(cells) {
-  return buildGridPrompt({
-    cols: 4,
-    rows: 2,
-    subjectIntro:
-      'Oversized 2.5D three-quarter isometric dark-fantasy strategy map landmarks, structures, terrain props, and mounted heroes (Heroes of Might and Magic III adventure map scale).',
-    cells,
-    extraRules:
-      'CRITICAL CHROMA-KEY REQUIREMENT: Match ONLY the hand-inked dark-fantasy linework and painted detail of the reference artwork — DO NOT copy its dark background! Draw each individual landmark/object completely isolated on a 100% FLAT, SOLID, UNIFORM PURE NEON MAGENTA (#FF00FF) chroma-key background with generous empty #FF00FF margin on all four sides so nothing is clipped by cell edges. ZERO cast ground shadows, ZERO surrounding grass/dirt/snow/lava floor squares, ZERO fog bleeding onto the magenta, ZERO divider lines, ZERO text or numbers! STRICTLY AVOID pink or magenta colors on the structures or heroes.',
-  });
-}
-
-function buildIconSheetPrompt(cols, rows, themeIntro, cells) {
-  return buildGridPrompt({
-    cols,
-    rows,
-    subjectIntro: `${themeIntro} Each cell is a rich, self-contained square dark-fantasy game icon painted on a dark obsidian-slate vignette backdrop with dramatic rim lighting so it pops cleanly inside a small 48px-96px UI slot.`,
-    cells,
-    extraRules:
-      'Keep each icon subject large, bold, instantly recognizable at small sizes, dead-centered inside its square cell with rich atmospheric dark background. Strictly ZERO text, ZERO letters, ZERO numbers, ZERO ornate outer frames, ZERO labels.',
-  });
-}
-
-function buildPanoramaPrompt(desc) {
-  return [
-    STYLE_CORE,
-    'Create a sweeping, richly detailed 16:9 wide-format fantasy town screen panorama matching the exact camera horizon, architectural layering, crisp hand-inked linework, and painterly richness of the reference town panorama.',
-    desc,
-    'Edge-to-edge full-bleed scenic illustration with distinct landmark structures nestled harmoniously across terraces, cliffs, and plazas. Strictly ZERO UI buttons, ZERO HUD bars, ZERO text or frames.',
-  ].join('\n');
-}
-
-function buildArenaPrompt(desc) {
-  return [
-    STYLE_CORE,
-    'Create a crisp 16:9 tactical turn-based RPG combat battlefield backdrop matching the exact camera angle and ground-to-horizon proportions of the reference combat arena.',
-    desc,
-    'CRITICAL COMPOSITION: The lower 68% MUST be a relatively clean, open, gently textured flat tactical combat ground plane (seen from an elevated 3/4 view) so creatures and hex overlays read clearly with ZERO foreground obstructions. Place dramatic distant landscape vistas, atmospheric lighting, and framing silhouettes in the upper 32% sky/horizon. Strictly ZERO grid lines, ZERO characters, ZERO UI.',
-  ].join('\n');
+  return null;
 }
 
 // =============================================================================
-// COMPLETE V6 ADDITIVE SHEET MANIFEST (29 jobs -> 202 new PNGs)
+// LAZY JPEG-DOWNSCALED STYLE ANCHORS (max 512px JPEG q80 via Pillow)
 // =============================================================================
-const SHEETS = [
-  // ---------------------------------------------------------------------------
-  // A. 3 TOWN PANORAMAS (16:9 -> 1536x864 in public/assets/towns/)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_town_rampart_panorama',
-    aspectRatio: '16:9',
-    refs: ['castle_pano', 'orrin'],
-    prompt: buildPanoramaPrompt(
-      'Rampart Faction Town ("AvLee Woodland Citadel"): sunlit emerald alpine forest valley cradled by giant ancient silver-white trees with gilded elven treehouse spires, cascading turquoise cliffside waterfalls, carved mossy dwarf stone bastions, a sacred unicorn grove, wooden archery terraces, glowing emerald mystic pond, and a majestic dragon cliff spire beneath golden clouds.'
-    ),
-  },
-  {
-    id: 'v6_town_tower_panorama',
-    aspectRatio: '16:9',
-    refs: ['castle_pano', 'orrin'],
-    prompt: buildPanoramaPrompt(
-      'Tower Faction Town ("Bracada Alpine Citadel"): gleaming white-marble and cobalt-blue domed wizard city built atop jagged snow-capped mountain peaks, featuring hovering glowing sapphire mana crystals, brass astronomical observatories, cloud-draped genie pavilions, gargoyle parapet walls, snow-dusted courtyards, and towering colossal stone Titan statues against crisp winter sunlight.'
-    ),
-  },
-  {
-    id: 'v6_town_inferno_panorama',
-    aspectRatio: '16:9',
-    refs: ['necro', 'orrin'],
-    prompt: buildPanoramaPrompt(
-      'Inferno Faction Town ("Eofol Volcanic Citadel"): ominous jagged black-obsidian and tarnished-bronze demonic fortress city carved into volcanic basalt cliffs above glowing rivers of molten amber-orange lava, billowing brimstone stormclouds, horned iron cathedrals, blazing Hellhound kennels, sulfur geysers, and a roaring fiery Castle Gate summoning arch.'
-    ),
-  },
+let pillowAvailable = null;
+const refCacheMemo = new Map();
 
-  // ---------------------------------------------------------------------------
-  // B. 3 BIOME COMBAT ARENAS (16:9 -> 1536x864 in public/assets/arenas/)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_arena_rampart_forest',
-    aspectRatio: '16:9',
-    refs: ['arena_grass', 'castle_pano'],
-    prompt: buildArenaPrompt(
-      'Rampart Emerald Forest Glade Arena: wide sunlit moss-and-clover meadow clearing floor across the lower two-thirds, bordered in the upper distance by giant ancient silverwood trees, mossy elven archways, ferns, floating golden pollen sunbeams, and misty emerald forest canopy.'
-    ),
-  },
-  {
-    id: 'v6_arena_tower_snow',
-    aspectRatio: '16:9',
-    refs: ['arena_grass', 'orrin'],
-    prompt: buildArenaPrompt(
-      'Tower Alpine Snowfield Arena: wide flat frost-dusted pale slate courtyard and packed snow battlefield floor across the lower two-thirds, framed in the upper distance by jagged snow-clad peaks, glowing sapphire arcane rune pillars, and crisp cerulean mountain sky.'
-    ),
-  },
-  {
-    id: 'v6_arena_inferno_lava',
-    aspectRatio: '16:9',
-    refs: ['arena_cursed', 'necro'],
-    prompt: buildArenaPrompt(
-      'Inferno Volcanic Basalt Arena: wide flat charred black-basalt stone battlefield floor veined with faint warm ember fissures across the lower two-thirds, framed in the upper distance by cascading molten orange lava rivers, obsidian crags, glowing embers, and smoky volcanic twilight sky.'
-    ),
-  },
+function checkPillow() {
+  if (pillowAvailable !== null) return pillowAvailable;
+  try {
+    execFileSync('python3', ['-c', 'from PIL import Image'], { stdio: 'ignore' });
+    pillowAvailable = true;
+  } catch {
+    pillowAvailable = false;
+  }
+  return pillowAvailable;
+}
 
-  // ---------------------------------------------------------------------------
-  // C. 24 NEW HERO PORTRAITS (3 sheets x 4x2 -> 256x256 in public/assets/portraits/)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_portraits_heroes_rampart',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of 8 Rampart faction heroes (Rangers & Druids) on rich emerald-forest and twilight slate backdrops matching the Orrin reference portrait.',
-      cells: [
-        'Mephala: determined female elven forest shield-maiden with braided auburn hair, pointed ears, and leaf-engraved bronze-and-emerald armor',
-        'Ivor: sharp-eyed wild male wood-elf master archer with long chestnut hair, hunter-green hooded cloak, and gilded leaf clasp',
-        'Kyrre: swift silver-haired female elven ranger scout with keen amber eyes and forest-green leather-and-gold brigandine',
-        'Ufretin: stalwart veteran mountain dwarf chieftain with thick braided russet beard, horned steel helm, and emerald wool cloak',
-        'Gem: serene wise human-elven sorceress with flowing golden hair, emerald druidic hood, and softly glowing silver forest amulet',
-        'Elleshar: noble dark-haired male elven archdruid in deep emerald-and-sapphire embroidered robes with faint cyan-gold arcane glow',
-        'Coronius: venerable sage bearded forest archdruid crowned with woven oak leaves and mossy gold-trimmed druidic vestments',
-        'Uland: stoic ancient dwarf runepriest with long braided white beard, carved granite pauldrons, and glowing emerald runestone staff top',
-      ],
-      extraRules:
-        'Center every face/head squarely in the upper-middle of each cell with shoulders filling the lower half. Strictly ZERO text, ZERO names, ZERO frames.',
-    }),
-  },
-  {
-    id: 'v6_portraits_heroes_tower',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of 8 Tower faction heroes (Alchemists & Wizards) on frosty sapphire-slate and arcane night backdrops matching the Orrin reference portrait.',
-      cells: [
-        'Fafner: stern silver-haired alpine warrior-alchemist in sapphire-trimmed steel breastplate with brass alchemical lenses pushed onto brow',
-        'Neela: poised noble dark-haired female alchemist knight in enameled white-and-cobalt plate armor with gold filigree',
-        'Josephine: eccentric scholarly inventor-alchemist woman with spectacles, auburn curls, and crimson-and-gold velvet robes',
-        'Torosar: grizzled scarred veteran dwarf-human siege engineer in fur-lined arctic sapphire coat and heavy forged iron pauldrons',
-        'Solmyr: iconic noble azure-skinned genie archmage wearing an ornate jeweled white-and-gold silk turban with crackling blue lightning eyes',
-        'Theodorus: dignified white-bearded grand wizard archmage in starry cobalt-blue and gold trimmed mage hood and glowing sapphire staff crest',
-        'Astral: intense pale scholarly astromancer in high-collared midnight-blue and burnished-gold robes with luminous cyan third-eye jewel',
-        'Cyra: radiant bronze-skinned sorceress in jeweled white-and-royal-blue silks with golden tiara and swirling windlight aura',
-      ],
-      extraRules:
-        'Center every face/head squarely in each cell. Strictly ZERO text, ZERO names, ZERO frames.',
-    }),
-  },
-  {
-    id: 'v6_portraits_heroes_inferno',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of 8 Inferno faction heroes (Demoniacs & Heretics) on smoldering obsidian-charcoal backdrops with fiery molten amber-crimson rim lighting.',
-      cells: [
-        'Calh: menacing horned crimson-skinned demon commander in jagged spiked black-iron armor and glowing molten amber eyes',
-        'Fiona: fierce battle-scarred warrior woman with dark hair, obsidian demon-scale plate, fiery orange eyes, and crimson fur cloak',
-        'Marius: cruel horned demon warlady with pale-scarlet skin, sweeping dark curved horns, and gilded black obsidian armor',
-        'Rashka: blazing volcanic efreeti warlord with glowing ember-orange eyes, pointed ears, and ornate scorched brass armor',
-        'Xarfax: fanatical hooded human fire-heretic zealot in tattered scarlet-and-charcoal vestments lit by flickering orange flames',
-        'Zyidar: sinister horned obsidian-skinned infernal warlock with glowing magma vein cracks and blazing golden eyes',
-        'Ayden: brooding pale dark sorcerer with sharp goatee, glowing amber eyes, and iron-studded blackened crimson collar',
-        'Ash: ruthless fiery-crimson-haired dark sorceress in blackened iron-and-scarlet mantle illuminated by volcanic firelight',
-      ],
-      extraRules:
-        'Center every face/head squarely in each cell. Strictly ZERO text, ZERO names, ZERO frames.',
-    }),
-  },
+function downscaleAnchorToJpeg(srcPath, dstPath, maxPx, quality) {
+  const py = [
+    'import sys',
+    'from pathlib import Path',
+    'from PIL import Image',
+    'src, dst, max_px, qual = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])',
+    'dst.parent.mkdir(parents=True, exist_ok=True)',
+    'with Image.open(src) as im:',
+    '    if "A" in im.getbands() or im.mode == "P":',
+    '        rgba = im.convert("RGBA")',
+    '        bg = Image.new("RGB", rgba.size, (32, 30, 36))',
+    '        bg.paste(rgba, mask=rgba.split()[3])',
+    '        im = bg',
+    '    else:',
+    '        im = im.convert("RGB")',
+    '    im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)',
+    '    im.save(dst, format="JPEG", quality=qual, optimize=True)',
+  ].join('\n');
+  execFileSync('python3', ['-c', py, srcPath, dstPath, String(maxPx), String(quality)], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+}
 
-  // ---------------------------------------------------------------------------
-  // D. 40 NEW CREATURE PORTRAITS (5 sheets x 4x2 -> 256x256 in public/assets/creatures/)
-  //    (green_dragon & gold_dragon already exist untouched -> 42 new-faction creatures)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_portraits_creatures_1',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of Rampart forest creatures on dark emerald-moss atmospheric backdrops.',
-      cells: [
-        'Centaur: rugged muscular half-man warrior with wild dark hair, bronze leather harness, and oak spear',
-        'Centaur Captain: veteran armored centaur chieftain in gilded bronze helm and crimson-plumed forest warplate',
-        'Dwarf: stout jovial mountain dwarf fighter with thick chestnut beard, round steel cap, and iron warhammer',
-        'Battle Dwarf: fierce veteran dwarven berserker in horned iron helm, braided golden-red beard, and rune-etched battleaxe',
-        'Wood Elf: agile pointed-ear forest elf archer in hooded emerald tunic with poised yew longbow',
-        'Grand Elf: elite royal elven sharpshooter in silver-leaf circlet and gilded emerald cloak holding twin arrows',
-        'Pegasus: noble snow-white winged steed head with feathered white wing arch and gentle silver bridle',
-        'Silver Pegasus: majestic armored celestial silver-and-ivory winged steed wearing gleaming silver-gold barding and plumed crest',
-      ],
-      extraRules: 'Center every face/head squarely in each cell. Strictly ZERO text, ZERO borders.',
-    }),
-  },
-  {
-    id: 'v6_portraits_creatures_2',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of Rampart treefolk/unicorns and Tower apprentices/constructs on moody dark backdrops.',
-      cells: [
-        'Dendroid Guard: ancient living oak tree-spirit head with gnarled bark brow, moss beard, and glowing amber eyes',
-        'Dendroid Soldier: towering elder ironwood treant war-spirit crowned with golden-green leaves and glowing emerald rune eyes',
-        'Unicorn: mythical ivory-white horned forest stallion with spiraling pearl horn and flowing silver mane',
-        'War Unicorn: fierce armored battle-unicorn in burnished silver-gold war chamfron with radiant golden-tipped spiral horn',
-        'Gremlin: mischievous pointy-eared little snow-tinkerer goblin in fur-trimmed leather cap holding brass wrench',
-        'Master Gremlin: clever armored winter artificer gremlin with brass goggles, fur collar, and iron ball-and-chain',
-        'Stone Gargoyle: grim carved grey granite winged gargoyle demon head with glowing amber stone eyes',
-        'Obsidian Gargoyle: razor-sharp glossy black volcanic obsidian winged gargoyle head with piercing glowing cyan eyes',
-      ],
-      extraRules: 'Center every face/head squarely in each cell. Strictly ZERO text, ZERO borders.',
-    }),
-  },
-  {
-    id: 'v6_portraits_creatures_3',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of Tower faction constructs, mages, genies, and nagas on deep sapphire-obsidian backdrops.',
-      cells: [
-        'Stone Golem: massive blocky chiseled grey stone construct head with glowing blue arcane rune carved on forehead',
-        'Iron Golem: heavy riveted forged dark-steel armored automaton colossus head with glowing furnace-orange eye slits',
-        'Mage: noble hooded arcane human wizard in white-and-sapphire gilded robes holding glowing rune staff',
-        'Arch Mage: supreme golden-crowned crimson-and-sapphire high archmage crackling with radiant cyan spell sparks',
-        'Genie: luminous turquoise-blue immortal air spirit wearing white turban, gold earrings, and mystical smile',
-        'Master Genie: grand golden-armored azure arch-genie wearing jeweled royal crown turban radiating swirling lightning mist',
-        'Naga: regal four-armed emerald-and-gold scaled serpent warrior maiden with golden headdress and curved scimitars',
-        'Naga Queen: terrifying six-armed golden-crowned imperial obsidian-and-sapphire cobra-scaled naga empress with gleaming blades',
-      ],
-      extraRules: 'Center every face/head squarely in each cell. Strictly ZERO text, ZERO borders.',
-    }),
-  },
-  {
-    id: 'v6_portraits_creatures_4',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of Tower Giants/Titans and lower-tier Inferno demons on dramatic dark backdrops.',
-      cells: [
-        'Giant: towering stern ancient mountain giant face with weathered grey skin, wild beard, and iron headband',
-        'Titan: majestic supreme lightning-crowned golden-armored colossus titan with glowing blinding electric-blue eyes and storm aura',
-        'Imp: sly scrawny winged orange-crimson minor fiend with sharp bat ears, tiny curved horns, and wicked grin',
-        'Familiar: crackling ember-horned crimson arcane devilkin imp wreathed in warm orange magic sparks',
-        'Gog: hunchbacked scaly crimson-orange fire-throwing demon archer with glowing yellow eyes and jagged teeth',
-        'Magog: savage horned obsidian-and-crimson volcanic pyromancer fiend clutching blazing fireball sparks',
-        'Hell Hound: snarling dark-charred spiked demonic war hound head with glowing ember eyes and burning jaws',
-        'Cerberus: terrifying three-headed demonic obsidian hellhound snarling with glowing molten-orange eyes and spiked iron collar',
-      ],
-      extraRules: 'Center every face/head squarely in each cell. Strictly ZERO text, ZERO borders.',
-    }),
-  },
-  {
-    id: 'v6_portraits_creatures_5',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        'Close-up head-and-shoulders dark-fantasy bust portraits of elite Inferno demonic warriors, efreets, and archdevils on volcanic obsidian backdrops.',
-      cells: [
-        'Demon: burly scarred crimson-brown horned abyssal warrior demon with curved ram horns and iron gauntlets',
-        'Horned Demon: massive armored obsidian-and-scarlet war demon with colossal jagged bull horns and glowing yellow eyes',
-        'Pit Fiend: menacing volcanic abyssal taskmaster demon with dark bronze armor, barbed horns, and crackling whip sparks',
-        'Pit Lord: towering spiked obsidian-armored infernal demon commander with crown of horns and blazing fiery rune sword',
-        'Efreeti: fierce flame-skinned elemental fire genie with braided beard, brass armlets, and blazing orange hair of fire',
-        'Efreet Sultan: supreme golden-turbaned incandescent molten-gold and crimson fire sultan burning with roaring solar flames',
-        'Devil: gaunt sinister winged scarlet-and-black abyssal fiend with long curving horns and jagged iron scythe',
-        'Arch Devil: terrifying supreme dark-armored dread Arch Devil lord with massive blackened bat wings, golden-red eyes, and flaming scythe',
-      ],
-      extraRules: 'Center every face/head squarely in each cell. Strictly ZERO text, ZERO borders.',
-    }),
-  },
+function getLazyAnchor(refKey) {
+  if (refCacheMemo.has(refKey)) return refCacheMemo.get(refKey);
 
-  // ---------------------------------------------------------------------------
-  // E. 40 FULL-BODY TRANSPARENT CREATURE SPRITES (5 x 4x2, #FF00FF chroma-key)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_sprites_creatures_1',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildSpriteSheetPrompt(
-      [
-        'Centaur: galloping muscular half-man half-chestnut-horse warrior thrusting a long wooden spear to the right',
-        'Centaur Captain: armored bronze-barded chestnut centaur champion charging with raised heavy spear and round shield facing right',
-        'Dwarf: stout bearded mountain dwarf fighter in steel cap swinging a heavy iron warhammer facing right',
-        'Battle Dwarf: fierce armored dwarven berserker in horned helm swinging a gleaming double-bladed battleaxe facing right',
-        'Wood Elf: hooded emerald-cloaked forest elf archer drawing a curved yew longbow aimed to the right',
-        'Grand Elf: elite royal silver-and-emerald armored elven marksman firing gleaming arrows from ornate bow to the right',
-        'Pegasus: radiant winged snow-white horse soaring slightly above ground with spread feathered wings facing right',
-        'Silver Pegasus: armored celestial silver-barded winged steed with golden-plumed elven rider lance-charging to the right',
-      ],
-      'Rampart woodland warriors and noble winged beasts in crisp forest emerald, bronze, ivory, and burnished gold.'
-    ),
-  },
-  {
-    id: 'v6_sprites_creatures_2',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildSpriteSheetPrompt(
-      [
-        'Dendroid Guard: towering gnarled mossy oak tree-giant creature swinging thick root-like wooden arms facing right',
-        'Dendroid Soldier: massive ironwood elder tree-colossus crowned in golden foliage extending heavy thorny branch fists facing right',
-        'Unicorn: graceful white unicorn stallion rearing mid-stride with gleaming spiral ivory horn facing right',
-        'War Unicorn: armored silver-barded royal battle-unicorn charging with lowered glowing golden horn facing right',
-        'Gremlin: small hunched fur-capped winter goblin artificer swinging a heavy brass iron wrench to the right',
-        'Master Gremlin: armored snow-tinkerer gremlin spinning a heavy spiked iron ball-and-chain sling facing right',
-        'Stone Gargoyle: winged carved grey-granite gargoyle demon crouched mid-flap with stone claws facing right',
-        'Obsidian Gargoyle: sleek jagged black volcanic obsidian winged gargoyle lunging with glowing cyan eyes facing right',
-      ],
-      'Rampart forest guardians and Tower winter constructs in crisp bark-brown, emerald, ivory, grey granite, and obsidian.'
-    ),
-  },
-  {
-    id: 'v6_sprites_creatures_3',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildSpriteSheetPrompt(
-      [
-        'Stone Golem: heavy blocky chiseled grey-stone colossus construct striding forward swinging massive stone fists facing right',
-        'Iron Golem: bulky riveted forged dark-steel armored automaton striding forward with glowing orange chest grate facing right',
-        'Mage: robed white-and-sapphire human arcane wizard extending an ornate rune staff casting blue magic bolts to the right',
-        'Arch Mage: supreme crimson-and-gold trimmed royal archmage levitating slightly while hurling crackling sapphire lightning bolts right',
-        'Genie: floating turquoise-blue muscular air genie emerging from wispy cyan-white cloud tail swinging curved golden scimitar right',
-        'Master Genie: grand golden-armored azure arch-genie floating on swirling storm cloud casting glowing sapphire-gold magic right',
-        'Naga: majestic four-armed emerald-scaled serpent-tail warrior maiden wielding four gleaming curved golden sabers facing right',
-        'Naga Queen: regal towering six-armed sapphire-and-gold armored cobra-tail empress brandishing six radiant blades facing right',
-      ],
-      'Tower arcane constructs, wizards, and nagas in crisp royal sapphire, burnished gold, steel grey, and ivory.'
-    ),
-  },
-  {
-    id: 'v6_sprites_creatures_4',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildSpriteSheetPrompt(
-      [
-        'Giant: colossal weathered grey-skinned mountain giant in fur loincloth raising a massive stone club facing right',
-        'Titan: towering gleaming gold-and-white armored storm colossus hurling blazing blue lightning bolts from raised hand facing right',
-        'Imp: scrawny winged orange-crimson devilkin leaping forward with jagged claws and barbed tail facing right',
-        'Familiar: horned crimson-and-amber fiery imp hovering with spread bat wings and glowing ember claws facing right',
-        'Gog: hunched scaly crimson-orange demon thrower hurling a blazing fireball forward to the right',
-        'Magog: horned volcanic obsidian-and-scarlet pyromancer demon lobbing a massive fiery magma orb to the right',
-        'Hell Hound: snarling dark-charred black-and-red demonic war hound leaping aggressively to the right',
-        'Cerberus: ferocious three-headed obsidian-and-crimson demonic war hound lunging forward with three snarling jaws facing right',
-      ],
-      'Tower colossi and Inferno hounds/imps in crisp obsidian, scarlet, molten amber-orange, and burnished gold. NO pink/magenta.'
-    ),
-  },
-  {
-    id: 'v6_sprites_creatures_5',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildSpriteSheetPrompt(
-      [
-        'Demon: broad muscular crimson-brown horned abyssal warrior demon lunging forward swinging spiked gauntlets facing right',
-        'Horned Demon: massive dark-iron armored scarlet war demon charging with lowered colossal bull horns and spiked fists facing right',
-        'Pit Fiend: towering volcanic dark-bronze demon taskmaster cracking a blazing fiery whip forward to the right',
-        'Pit Lord: grand spiked obsidian-armored infernal demon commander raising a flaming runeblade and barbed whip facing right',
-        'Efreeti: fierce flame-skinned elemental fire genie emerging from smoke column wielding glowing molten brass scimitar facing right',
-        'Efreet Sultan: towering radiant golden-armored blazing solar fire sultan surrounded by roaring amber flame wings facing right',
-        'Devil: tall gaunt winged scarlet-and-obsidian devil gripping a long sinister curved iron war scythe facing right',
-        'Arch Devil: colossal terrifying black-armored dread Arch Devil lord with wide spiked bat wings raising a flaming abyssal scythe facing right',
-      ],
-      'Apex Inferno demonic legions in crisp scarlet, charcoal obsidian, molten gold, and roaring orange flames. NO pink/magenta.'
-    ),
-  },
+  const relPath = ANCHORS[refKey];
+  if (!relPath) {
+    refCacheMemo.set(refKey, null);
+    return null;
+  }
+  const srcPath = path.join(ASSETS_DIR, relPath);
+  if (!fs.existsSync(srcPath)) {
+    console.warn(`[warn] Anchor "${refKey}" missing on disk: ${srcPath}`);
+    refCacheMemo.set(refKey, null);
+    return null;
+  }
 
-  // ---------------------------------------------------------------------------
-  // F. 56 UNIQUE 2.5D ADVENTURE MAP OBJECTS & HEROES (7 x 4x2, #FF00FF)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_objects_1',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Rampart Town: grand sunlit emerald-and-silverwood elven forest fortress nestled among ancient white trees with gilded spires and waterfalls',
-      'Tower Town: gleaming white-marble and cobalt-domed alpine mountain wizard citadel crowned with floating sapphire crystals and snow spires',
-      'Inferno Town: jagged black-obsidian and bronze demonic volcano fortress surrounded by glowing amber lava fissures and horned spires',
-      'Rampart Dwelling: quaint mossy elven woodland treehouse lodge and stone dwarf forge tower with emerald banner',
-      'Tower Dwelling: icy white-marble and sapphire-roofed alpine arcane workshop pavilion with glowing blue crystal lantern',
-      'Inferno Dwelling: jagged volcanic basalt demon kennel gatehouse burning with warm amber-orange braziers',
-      'Rampart High Dwelling: luminous sacred silverwood sanctuary glade arch crowned with sculpted white unicorn and dragon statues',
-      'Tower High Dwelling: soaring gold-and-cobalt floating cloud-temple pagoda sanctuary crowned with storm-lightning brass spires',
-    ]),
-  },
-  {
-    id: 'v6_objects_2',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Inferno High Dwelling: towering obsidian-and-brass fiery Lake of Fire demonic temple gate glowing with molten orange magma',
-      'Mounted Ranger Hero: hooded emerald-clad elven archer hero riding a swift dappled brown-and-white woodland steed facing right',
-      'Mounted Druid Hero: emerald-and-gold robed druid holding gnarled crystal staff riding a proud white forest stallion facing right',
-      'Mounted Alchemist Hero: sapphire-and-steel armored alpine knight holding a brass lance riding a barded white mountain charger facing right',
-      'Mounted Wizard Hero: cobalt-and-gold robed archmage clutching glowing orb riding a mystical armored snow-white steed facing right',
-      'Mounted Demoniac Hero: horned obsidian-and-scarlet demon warlord wielding flaming sword atop a fiery black nightmare steed facing right',
-      'Mounted Heretic Hero: crimson-hooded infernal sorcerer clutching blazing staff atop an armored dark volcanic warhorse facing right',
-      'Mounted Cleric Hero: sunlit white-and-gold robed Castle bishop wielding consecrated mace atop a white royal palfrey facing right',
-    ]),
-  },
-  {
-    id: 'v6_objects_3',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Mounted Necromancer Hero: hooded dark-violet-and-emerald skeletal arch-mage riding a ghostly pale undead steed facing right',
-      'Shrine of Magic Incantation (L1): humble mossy carved standing stone rune shrine with tiny softly glowing sky-blue crystal bowl',
-      'Shrine of Magic Gesture (L2): ornate twin-pillared marble arcane temple shrine floating a spinning glowing turquoise runic ring',
-      'Shrine of Magic Thought (L3): grand towering gilded-gold and obsidian arcane observatory shrine blazing with brilliant sapphire-gold light',
-      'Magic Well: quaint circular mossy stone village wishing well glowing softly from shimmering cyan enchanted spring water inside',
-      'Temple: serene pillared sunlit white-marble classical sanctuary shrine temple with golden roof pediment and lit incense braziers',
-      'Fountain of Youth: ornate tiered ivory-marble carved angel fountain overflowing with sparkling shimmering golden-aqua restorative water',
-      'Stables: sturdy medieval timber-and-stone royal cavalry barn stables with open arched doors, horseshoe sign, and hay bales',
-    ]),
-  },
-  {
-    id: 'v6_objects_4',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Arena: grand circular Roman-medieval stone gladiator colosseum ring with fluttering crimson-and-gold tournament pennants',
-      'Mercenary Camp: rugged fortified timber-palisade sword-guild training camp with weapon racks, canvas tents, and practice dummies',
-      'Marletto Tower: stout circular crenellated grey-stone defensive bastion watchtower reinforced with iron bands and battle shield emblem',
-      'Star Axis: mystical floating bronze-and-sapphire astronomical armillary sphere monument hovering above a carved stone plinth',
-      'Garden of Revelation: tranquil sunlit hedged elven stone gazebo pavilion housing a glowing golden wisdom fountain and roses',
-      'Observation Tower: soaring tall white-and-redwood watchtower lighthouse spire crowned with a gleaming brass spyglass dome',
-      'Coastal Lighthouse: tall striped white-and-gold stone coastal maritime lighthouse tower beaming warm golden light from lantern dome',
-      'Campfire: crackling orange-amber wilderness stone-ring campfire with iron cooking pot, split firewood logs, and warm glowing embers',
-    ]),
-  },
-  {
-    id: 'v6_objects_5',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Griffin Conservatory: towering sunlit grey-stone cliffside fortress aviary roost crowned with golden griffin perches',
-      'Crypt: ominous weathered dark-granite gothic graveyard tomb crypt with iron gates and pale green lantern glow',
-      'Naga Bank: exotic emerald-stone and gilded-copper stepped temple vault guarded by coiled serpent statues',
-      'Dwarven Treasury: fortified mountain-stone dwarven guild vault gatehouse framed by bronze dwarven shields and glowing furnace',
-      'Buoy: weathered striped red-and-white wooden harbor sea buoy bell floating with brass marine lantern',
-      'Flotsam: floating bundle of shipwrecked timber planks, bound wooden barrel, and coiled hemp rope',
-      'Sea Chest: barnacle-crusted sunken dark-oak pirate treasure chest spilling gold coins and pearls',
-      'Signpost: quaint rustic carved medieval wooden directional crossroads signpost with hanging iron lantern',
-    ]),
-  },
-  {
-    id: 'v6_objects_6',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Artifact Weapon Pickup: gleaming enchanted silver-and-gold greatsword planted upright in a mossy stone pedestal with faint blue aura',
-      'Artifact Armor Pickup: polished steel-and-gold knightly breastplate and crested helm displayed on a wooden armor stand',
-      'Artifact Tome Pickup: ornate leather-and-gold illuminated spellbook resting open atop a carved lectern radiating golden sparks',
-      'Artifact Relic Pickup: radiant royal golden dragon-crown and jeweled scepter resting on a velvet-lined stone pedestal',
-      'Elven Forest Mine: sunlit carved white-stone and silverwood hillside mine tunnel braced with living timber arches and glowing gems',
-      'Snow Alpine Mine: frost-covered stone mountain mine shaft with icicles hanging from timber beams and iron ore rail cart',
-      'Volcanic Lava Mine: dark charred basalt forge mine entrance framed by bronze chains and glowing molten amber sulfur-gold vats',
-      'Neutral Guard Camp: rugged roadside stony camp banner and wooden barricade post marking wandering monster territory',
-    ]),
-  },
-  {
-    id: 'v6_objects_7',
-    aspectRatio: '16:9',
-    refs: ['orrin'],
-    prompt: buildObjectSheetPrompt([
-      'Elven Golden-Emerald Oak Tree: majestic ancient broad-canopied golden-green woodland oak tree with thick silver-white bark trunk',
-      'Snow-Laden Alpine Pine: tall cluster of frosted evergreen pine trees heavily blanketed in crisp white alpine snowdrifts',
-      'Charred Volcanic Deadwood: gnarled blackened obsidian-bark twisted demon deadwood tree with glowing orange ember cracks',
-      'Glacial Snow Mountain: dramatic jagged pale-blue and snow-capped alpine glacier mountain peak with crisp inked ridges',
-      'Volcanic Obsidian Crag: towering jagged black volcanic peak with a smoking summit caldera glowing with molten orange lava',
-      'Molten Lava Crater: rugged ring of cracked black volcanic basalt rocks surrounding a bubbling glowing amber-orange magma crater',
-      'Arcane Ice Crystal Spire: radiant cluster of sharp translucent sky-blue glacial ice crystal spires jutting upward',
-      'Ocean Sea Reef: jagged dark slate coastal sea rock reef outcrop crested with stylized white splashing ocean foam',
-    ]),
-  },
+  const rawBuf = fs.readFileSync(srcPath);
+  const rawHash = sha256Hex(rawBuf);
+  const rawBytes = rawBuf.length;
 
-  // ---------------------------------------------------------------------------
-  // G. 36 BUILDING & GRAIL ICONS FOR RAMPART, TOWER & INFERNO (3 sheets -> 128x128)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v6_icons_buildings_specials',
-    aspectRatio: '1:1',
-    refs: ['orrin', 'necro'],
-    prompt: buildIconSheetPrompt(
-      4,
-      4,
-      'Medieval fantasy town Grail Monuments and Faction Special Building UI icons for Rampart, Tower, and Inferno in crisp hand-inked graphic-novel style.',
-      [
-        'Spirit Guardian (Rampart Grail): luminous golden-emerald tree-spirit shrine weeping radiant light over an ancient white oak',
-        'Skyship (Tower Grail): magnificent floating gilded white-and-sapphire flying arcane airship anchored above mountain clouds',
-        'Deity of Fire (Inferno Grail): towering terrifying blazing molten-gold and obsidian horned fire-idol erupting volcanic flames',
-        'Mystic Pond (Rampart): enchanting sunlit forest spring lagoon glowing with shimmering turquoise and gold magic sparkles',
-        'Fountain of Fortune (Rampart): whimsical gilded marble forest fountain topped with golden four-leaf clover showering lucky coins',
-        'Treasury (Rampart): ornate elven gold-and-ivory banking vault overflowing with stacked minted gold coins and ledger scrolls',
-        'Artifact Merchants (Tower): opulent domed sapphire-and-gold wizard bazaar displaying gleaming crowns, rings, and arcane swords',
-        'Library (Tower): grand sunlit marble rotunda bookshelves soaring upward lined with illuminated ancient spell tomes',
-        'Wall of Knowledge (Tower): imposing runic white-marble inscribed monolith wall glowing with etched sapphire wisdom glyphs',
-        'Lookout Tower (Tower): soaring frost-tipped sapphire spire observatory crowned with rotating brass telescope dome',
-        'Birthing Pools (Inferno): steaming bubbling subterranean magma breeding vats framed by jagged bronze demonic arches',
-        'Brimstone Stormclouds (Inferno): swirling dark-charcoal volcanic thunderhead billowing over glowing sulfur braziers',
-        'Castle Gate (Inferno): massive horned obsidian portal archway swirling with blazing molten amber teleportation fire',
-        'Order of Fire (Inferno): sinister crimson-and-brass volcanic demon altar crowned by an eternal roaring flame chalice',
-        'Cages (Inferno): grim forged black-iron spiked dungeon cages suspended over warm glowing volcanic cavern embers',
-        'Decorative Golden-Emerald Arcane Compass Emblem',
-      ]
-    ),
-  },
-  {
-    id: 'v6_icons_buildings_dwellings_1',
-    aspectRatio: '1:1',
-    refs: ['orrin'],
-    prompt: buildIconSheetPrompt(
-      4,
-      4,
-      'Fantasy RPG Rampart (1-7) & Tower (1-7) Creature Dwelling town building UI icons painted in crisp hand-inked graphic-novel style.',
-      [
-        'Centaur Stables (Rampart T1): sunlit timber-and-stone woodland cavalry stables with crossed spears',
-        'Dwarf Cottage (Rampart T2): cozy turf-roofed hillside stone dwarf cottage beside a glowing smithy chimney',
-        'Homestead (Rampart T3): graceful wooden elven treehouse archery platform nestled in emerald forest boughs',
-        'Enchanted Spring (Rampart T4): shimmering waterfall rock grotto misted with rainbow light for winged pegasi',
-        'Dendroid Arches (Rampart T5): living archway woven from colossal ancient mossy oak trunks glowing warmly',
-        'Unicorn Glade (Rampart T6): radiant sunlit silverwood sanctuary clearing ringed by blooming white forest flowers',
-        'Dragon Cliffs (Rampart T7): soaring craggy emerald cliff cavern nest gilded with sunlight and golden scale gleam',
-        'Workshop (Tower T1): bustling snow-dusted alpine stone-and-brass gremlin mechanical forge with steam vents',
-        'Parapet (Tower T2): high frosty white-marble fortress tower battlement perched with dark stone gargoyles',
-        'Golem Factory (Tower T3): towering arcane stone foundry housing glowing rune-carved golem anvil frames',
-        'Mage Tower (Tower T4): tall elegant white-and-sapphire spire academy glowing with cyan arcane library windows',
-        'Altar of Wishes (Tower T5): ornate floating golden-and-cobalt genie oil-lamp shrine suspended over cloud mist',
-        'Golden Pavilion (Tower T6): opulent domed gold-and-emerald alpine temple sanctuary guarded by twin blade pillars',
-        'Cloud Temple (Tower T7): colossal storm-crowned white-marble temple mount crackling with brilliant sapphire Titan lightning',
-        'Decorative Rampart Oak Leaf Shield Emblem',
-        'Decorative Tower Sapphire Star Emblem',
-      ]
-    ),
-  },
-  {
-    id: 'v6_icons_buildings_dwellings_2',
-    aspectRatio: '16:9',
-    refs: ['orrin', 'necro'],
-    prompt: buildIconSheetPrompt(
-      4,
-      2,
-      'Fantasy RPG Inferno (1-7) Creature Dwelling town building UI icons painted in crisp hand-inked graphic-novel style.',
-      [
-        'Imp Crucible (Inferno T1): bubbling volcanic iron cauldron pit steaming with orange sulfur sparks',
-        'Hall of Sins (Inferno T2): horned blackened-stone demon archery keep lit by roaring fire arrows',
-        'Kennels (Inferno T3): spiked black-iron demonic hound cages chained beside glowing crimson embers',
-        'Demon Gate (Inferno T4): looming horned obsidian cavern gate pulsing with warm molten amber heat',
-        'Hell Hole (Inferno T5): deep jagged abyssal volcanic shaft lined with bronze chains and roaring magma glare',
-        'Fire Lake (Inferno T6): blazing incandescent golden-orange pool of liquid fire ringed by brass pillars',
-        'Forsaken Palace (Inferno T7): colossal spiked obsidian demonic cathedral citadel crowned by fiery wings',
-        'Decorative Inferno Horned Obsidian Shield Emblem',
-      ]
-    ),
-  },
+  let sendBuf = rawBuf;
+  let mimeType = path.extname(srcPath).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+  let cachedPath = srcPath;
+  let downscaled = false;
 
-  // ---------------------------------------------------------------------------
-  // H. OPT-IN V7 VERTICAL SLICE SHEETS (never run by default; use --only=)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v7_terrains_fix',
-    optInOnly: true,
-    aspectRatio: '1:1',
-    refs: ['terrain_grass', 'terrain_lava', 'terrain_dirt'],
-    prompt: [
-      'A crisp 2x2 grid of 4 seamless top-down painterly dark-fantasy RPG terrain texture tiles separated by clean thin dark grid lines, matching the exact hand-painted brushwork, texture density, and natural desaturated lighting of the reference terrain tiles. Strictly ZERO text, ZERO labels, ZERO numbers, ZERO vignettes, ZERO borders or frames inside any tile edge.',
-      'Top-left tile (cursed): seamless blighted cracked ash-slate earth with subtle weathered stone grit and faint misty muted-teal fissures, even edge-to-edge density with NO dark border or vignette.',
-      'Top-right tile (rock): seamless dark highland granite cavern-rock slate floor with natural layered mineral facets, even edge-to-edge texture with NO green frame or border.',
-      'Bottom-left tile (road_cobble): seamless weathered medieval limestone flagstones and rounded cobbles nestled in compacted warm earthy mortar with faint dry moss flecks, irregular organic pattern (NO rigid brick grid).',
-      'Bottom-right tile (road_dirt): seamless warm compacted ochre-umber frontier dirt road texture with subtle fine pebbles and dusty brush variation (NO vertical stripes or mirroring).',
-    ].join('\n\n'),
-  },
-  {
-    id: 'v7_objects_slice',
-    optInOnly: true,
-    aspectRatio: '16:9',
-    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        '3/4 top-down isometric medieval dark-fantasy adventure map landmark & pickup sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
-      cells: [
-        'Observation Watchtower: tall medieval carved-stone watchtower with overhanging timber lookout balcony, steep slate spire roof, fluttering blue pennant, and glowing warm iron signal brazier (clearly NOT a red-and-white striped coastal lighthouse)',
-        'Enchanted Weapon Artifact: radiant steel-and-gold greatsword plunged upright into a clean carved octagonal stone pedestal with subtle cyan runes and NO green grass skirt underneath',
-        'Knight Armor Artifact: gleaming fluted steel-and-gold plate cuirass, pauldrons, and plumed greathelm mounted on an oak stand atop a matching clean carved octagonal stone pedestal with NO grass skirt',
-        'Relic Trinket Pickup: ornate jeweled dagger, sapphire medallion, and ruby signet ring resting on a royal purple velvet cushion atop a matching clean carved octagonal stone pedestal with NO grass skirt',
-        'Shrine of Level 1 Magic: ancient rune-carved grey-granite standing monolith glowing softly with etched cyan arcane glyphs on a small octagonal stone base',
-        'Shrine of Level 2 Magic: carved granite twin-pillar arcane archway pulsing gently with emerald-green floating rune energy on a clean octagonal stone base',
-        'Shrine of Level 3 Magic: gilded marble tri-column sanctuary temple housing a hovering faceted sapphire crystal radiating soft blue light on an octagonal stone base',
-        'Ruby Crystal Resource Pile: vibrant cluster of sharp translucent crimson-ruby magic crystal spires growing out of dark slate rock (solid faceted bases with NO white cutout holes)',
-      ],
-      extraRules:
-        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO drop shadows, and ZERO text.',
-    }),
-  },
+  if (checkPillow()) {
+    const safeName = refKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cacheFile = path.join(
+      REF_CACHE_DIR,
+      `${safeName}_${rawHash.slice(0, 10)}_${REF_MAX_PX}_q${REF_JPEG_QUALITY}.jpg`
+    );
+    try {
+      if (!fs.existsSync(cacheFile) || fs.statSync(cacheFile).size === 0) {
+        downscaleAnchorToJpeg(srcPath, cacheFile, REF_MAX_PX, REF_JPEG_QUALITY);
+      }
+      sendBuf = fs.readFileSync(cacheFile);
+      mimeType = 'image/jpeg';
+      cachedPath = cacheFile;
+      downscaled = true;
+    } catch (err) {
+      console.warn(`[warn] Anchor downscale failed for "${refKey}" (${err.message}); falling back to raw file`);
+    }
+  }
 
-  // ---------------------------------------------------------------------------
-  // I. OPT-IN V8 WORLD SCENERY PROP SHEETS (16 additive sprites; use --only=)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v8_world_scenery_1',
-    optInOnly: true,
-    aspectRatio: '16:9',
-    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        '3/4 top-down isometric medieval dark-fantasy adventure map scenery & bridge sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
-      cells: [
-        'Ancient Ruined Archway: moss-draped crumbling medieval limestone archway and broken fluted stone pillar with small ivy vines, weathered stonework',
-        'Rune Standing Stones: trio of weathered grey granite standing stones arranged in a compact cluster etched with faint glowing turquoise Celtic runes',
-        'Mossy Highland Boulders: compact cluster of weathered dark-grey granite boulders and jagged rock outcrops dusted with subtle olive moss',
-        'Horizontal Stone Bridge (distinct arched bridge structure, NOT rocks): straight horizontal medieval limestone arched river bridge running left-to-right with low stone parapets, cobbled deck, and central rounded arch opening',
-        'Vertical Stone Bridge (distinct arched bridge structure, NOT rocks): straight vertical medieval limestone arched river bridge running top-to-bottom seen almost overhead with low stone parapets and cobbled deck',
-        'Bioluminescent Cavern Fungi: compact cluster of giant subterranean glowing teal-and-violet capped mushrooms rising from dark slate rock',
-        'Crystal Cavern Stalagmites: jagged cluster of subterranean dark limestone stalagmite spires threaded with glowing warm amber crystal veins',
-        'Grim Bone Cairn: weathered dark-fantasy stone cairn mound adorned with ancient rusted shields, bent spear shafts, and bleached skulls',
-      ],
-      extraRules:
-        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO ground patches, ZERO grass skirts, ZERO water puddles, ZERO drop shadows, and ZERO text.',
-    }),
-  },
-  {
-    id: 'v8_world_scenery_2',
-    optInOnly: true,
-    aspectRatio: '16:9',
-    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        '3/4 top-down isometric medieval dark-fantasy adventure map ground flora, rustic bridges, and wayside marker sprites matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
-      cells: [
-        'Horizontal Wooden Bridge: rustic straight horizontal medieval timber plank-and-rope river bridge spanning cleanly left-to-right with weathered wooden posts and side rails',
-        'Vertical Wooden Bridge: rustic straight vertical medieval timber plank-and-rope river bridge spanning cleanly top-to-bottom with weathered wooden posts and side rails',
-        'Meadow Woodland Flora: low lush painterly cluster of woodland ferns, mossy leaves, and golden-white wildflowers with clean dark-ink contour',
-        'Swamp Cattail Reeds: compact tangled marsh clump of tall cattail reeds, gnarled mossy cypress roots, and small pale lily pads',
-        'Alpine Snow Scrub: compact snow-dusted evergreen juniper scrub bush beside a small frosted pale-blue icicle rock tuft',
-        'Volcanic Magma Vent: low cracked blackened obsidian volcanic vent rock glowing softly inside with molten amber-orange fissures',
-        'Desert Oasis Scrub: sunlit arid desert palm-fern tuft nestled beside weathered ochre sandstone rocks and a cracked terracotta amphora',
-        'Wayside Lantern Marker: small weathered medieval wooden roadside lantern post glowing warmly beside a carved mossy stone milestone marker',
-      ],
-      extraRules:
-        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text.',
-    }),
-  },
+  const entry = {
+    key: refKey,
+    relPath,
+    rawBytes,
+    rawHash,
+    sentBytes: sendBuf.length,
+    mimeType,
+    cachedPath,
+    downscaled,
+    part: {
+      inlineData: {
+        mimeType,
+        data: sendBuf.toString('base64'),
+      },
+    },
+  };
+  refCacheMemo.set(refKey, entry);
+  return entry;
+}
 
-  // ---------------------------------------------------------------------------
-  // J. OPT-IN V9 STORYTELLING SCENERY SHEETS (16 additive sprites; use --only=)
-  // ---------------------------------------------------------------------------
-  {
-    id: 'v9_story_scenery_1',
-    optInOnly: true,
-    aspectRatio: '16:9',
-    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        '3/4 top-down isometric medieval dark-fantasy adventure map pure-storytelling landmarks matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
-      cells: [
-        'Waterfall Cliff: dramatic craggy alpine granite and mossy mountain cliff face with a sparkling turquoise-white waterfall cascading down into frothy mist spray at its base',
-        'Glacial Ice Arch: sculpted translucent glacial sapphire-blue natural ice archway flanked by small frost-covered crystal obelisks and snow tufts',
-        'Snow-Covered Ruins: frost-encrusted ancient white-marble watchtower ruin and broken arched colonnade draped in sharp icicles and sculpted snowdrifts',
-        'Scenic Woodland Pond: enchanting compact woodland fairy spring pond ringed with mossy boulders, green cattail reeds, floating water lilies, and shimmering clear azure water (irregular organic shoreline silhouette, NOT a square tile)',
-        'Fallen Mossy Log: massive ancient moss-and-fern-covered fallen giant oak trunk sprouting layered shelf mushrooms and tiny golden wildflowers',
-        'Ancient Knight Statue: weathered moss-draped limestone statue of an ancient winged knight resting a greatsword on a carved medieval stone pedestal',
-        'Ruined Castle Wall: crumbling ivy-draped medieval stone curtain wall section ending in a broken crenellated round watch-turret corner',
-        'Desert Sandstone Mesa: sun-baked sculpted ochre-and-terracotta sandstone desert rock arch framed cleanly by two graceful arid oasis palm trees',
-      ],
-      extraRules:
-        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground patches, ZERO wide grass skirts, ZERO drop shadows, and ZERO text.',
-    }),
-  },
-  {
-    id: 'v9_story_scenery_2',
-    optInOnly: true,
-    aspectRatio: '16:9',
-    refs: ['town_castle', 'fountain_of_youth', 'hero_castle'],
-    prompt: buildGridPrompt({
-      cols: 4,
-      rows: 2,
-      subjectIntro:
-        '3/4 top-down isometric medieval dark-fantasy adventure map passable ground storytelling micro-props matching the exact hand-inked painterly illustration style, warm top-left sunlight, and cool slate-violet shadows of the reference town castle, fountain, and hero sprites.',
-      cells: [
-        'Wildflower Meadow Bed: vibrant low painterly cluster of purple, golden-yellow, and crimson meadow wildflowers nestled in lush green leaves',
-        'Woodland Hedge Shrub: compact lush green woodland fern and wild berry bramble thicket dotted with delicate white blossoms',
-        'Alpine Snow Drift: sculpted wind-carved pale-blue-and-white alpine snowdrift ridge with sparkling frost crystals, frosted pebbles, and small snow-dusted pine twigs',
-        'Crystal Outcrop: low shimmering cluster of natural frost-cyan and pale-sapphire arcane crystal shards jutting from frosty dark-slate pebbles',
-        'Ancient Carved Stones: weathered low cluster of sunken carved limestone flagstones and mossy rune pebbles peeking naturally from earth',
-        'Deadwood Tree Stump: gnarled weathered old mossy hollow tree stump with twisting surface roots, tiny orange toadstools, and fallen autumn leaves',
-        'Forgotten Battle Relic: half-buried weathered ancient knight shield, cracked steel helm, and tilted tattered crimson-and-gold war pennant',
-        'Alpine Pine Saplings: compact cluster of two young snow-flecked evergreen alpine pine saplings nestled beside tiny mossy rocks',
-      ],
-      extraRules:
-        'Each sprite MUST be completely isolated on a solid flat pure magenta #FF00FF chroma-key background with crisp closed dark-ink outlines, generous margin around every silhouette, and ZERO flat square ground plates, ZERO wide dirt mats, ZERO drop shadows, and ZERO text.',
-    }),
-  },
-];
+function getEffectivePrompt(sheet) {
+  const presetName = OPTS.stylePresetOverride || sheet.stylePreset || 'v6';
+  let prompt = sheet.prompt || '';
+  if (OPTS.stylePresetOverride && OPTS.stylePresetOverride !== (sheet.stylePreset || 'v6')) {
+    const currentCore = STYLE_PRESETS[sheet.stylePreset || 'v6'];
+    const targetCore = STYLE_PRESETS[OPTS.stylePresetOverride];
+    if (currentCore && prompt.startsWith(currentCore)) {
+      prompt = targetCore + prompt.slice(currentCore.length);
+    } else if (targetCore) {
+      prompt = `${targetCore}\n\n${prompt}`;
+    }
+  }
+  return { presetName, prompt };
+}
+
+function computeCacheKey({ model, imageSize, aspectRatio, stylePreset, prompt, anchors }) {
+  const refHashes = anchors.map((a) => `${a.key}:${a.rawHash}:${a.downscaled ? `${REF_MAX_PX}q${REF_JPEG_QUALITY}` : 'raw'}`);
+  return sha256Hex(
+    JSON.stringify({ model, imageSize, aspectRatio, stylePreset, prompt, refHashes })
+  );
+}
 
 // =============================================================================
-// GEMINI IMAGE API CALLER WITH MODEL PROBING & EXPONENTIAL BACKOFF
+// MODEL DISCOVERY & USAGE LOGGING
 // =============================================================================
 const CANDIDATE_MODELS = [
-  'gemini-2.5-flash-image',
   'gemini-3.1-flash-image-preview',
+  'gemini-2.5-flash-image',
   'gemini-2.5-flash-image-preview',
   'gemini-2.0-flash-exp-image-generation',
 ];
 
-let resolvedModel = forcedModel || null;
+let resolvedModel = OPTS.forcedModel || null;
 
 async function discoverModel() {
   if (resolvedModel) return resolvedModel;
+  if (OPTS.dryRun) {
+    resolvedModel = CANDIDATE_MODELS[0];
+    return resolvedModel;
+  }
   try {
     const res = await fetch(
       'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
@@ -921,58 +383,77 @@ async function discoverModel() {
   return resolvedModel;
 }
 
-function existingRawFile(sheetId) {
-  for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
-    const p = path.join(RAW_DIR, `${sheetId}${ext}`);
-    if (fs.existsSync(p) && fs.statSync(p).size > 4096) return p;
+function appendUsageLog(entry) {
+  try {
+    fs.mkdirSync(RAW_DIR, { recursive: true });
+    fs.appendFileSync(USAGE_LOG_PATH, JSON.stringify(entry) + '\n', 'utf8');
+  } catch (err) {
+    console.warn(`[warn] Could not append usage log: ${err.message}`);
   }
-  return null;
 }
 
-function getRefParts(refNames = []) {
-  const parts = [];
-  for (const r of refNames) {
-    if (r === 'orrin' && REF_ORRIN) parts.push(REF_ORRIN);
-    if (r === 'castle_pano' && REF_CASTLE) parts.push(REF_CASTLE);
-    if (r === 'necro' && REF_NECRO) parts.push(REF_NECRO);
-    if (r === 'arena_grass' && REF_ARENA_GRASS) parts.push(REF_ARENA_GRASS);
-    if (r === 'arena_cursed' && REF_ARENA_CURSED) parts.push(REF_ARENA_CURSED);
-    if (r === 'town_castle' && REF_TOWN_CASTLE) parts.push(REF_TOWN_CASTLE);
-    if (r === 'fountain_of_youth' && REF_FOUNTAIN) parts.push(REF_FOUNTAIN);
-    if (r === 'hero_castle' && REF_HERO_CASTLE) parts.push(REF_HERO_CASTLE);
-    if (r === 'terrain_grass' && REF_TERRAIN_GRASS) parts.push(REF_TERRAIN_GRASS);
-    if (r === 'terrain_lava' && REF_TERRAIN_LAVA) parts.push(REF_TERRAIN_LAVA);
-    if (r === 'terrain_dirt' && REF_TERRAIN_DIRT) parts.push(REF_TERRAIN_DIRT);
-  }
-  return parts;
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-async function generateSheet(sheet) {
-  if (!forceOverwrite) {
-    const existing = existingRawFile(sheet.id);
-    if (existing) {
-      console.log(`[skip] ${sheet.id} already exists (${path.basename(existing)})`);
-      return { id: sheet.id, status: 'skipped', file: existing };
-    }
+function countCells(sheet) {
+  if (sheet.kind === 'scene') return 1;
+  if (Array.isArray(sheet.ids)) return sheet.ids.filter(Boolean).length;
+  return (sheet.cols || 1) * (sheet.rows || 1);
+}
+
+// =============================================================================
+// GENERATION LOOP
+// =============================================================================
+async function generateSheet(sheet, cache, model) {
+  const { presetName, prompt } = getEffectivePrompt(sheet);
+  const anchors = (sheet.refs || []).map((k) => getLazyAnchor(k)).filter(Boolean);
+  const refBytesRaw = anchors.reduce((sum, a) => sum + a.rawBytes, 0);
+  const refBytesSent = anchors.reduce((sum, a) => sum + a.sentBytes, 0);
+  const aspectRatio = sheet.aspectRatio || '1:1';
+  const cacheKey = computeCacheKey({
+    model,
+    imageSize: OPTS.imageSize,
+    aspectRatio,
+    stylePreset: presetName,
+    prompt,
+    anchors,
+  });
+
+  const existing = existingRawFile(sheet.id);
+  const cachedEntry = cache[sheet.id];
+  if (!OPTS.forceOverwrite && existing && cachedEntry && cachedEntry.hash === cacheKey) {
+    console.log(`[cache-hit] ${sheet.id} unchanged (${path.basename(existing)})`);
+    return { id: sheet.id, status: 'skipped', reason: 'cache-hit', file: existing };
+  }
+  if (!OPTS.forceOverwrite && existing && !cachedEntry) {
+    console.log(`[skip] ${sheet.id} already exists (${path.basename(existing)}; no cache entry, use --force to regenerate)`);
+    return { id: sheet.id, status: 'skipped', reason: 'existing-file', file: existing };
+  }
+  if (!OPTS.forceOverwrite && existing && cachedEntry && cachedEntry.hash !== cacheKey) {
+    console.log(`[invalidate] ${sheet.id} hash changed (prompt/model/imageSize/refs updated) -> regenerating`);
   }
 
-  const model = await discoverModel();
-  const parts = [...getRefParts(sheet.refs), { text: sheet.prompt }];
-
+  const parts = [...anchors.map((a) => a.part), { text: prompt }];
   let useImageConfig = true;
+  let useImageSize = true;
   let lastError = null;
+  const startedAt = Date.now();
 
   for (let attempt = 1; attempt <= 5; attempt++) {
+    const generationConfig = { responseModalities: ['IMAGE', 'TEXT'] };
+    if (useImageConfig) {
+      generationConfig.imageConfig = { aspectRatio };
+      if (useImageSize && OPTS.imageSize) {
+        generationConfig.imageConfig.imageSize = OPTS.imageSize;
+      }
+    }
+
     const body = {
       contents: [{ role: 'user', parts }],
-      generationConfig: useImageConfig
-        ? {
-            responseModalities: ['IMAGE', 'TEXT'],
-            imageConfig: { aspectRatio: sheet.aspectRatio || '1:1' },
-          }
-        : {
-            responseModalities: ['IMAGE', 'TEXT'],
-          },
+      generationConfig,
     };
 
     try {
@@ -990,6 +471,11 @@ async function generateSheet(sheet) {
 
       if (!res.ok) {
         const errText = await res.text();
+        if (res.status === 400 && useImageSize && /imageSize|image_size/i.test(errText)) {
+          useImageSize = false;
+          console.warn(`[warn] ${sheet.id}: model rejected imageSize=${OPTS.imageSize}, retrying without imageSize`);
+          continue;
+        }
         if (res.status === 400 && useImageConfig && /imageConfig|aspectRatio|Unknown name/i.test(errText)) {
           useImageConfig = false;
           console.warn(`[warn] ${sheet.id}: model rejected imageConfig, retrying without it`);
@@ -1032,8 +518,39 @@ async function generateSheet(sheet) {
       const ext = mime.includes('jpeg') || mime.includes('jpg') ? '.jpg' : '.png';
       const outPath = path.join(RAW_DIR, `${sheet.id}${ext}`);
       const buf = Buffer.from(imgPart.data, 'base64');
+      fs.mkdirSync(RAW_DIR, { recursive: true });
       fs.writeFileSync(outPath, buf);
-      console.log(`[ok] ${sheet.id} -> ${path.basename(outPath)} (${Math.round(buf.length / 1024)} KB)`);
+
+      const elapsedMs = Date.now() - startedAt;
+      cache[sheet.id] = {
+        hash: cacheKey,
+        model,
+        imageSize: useImageSize ? OPTS.imageSize : 'default',
+        aspectRatio,
+        stylePreset: presetName,
+        file: path.basename(outPath),
+        updatedAt: new Date().toISOString(),
+      };
+      saveCache(cache);
+
+      appendUsageLog({
+        timestamp: new Date().toISOString(),
+        sheetId: sheet.id,
+        model,
+        imageSize: useImageSize ? OPTS.imageSize : 'default',
+        aspectRatio,
+        stylePreset: presetName,
+        elapsedMs,
+        refBytesRaw,
+        refBytesSent,
+        outputBytes: buf.length,
+        outputFile: path.basename(outPath),
+        usageMetadata: json.usageMetadata || null,
+      });
+
+      console.log(
+        `[ok] ${sheet.id} -> ${path.basename(outPath)} (${formatBytes(buf.length)}, ${elapsedMs}ms, refs ${formatBytes(refBytesSent)} vs ${formatBytes(refBytesRaw)} raw)`
+      );
       return { id: sheet.id, status: 'generated', file: outPath };
     } catch (err) {
       lastError = err.message;
@@ -1048,39 +565,163 @@ async function generateSheet(sheet) {
 }
 
 async function main() {
-  fs.mkdirSync(RAW_DIR, { recursive: true });
-  const targets = onlyFilter
-    ? SHEETS.filter((s) => onlyFilter.has(s.id))
-    : SHEETS.filter((s) => !s.optInOnly);
+  const targets = OPTS.onlyFilter
+    ? SHEETS.filter((s) => OPTS.onlyFilter.has(s.id))
+    : SHEETS.filter((s) => (s.defaultEnabled !== undefined ? s.defaultEnabled : !s.optInOnly));
 
   if (targets.length === 0) {
-    console.error('No matching v6 sheets found for --only filter.');
+    console.error('No matching sheets found for --only filter.');
     process.exit(1);
   }
 
-  console.log(`[chroniclz-v6] Generating ${targets.length} additive atlas sheets (concurrency=${concurrency}) into ${RAW_DIR}`);
-  await discoverModel();
+  if (OPTS.onlyFilter) {
+    const foundIds = new Set(targets.map((s) => s.id));
+    const missing = [...OPTS.onlyFilter].filter((id) => !foundIds.has(id));
+    if (missing.length > 0) {
+      console.warn(`[warn] Unknown sheet IDs in --only: ${missing.join(', ')}`);
+    }
+  }
 
-  const results = [];
+  const model = await discoverModel();
+  const cache = loadCache();
+
+  if (OPTS.dryRun) {
+    console.log('=== DRY RUN PLAN (0 API credits spent) ===');
+    console.log(`Manifest:    ${SHEETS_MANIFEST_PATH}`);
+    console.log(`Model:       ${model}`);
+    console.log(`imageSize:   ${OPTS.imageSize}`);
+    console.log(`Pillow refs: ${checkPillow() ? `enabled (max ${REF_MAX_PX}px JPEG q${REF_JPEG_QUALITY})` : 'unavailable (raw PNG fallback)'}`);
+    console.log(`Budget cap:  ${OPTS.budget !== null ? OPTS.budget : 'unlimited'}`);
+    console.log(`Force:       ${OPTS.forceOverwrite ? 'yes' : 'no'}`);
+    console.log('');
+
+    let totalCalls = 0;
+    let totalRawBytes = 0;
+    let totalSentBytes = 0;
+    let totalCells = 0;
+
+    for (const sheet of targets) {
+      const { presetName, prompt } = getEffectivePrompt(sheet);
+      const anchors = (sheet.refs || []).map((k) => getLazyAnchor(k)).filter(Boolean);
+      const rawBytes = anchors.reduce((sum, a) => sum + a.rawBytes, 0);
+      const sentBytes = anchors.reduce((sum, a) => sum + a.sentBytes, 0);
+      const cells = countCells(sheet);
+      const aspectRatio = sheet.aspectRatio || '1:1';
+      const cacheKey = computeCacheKey({
+        model,
+        imageSize: OPTS.imageSize,
+        aspectRatio,
+        stylePreset: presetName,
+        prompt,
+        anchors,
+      });
+
+      const existing = existingRawFile(sheet.id);
+      const cachedEntry = cache[sheet.id];
+      let status = 'will-generate';
+      if (!OPTS.forceOverwrite && existing && cachedEntry && cachedEntry.hash === cacheKey) {
+        status = 'cached (skip)';
+      } else if (!OPTS.forceOverwrite && existing && !cachedEntry) {
+        status = 'existing (skip)';
+      } else if (!OPTS.forceOverwrite && existing && cachedEntry && cachedEntry.hash !== cacheKey) {
+        status = 'stale-hash (regen)';
+      }
+
+      if (status.includes('generate') || status.includes('regen')) {
+        totalCalls += 1;
+        totalRawBytes += rawBytes;
+        totalSentBytes += sentBytes;
+      }
+      totalCells += cells;
+
+      const savingsPct = rawBytes > 0 ? Math.round((1 - sentBytes / rawBytes) * 100) : 0;
+      const recSize = sheet.recommendedImageSize ? ` (rec: ${sheet.recommendedImageSize})` : '';
+      console.log(`- ${sheet.id} [${status}]`);
+      console.log(`    kind=${sheet.kind} aspect=${aspectRatio} imageSize=${OPTS.imageSize}${recSize} cells=${cells} preset=${presetName}`);
+      console.log(`    cacheHash=${cacheKey.slice(0, 12)} promptChars=${prompt.length}`);
+      if (anchors.length > 0) {
+        console.log(
+          `    refs (${anchors.length}): ${anchors.map((a) => a.key).join(', ')} | raw=${formatBytes(rawBytes)} -> sent=${formatBytes(sentBytes)} (-${savingsPct}%)`
+        );
+      } else {
+        console.log('    refs (0): none');
+      }
+      if (sheet.stageDir) {
+        console.log(`    stageDir: ${sheet.stageDir}`);
+      }
+    }
+
+    const overallSavings = totalRawBytes > 0 ? Math.round((1 - totalSentBytes / totalRawBytes) * 100) : 0;
+    console.log('\n=== DRY RUN SUMMARY ===');
+    console.log(`Sheets selected:  ${targets.length} (${totalCells} total cells)`);
+    console.log(`Total API calls:  ${totalCalls}`);
+    console.log(`Ref payload:      ${formatBytes(totalRawBytes)} raw -> ${formatBytes(totalSentBytes)} sent (-${overallSavings}%)`);
+    if (OPTS.budget !== null && totalCalls > OPTS.budget) {
+      console.log(`WARNING: Total API calls (${totalCalls}) exceeds --budget=${OPTS.budget}. Execution would stop at budget cap.`);
+    }
+    return;
+  }
+
+  fs.mkdirSync(RAW_DIR, { recursive: true });
+  console.log(
+    `[chroniclz] Processing ${targets.length} sheet(s) (model=${model}, imageSize=${OPTS.imageSize}, concurrency=${OPTS.concurrency}, budget=${OPTS.budget ?? 'unlimited'})`
+  );
+
+  // Filter out skippable sheets before enforcing budget
+  const workQueue = [];
+  const skipped = [];
+  for (const sheet of targets) {
+    const { presetName, prompt } = getEffectivePrompt(sheet);
+    const anchors = (sheet.refs || []).map((k) => getLazyAnchor(k)).filter(Boolean);
+    const aspectRatio = sheet.aspectRatio || '1:1';
+    const cacheKey = computeCacheKey({
+      model,
+      imageSize: OPTS.imageSize,
+      aspectRatio,
+      stylePreset: presetName,
+      prompt,
+      anchors,
+    });
+    const existing = existingRawFile(sheet.id);
+    const cachedEntry = cache[sheet.id];
+    if (!OPTS.forceOverwrite && existing && (!cachedEntry || cachedEntry.hash === cacheKey)) {
+      skipped.push({ id: sheet.id, status: 'skipped', file: existing });
+      console.log(`[skip] ${sheet.id} (${cachedEntry ? 'cache-hit' : 'existing-file'})`);
+    } else {
+      workQueue.push(sheet);
+    }
+  }
+
+  let budgetExceeded = false;
+  let toRun = workQueue;
+  if (OPTS.budget !== null && workQueue.length > OPTS.budget) {
+    console.log(`[budget] Stopping safely before exceeding --budget=${OPTS.budget} (${workQueue.length} pending, running ${OPTS.budget}).`);
+    toRun = workQueue.slice(0, OPTS.budget);
+    budgetExceeded = true;
+  }
+
+  const results = [...skipped];
   let cursor = 0;
 
   async function worker() {
-    while (cursor < targets.length) {
+    while (cursor < toRun.length) {
       const idx = cursor++;
-      const sheet = targets[idx];
-      const r = await generateSheet(sheet);
+      const sheet = toRun[idx];
+      const r = await generateSheet(sheet, cache, model);
       results.push(r);
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+  if (toRun.length > 0) {
+    await Promise.all(Array.from({ length: Math.min(OPTS.concurrency, toRun.length) }, () => worker()));
+  }
 
   const generated = results.filter((r) => r.status === 'generated').length;
-  const skipped = results.filter((r) => r.status === 'skipped').length;
+  const skippedCount = results.filter((r) => r.status === 'skipped').length;
   const failed = results.filter((r) => r.status === 'failed');
 
-  console.log(`\n=== V6 GENERATION SUMMARY ===`);
-  console.log(`Generated: ${generated} | Skipped: ${skipped} | Failed: ${failed.length}`);
+  console.log('\n=== GENERATION SUMMARY ===');
+  console.log(`Generated: ${generated} | Skipped: ${skippedCount} | Failed: ${failed.length}${budgetExceeded ? ` | Budget-deferred: ${workQueue.length - toRun.length}` : ''}`);
   if (failed.length > 0) {
     for (const f of failed) console.error(`  FAILED ${f.id}: ${f.error}`);
     process.exit(1);

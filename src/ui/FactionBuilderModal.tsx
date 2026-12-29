@@ -56,17 +56,9 @@ import {
   applyArtAssetToBundle,
   applyFactionPatch,
   clearAiTokenConfig,
-  generateArtifactIconSvg,
-  generateBuildingIconSvg,
-  generateCombatArenaSvg,
-  generateCreaturePortraitSvg,
-  generateCreatureSpriteSvg,
-  generateFactionCrestSvg,
-  generateHeroPortraitSvg,
-  generateSpellIconSvg,
+  clearArtAssetFromBundle,
+  generateFactionArtSheet,
   generateSvgArtBatch,
-  generateTownMapIconSvg,
-  generateTownPanoramaSvg,
   getStarterFactionBlueprints,
   isAiTokenReady,
   loadAiTokenConfig,
@@ -80,13 +72,16 @@ import {
   validateAndNormalizeFactionBundle,
   type AiProviderKind,
   type AiTokenConfig,
+  type ArtSheetKind,
   type BuilderArtTarget,
   type BuilderChatMessage,
   type BuilderStage,
   type StageProgressEvent,
 } from '../factionBuilder';
+import { getFactionCreatures, getFactionHeroes } from '../data';
 import { exportCustomFactionJson, importCustomFactionJson } from '../engine/storage';
 import { customArtToDataUrl } from '../renderer/customArtRenderer';
+import { getFactionCrestUrl, spriteFactory } from '../renderer/spriteFactory';
 import { CREATURE_ABILITY_INFO, humanizeId } from './uiHelpers';
 
 export interface FactionBuilderModalProps {
@@ -129,35 +124,54 @@ function getAssetForTarget(bundle: CustomFactionBundle, target: BuilderArtTarget
   }
 }
 
-function makeProceduralSvgForTarget(bundle: CustomFactionBundle, target: BuilderArtTarget): string {
+function getTemplateFallbackUrl(bundle: CustomFactionBundle, target: BuilderArtTarget): string | undefined {
+  const tpl = bundle.visualTemplate || 'castle';
   switch (target.kind) {
-    case 'crest': return generateFactionCrestSvg(bundle.meta);
-    case 'townPanorama': return generateTownPanoramaSvg(bundle.meta, bundle.buildings);
-    case 'townMapIcon': return generateTownMapIconSvg(bundle.meta);
-    case 'combatArena': return generateCombatArenaSvg(bundle.meta);
+    case 'crest':
+      return getFactionCrestUrl(tpl);
+    case 'townPanorama':
+      return spriteFactory.getTownPanoramaUrl(tpl) ?? undefined;
+    case 'townMapIcon':
+      return getFactionCrestUrl(tpl);
+    case 'combatArena':
+      return (
+        spriteFactory.getCombatArenaUrl(`arena_${tpl}`) ??
+        spriteFactory.getCombatArenaUrl('arena_grass') ??
+        undefined
+      );
     case 'creatureSprite': {
-      const c = bundle.creatures.find((x) => x.id === target.id) ?? bundle.creatures[0];
-      return generateCreatureSpriteSvg(c, bundle.meta);
+      const c = bundle.creatures.find((x) => x.id === target.id);
+      const coreList = getFactionCreatures(tpl);
+      const match =
+        coreList.find((x) => x.tier === (c?.tier ?? 1) && Boolean(x.upgraded) === Boolean(c?.upgraded)) ??
+        coreList.find((x) => x.tier === (c?.tier ?? 1)) ??
+        coreList[0];
+      return match ? (spriteFactory.getCreatureSpriteUrl(match.id) ?? spriteFactory.getCreaturePortraitUrl(match.id)) : undefined;
     }
     case 'creaturePortrait': {
-      const c = bundle.creatures.find((x) => x.id === target.id) ?? bundle.creatures[0];
-      return generateCreaturePortraitSvg(c, bundle.meta);
+      const c = bundle.creatures.find((x) => x.id === target.id);
+      const coreList = getFactionCreatures(tpl);
+      const match =
+        coreList.find((x) => x.tier === (c?.tier ?? 1) && Boolean(x.upgraded) === Boolean(c?.upgraded)) ??
+        coreList.find((x) => x.tier === (c?.tier ?? 1)) ??
+        coreList[0];
+      return match ? spriteFactory.getCreaturePortraitUrl(match.id) : undefined;
     }
     case 'heroPortrait': {
-      const h = bundle.heroes.find((x) => x.id === target.id) ?? bundle.heroes[0];
-      return generateHeroPortraitSvg(h, bundle.meta);
+      const idx = Math.max(0, bundle.heroes.findIndex((x) => x.id === target.id));
+      const coreHeroes = getFactionHeroes(tpl);
+      const pick = coreHeroes[idx % Math.max(1, coreHeroes.length)];
+      return pick ? spriteFactory.getHeroPortraitUrl(pick.id, tpl, pick.portraitPalette) : undefined;
     }
     case 'spellIcon': {
-      const s = bundle.spells.find((x) => x.id === target.id) ?? bundle.spells[0];
-      return s ? generateSpellIconSvg(s, bundle.meta) : generateFactionCrestSvg(bundle.meta);
+      const s = bundle.spells.find((x) => x.id === target.id);
+      return s ? spriteFactory.getSpellIconUrl('magic_arrow', s.school) : undefined;
     }
-    case 'buildingIcon': {
-      const b = bundle.buildings.find((x) => x.id === target.id) ?? bundle.buildings[0];
-      return b ? generateBuildingIconSvg(b, bundle.meta) : generateFactionCrestSvg(bundle.meta);
-    }
+    case 'buildingIcon':
+      return spriteFactory.getBuildingIconUrl('fort', tpl);
     case 'artifactIcon': {
-      const a = bundle.artifacts.find((x) => x.id === target.id) ?? bundle.artifacts[0];
-      return a ? generateArtifactIconSvg(a, bundle.meta) : generateFactionCrestSvg(bundle.meta);
+      const a = bundle.artifacts.find((x) => x.id === target.id);
+      return a ? spriteFactory.getArtifactIconUrl('centaurs_axe', a.slotType, a.rarity) : undefined;
     }
   }
 }
@@ -179,18 +193,30 @@ function assetByteSize(asset: CustomArtAsset | undefined): number {
 
 function ArtPreviewImg({
   asset,
+  fallbackUrl,
   alt,
   className,
   style,
 }: {
   asset: CustomArtAsset | undefined;
+  fallbackUrl?: string;
   alt: string;
   className?: string;
   style?: React.CSSProperties;
 }) {
-  const src = useMemo(() => customArtToDataUrl(asset), [asset]);
+  const customSrc = useMemo(() => customArtToDataUrl(asset), [asset]);
+  const src = customSrc ?? fallbackUrl;
   if (!src) return null;
-  return <img src={src} alt={alt} className={className} style={style} draggable={false} />;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      style={style}
+      title={customSrc ? undefined : 'Template HD art (upgrade with Gemini HD Sheet)'}
+      draggable={false}
+    />
+  );
 }
 
 export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
@@ -367,7 +393,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const handleOpenArtEditor = (target: BuilderArtTarget) => {
     const asset = getAssetForTarget(bundle, target);
     setArtEditorTarget(target);
-    setArtEditorSvg(asset?.svg ?? makeProceduralSvgForTarget(bundle, target));
+    setArtEditorSvg(asset?.svg ?? '');
     setArtEditorError(null);
   };
 
@@ -394,26 +420,15 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     pushToast(`Saved SVG code for ${labelForTarget(artEditorTarget)}.`);
   };
 
-  const handleResetArtProcedural = (target: BuilderArtTarget) => {
-    const svg = makeProceduralSvgForTarget(bundle, target);
-    const w = target.kind === 'townPanorama' || target.kind === 'combatArena' ? 1536 : target.kind === 'spellIcon' || target.kind === 'buildingIcon' || target.kind === 'artifactIcon' ? 128 : 256;
-    const h = target.kind === 'townPanorama' || target.kind === 'combatArena' ? 864 : w;
-    commitBundle(
-      applyArtAssetToBundle(bundle, target, {
-        format: 'svg',
-        svg,
-        width: w,
-        height: h,
-        generatorNote: 'Procedural dark-fantasy SVG',
-      }),
-    );
-    if (artEditorTarget) setArtEditorSvg(svg);
-    pushToast(`Reset ${labelForTarget(target)} to procedural SVG.`);
+  const handleClearArtToTemplate = (target: BuilderArtTarget) => {
+    commitBundle(clearArtAssetFromBundle(bundle, target));
+    if (artEditorTarget) setArtEditorSvg('');
+    pushToast(`Reset ${labelForTarget(target)} to ${humanizeId(bundle.visualTemplate)} HD template art.`);
   };
 
   const handleRegenArtWithAi = async (target: BuilderArtTarget) => {
     if (!aiReady) {
-      handleResetArtProcedural(target);
+      handleClearArtToTemplate(target);
       return;
     }
     setBusy(true);
@@ -426,6 +441,40 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       pushToast(`AI authored SVG for ${labelForTarget(target)}.`);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'SVG generation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateArtSheet = async (kinds: ArtSheetKind[], label: string) => {
+    if (tokenConfig.provider !== 'gemini' || !aiReady) {
+      pushToast('Set a Gemini API token in AI Token Settings to generate HD art sheets.');
+      setTokenPopoverOpen(true);
+      return;
+    }
+    const calls = kinds.length;
+    const confirmed =
+      typeof window === 'undefined' ||
+      window.confirm(
+        `Generate ${label} using Gemini (${calls} batched API ${calls === 1 ? 'call' : 'calls'})?\n\nModel: ${tokenConfig.imageModel}\nUses style-anchor reference PNGs and client-side #FF00FF chroma-key cutouts.`,
+      );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      let next = bundle;
+      let totalUpdated = 0;
+      let lastModel = tokenConfig.imageModel;
+      for (const k of kinds) {
+        const res = await generateFactionArtSheet(tokenConfig, next, k);
+        next = res.bundle;
+        totalUpdated += res.updatedCount;
+        lastModel = res.model;
+        commitBundle(next);
+      }
+      pushToast(`Generated ${totalUpdated} HD asset(s) via ${lastModel} (${calls} ${calls === 1 ? 'call' : 'calls'})!`);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'HD sheet generation failed.');
     } finally {
       setBusy(false);
     }
@@ -518,28 +567,28 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
   const artManifestRows = useMemo(() => {
     const rows: Array<{ label: string; format: string; size: number; target: BuilderArtTarget }> = [
-      { label: 'Faction Crest', format: bundle.assets.crest.format, size: assetByteSize(bundle.assets.crest), target: { kind: 'crest' } },
-      { label: 'Town Panorama', format: bundle.assets.townPanorama.format, size: assetByteSize(bundle.assets.townPanorama), target: { kind: 'townPanorama' } },
-      { label: 'Town Map Icon', format: bundle.assets.townMapIcon.format, size: assetByteSize(bundle.assets.townMapIcon), target: { kind: 'townMapIcon' } },
-      { label: 'Combat Arena', format: bundle.assets.combatArena.format, size: assetByteSize(bundle.assets.combatArena), target: { kind: 'combatArena' } },
+      { label: 'Faction Crest', format: bundle.assets.crest?.format ?? 'template', size: assetByteSize(bundle.assets.crest), target: { kind: 'crest' } },
+      { label: 'Town Panorama', format: bundle.assets.townPanorama?.format ?? 'template', size: assetByteSize(bundle.assets.townPanorama), target: { kind: 'townPanorama' } },
+      { label: 'Town Map Icon', format: bundle.assets.townMapIcon?.format ?? 'template', size: assetByteSize(bundle.assets.townMapIcon), target: { kind: 'townMapIcon' } },
+      { label: 'Combat Arena', format: bundle.assets.combatArena?.format ?? 'template', size: assetByteSize(bundle.assets.combatArena), target: { kind: 'combatArena' } },
     ];
     for (const c of bundle.creatures) {
       const sp = bundle.assets.creatureSprites[c.id];
       const pt = bundle.assets.creaturePortraits[c.id];
-      rows.push({ label: `${c.name} Sprite`, format: sp?.format ?? 'svg', size: assetByteSize(sp), target: { kind: 'creatureSprite', id: c.id, label: c.name } });
-      rows.push({ label: `${c.name} Portrait`, format: pt?.format ?? 'svg', size: assetByteSize(pt), target: { kind: 'creaturePortrait', id: c.id, label: c.name } });
+      rows.push({ label: `${c.name} Sprite`, format: sp?.format ?? 'template', size: assetByteSize(sp), target: { kind: 'creatureSprite', id: c.id, label: c.name } });
+      rows.push({ label: `${c.name} Portrait`, format: pt?.format ?? 'template', size: assetByteSize(pt), target: { kind: 'creaturePortrait', id: c.id, label: c.name } });
     }
     for (const h of bundle.heroes) {
       const hp = bundle.assets.heroPortraits[h.id];
-      rows.push({ label: `Hero: ${h.name}`, format: hp?.format ?? 'svg', size: assetByteSize(hp), target: { kind: 'heroPortrait', id: h.id, label: h.name } });
+      rows.push({ label: `Hero: ${h.name}`, format: hp?.format ?? 'template', size: assetByteSize(hp), target: { kind: 'heroPortrait', id: h.id, label: h.name } });
     }
     for (const s of bundle.spells) {
       const si = bundle.assets.spellIcons[s.id];
-      rows.push({ label: `Spell: ${s.name}`, format: si?.format ?? 'svg', size: assetByteSize(si), target: { kind: 'spellIcon', id: s.id, label: s.name } });
+      rows.push({ label: `Spell: ${s.name}`, format: si?.format ?? 'template', size: assetByteSize(si), target: { kind: 'spellIcon', id: s.id, label: s.name } });
     }
     for (const a of bundle.artifacts) {
       const ai = bundle.assets.artifactIcons[a.id];
-      rows.push({ label: `Relic: ${a.name}`, format: ai?.format ?? 'svg', size: assetByteSize(ai), target: { kind: 'artifactIcon', id: a.id, label: a.name } });
+      rows.push({ label: `Relic: ${a.name}`, format: ai?.format ?? 'template', size: assetByteSize(ai), target: { kind: 'artifactIcon', id: a.id, label: a.name } });
     }
     return rows;
   }, [bundle]);
@@ -568,7 +617,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       {/* Top Studio Header */}
       <header className="fb-header">
         <div className="fb-brand">
-          <ArtPreviewImg asset={bundle.assets.crest} alt={bundle.meta.name} className="fb-header-crest" />
+          <ArtPreviewImg
+            asset={bundle.assets.crest}
+            fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
+            alt={bundle.meta.name}
+            className="fb-header-crest"
+          />
           <div>
             <div className="fb-brand-row">
               <span className="font-display fb-title">{bundle.meta.name}</span>
@@ -774,7 +828,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           ) : (
             savedFactions.map((sf) => (
               <div key={sf.id} className="fb-lib-row">
-                <ArtPreviewImg asset={sf.assets.crest} alt={sf.meta.name} style={{ width: 32, height: 32, borderRadius: 6 }} />
+                <ArtPreviewImg asset={sf.assets.crest} fallbackUrl={getTemplateFallbackUrl(sf, { kind: 'crest' })} alt={sf.meta.name} style={{ width: 32, height: 32, borderRadius: 6 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{sf.meta.name}</div>
                   <div className="fb-muted" style={{ fontSize: '0.7rem' }}>{sf.meta.subtitle}</div>
@@ -945,9 +999,19 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
               <div className="fb-overview-grid">
                 <div className="fb-card fb-span-2">
                   <div className="fb-panorama-wrap">
-                    <ArtPreviewImg asset={bundle.assets.townPanorama} alt="Town Panorama" className="fb-panorama-img" />
+                    <ArtPreviewImg
+                      asset={bundle.assets.townPanorama}
+                      fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'townPanorama' })}
+                      alt="Town Panorama"
+                      className="fb-panorama-img"
+                    />
                     <div className="fb-panorama-overlay">
-                      <ArtPreviewImg asset={bundle.assets.crest} alt="Crest" className="fb-crest-large" />
+                      <ArtPreviewImg
+                        asset={bundle.assets.crest}
+                        fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
+                        alt="Crest"
+                        className="fb-crest-large"
+                      />
                       <div>
                         <h2 className="font-display" style={{ margin: 0, color: bundle.meta.accentHex }}>{bundle.meta.name}</h2>
                         <div className="fb-muted">{bundle.meta.subtitle}</div>
@@ -956,6 +1020,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     </div>
                   </div>
                   <div className="fb-inline-actions" style={{ marginTop: 10 }}>
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['icons'], 'Crest, Town Icon & Relic Sheet')}>
+                      <Sparkles size={13} /> Icons Sheet (1 call)
+                    </button>
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'townPanorama' })}>
+                      <Sparkles size={13} /> HD Panorama (1 call)
+                    </button>
                     <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'crest' })}>
                       <Code size={13} /> Crest SVG
                     </button>
@@ -967,9 +1037,6 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     </button>
                     <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'combatArena' })}>
                       <Code size={13} /> Arena SVG
-                    </button>
-                    <button type="button" className="hud-icon-btn" onClick={() => void handleUpgradeArtRaster({ kind: 'townPanorama' })}>
-                      <Sparkles size={13} /> HD Panorama (Gemini)
                     </button>
                   </div>
                 </div>
@@ -1048,11 +1115,11 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   <h3 className="fb-card-title">Visual Artifacts &amp; Balance vs Core</h3>
                   <div className="fb-thumb-strip">
                     <div className="fb-thumb">
-                      <ArtPreviewImg asset={bundle.assets.townMapIcon} alt="Town Map Icon" />
+                      <ArtPreviewImg asset={bundle.assets.townMapIcon} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'townMapIcon' })} alt="Town Map Icon" />
                       <span>Map Icon</span>
                     </div>
                     <div className="fb-thumb">
-                      <ArtPreviewImg asset={bundle.assets.combatArena} alt="Combat Arena" />
+                      <ArtPreviewImg asset={bundle.assets.combatArena} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'combatArena' })} alt="Combat Arena" />
                       <span>Combat Arena</span>
                     </div>
                   </div>
@@ -1091,7 +1158,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       className={`fb-roster-item ${selectedCreature.id === c.id ? 'active' : ''}`}
                       onClick={() => setSelectedCreatureId(c.id)}
                     >
-                      <ArtPreviewImg asset={bundle.assets.creaturePortraits[c.id]} alt={c.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
+                      <ArtPreviewImg
+                        asset={bundle.assets.creaturePortraits[c.id]}
+                        fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'creaturePortrait', id: c.id, label: c.name })}
+                        alt={c.name}
+                        style={{ width: 38, height: 38, borderRadius: 6 }}
+                      />
                       <div style={{ textAlign: 'left', flex: 1 }}>
                         <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{c.name}</div>
                         <div className="fb-muted" style={{ fontSize: '0.7rem' }}>
@@ -1106,6 +1178,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     <div className="fb-pedestal">
                       <ArtPreviewImg
                         asset={bundle.assets.creatureSprites[selectedCreature.id]}
+                        fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}
                         alt={selectedCreature.name}
                         style={{
                           width: 176,
@@ -1117,6 +1190,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     </div>
                     <ArtPreviewImg
                       asset={bundle.assets.creaturePortraits[selectedCreature.id]}
+                      fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'creaturePortrait', id: selectedCreature.id, label: selectedCreature.name })}
                       alt={`${selectedCreature.name} portrait`}
                       style={{ width: 108, height: 108, borderRadius: 12 }}
                     />
@@ -1127,14 +1201,17 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       <p className="fb-muted" style={{ fontSize: '0.82rem', margin: '4px 0 8px' }}>{selectedCreature.description}</p>
                       <div className="fb-inline-actions">
                         <button type="button" className="hud-icon-btn" onClick={() => setSpriteFlipped((v) => !v)}>Flip Facing</button>
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['creatures_t1_t4', 'creatures_t5_t7'], 'All 14 Creature Sprites')}>
+                          <Sparkles size={13} /> Creature Sheets (2 calls)
+                        </button>
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
+                          <Sparkles size={13} /> Single Sprite (1 call)
+                        </button>
                         <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
                           <Code size={13} /> Sprite SVG
                         </button>
                         <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'creaturePortrait', id: selectedCreature.id, label: selectedCreature.name })}>
                           <Code size={13} /> Portrait SVG
-                        </button>
-                        <button type="button" className="hud-icon-btn" onClick={() => void handleUpgradeArtRaster({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
-                          <Sparkles size={13} /> HD Sprite
                         </button>
                       </div>
                     </div>
@@ -1172,7 +1249,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       className={`fb-roster-item ${selectedHero.id === h.id ? 'active' : ''}`}
                       onClick={() => setSelectedHeroId(h.id)}
                     >
-                      <ArtPreviewImg asset={bundle.assets.heroPortraits[h.id]} alt={h.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
+                      <ArtPreviewImg
+                        asset={bundle.assets.heroPortraits[h.id]}
+                        fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'heroPortrait', id: h.id, label: h.name })}
+                        alt={h.name}
+                        style={{ width: 38, height: 38, borderRadius: 6 }}
+                      />
                       <div style={{ textAlign: 'left', flex: 1 }}>
                         <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{h.name}</div>
                         <div className="fb-muted" style={{ fontSize: '0.7rem' }}>{h.heroClassLabel ?? humanizeId(h.heroClass)}</div>
@@ -1198,17 +1280,25 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                 </div>
                 <div className="fb-card fb-spotlight">
                   <div className="fb-spotlight-head">
-                    <ArtPreviewImg asset={bundle.assets.heroPortraits[selectedHero.id]} alt={selectedHero.name} style={{ width: 120, height: 120, borderRadius: 12 }} />
+                    <ArtPreviewImg
+                      asset={bundle.assets.heroPortraits[selectedHero.id]}
+                      fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}
+                      alt={selectedHero.name}
+                      style={{ width: 120, height: 120, borderRadius: 12 }}
+                    />
                     <div style={{ flex: 1 }}>
                       <h3 className="font-display" style={{ margin: 0, color: bundle.meta.accentHex }}>{selectedHero.name}</h3>
                       <div className="fb-muted">{selectedHero.title} · {selectedHero.heroClassLabel ?? humanizeId(selectedHero.heroClass)}</div>
                       <p style={{ fontSize: '0.82rem', margin: '6px 0' }}>{selectedHero.biography}</p>
                       <div className="fb-inline-actions">
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['heroes'], '4 Hero Portraits')}>
+                          <Sparkles size={13} /> Hero Sheet (1 call)
+                        </button>
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
+                          <Sparkles size={13} /> Single Portrait (1 call)
+                        </button>
                         <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
                           <Code size={13} /> Portrait SVG
-                        </button>
-                        <button type="button" className="hud-icon-btn" onClick={() => void handleUpgradeArtRaster({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
-                          <Sparkles size={13} /> HD Portrait
                         </button>
                       </div>
                     </div>
@@ -1242,7 +1332,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   <h3 className="fb-card-title">Custom Faction Spells</h3>
                   {bundle.spells.map((sp) => (
                     <div key={sp.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.spellIcons[sp.id]} alt={sp.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
+                      <ArtPreviewImg asset={bundle.assets.spellIcons[sp.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'spellIcon', id: sp.id, label: sp.name })} alt={sp.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <strong>{sp.name}</strong>
@@ -1271,7 +1361,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   <h3 className="fb-card-title">Custom Faction Relics</h3>
                   {bundle.artifacts.map((art) => (
                     <div key={art.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.artifactIcons[art.id]} alt={art.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
+                      <ArtPreviewImg asset={bundle.assets.artifactIcons[art.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'artifactIcon', id: art.id, label: art.name })} alt={art.name} style={{ width: 52, height: 52, borderRadius: 8 }} />
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <strong>{art.name}</strong>
@@ -1295,7 +1385,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   <h3 className="fb-card-title">Dwellings (Tiers 1–7)</h3>
                   {bundle.buildings.filter((b) => b.category === 'dwelling').map((b) => (
                     <div key={b.id} className="fb-entity-card" style={{ padding: '6px 8px' }}>
-                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} alt={b.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
+                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
                       <div style={{ flex: 1 }}>
                         <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>{b.name}</div>
                         <div className="fb-muted" style={{ fontSize: '0.7rem' }}>{b.description}</div>
@@ -1309,7 +1399,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                 <div className="fb-card">
                   <h3 className="fb-card-title">Special Buildings &amp; Grail</h3>
                   <div className="fb-entity-card">
-                    <ArtPreviewImg asset={bundle.assets.crest} alt="Grail" style={{ width: 44, height: 44, borderRadius: 6 }} />
+                    <ArtPreviewImg asset={bundle.assets.crest} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })} alt="Grail" style={{ width: 44, height: 44, borderRadius: 6 }} />
                     <div>
                       <strong>★ {bundle.meta.grailBuildingName} (Grail)</strong>
                       <div className="fb-muted" style={{ fontSize: '0.75rem' }}>{bundle.meta.grailBonusDescription}</div>
@@ -1317,7 +1407,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   </div>
                   {bundle.buildings.filter((b) => b.category === 'special').map((b) => (
                     <div key={b.id} className="fb-entity-card">
-                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} alt={b.name} style={{ width: 44, height: 44, borderRadius: 6 }} />
+                      <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 44, height: 44, borderRadius: 6 }} />
                       <div style={{ flex: 1 }}>
                         <strong>{b.name}</strong>
                         <div className="fb-muted" style={{ fontSize: '0.74rem' }}>{b.description}</div>
@@ -1412,24 +1502,29 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
             <div className="fb-art-editor-grid">
               <div className="fb-art-preview-box">
                 <ArtPreviewImg
-                  asset={{
-                    format: 'svg',
-                    svg: sanitizeSvgMarkup(artEditorSvg, 256, 256) ?? makeProceduralSvgForTarget(bundle, artEditorTarget),
-                    width: 256,
-                    height: 256,
-                  }}
-                  alt="SVG Preview"
+                  asset={
+                    sanitizeSvgMarkup(artEditorSvg, 256, 256)
+                      ? {
+                          format: 'svg',
+                          svg: sanitizeSvgMarkup(artEditorSvg, 256, 256)!,
+                          width: 256,
+                          height: 256,
+                        }
+                      : undefined
+                  }
+                  fallbackUrl={getTemplateFallbackUrl(bundle, artEditorTarget)}
+                  alt="Art Preview"
                   style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain' }}
                 />
                 <div className="fb-inline-actions" style={{ marginTop: 10 }}>
-                  <button type="button" className="hud-icon-btn" onClick={() => handleResetArtProcedural(artEditorTarget)}>
-                    <RefreshCw size={13} /> Reset Procedural
+                  <button type="button" className="hud-icon-btn" onClick={() => handleClearArtToTemplate(artEditorTarget)}>
+                    <RefreshCw size={13} /> Reset to Template HD
                   </button>
                   <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleRegenArtWithAi(artEditorTarget)}>
                     <Wand2 size={13} /> AI Rewrite SVG
                   </button>
                   <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster(artEditorTarget)}>
-                    <Sparkles size={13} /> HD Raster (Gemini)
+                    <Sparkles size={13} /> HD Raster (1 call)
                   </button>
                 </div>
               </div>

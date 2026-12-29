@@ -17,6 +17,13 @@ export {
   renderProceduralRoadTile,
   renderProceduralBridge,
   renderProceduralFogTile,
+  renderProceduralMountainBed,
+  renderProceduralForestBed,
+  renderProceduralSitePad,
+  renderTerrainSeamWrap,
+  type SitePadKind,
+  type SeamWrapKind,
+  type GroundBlendTextures,
 } from './terrainArt';
 
 export {

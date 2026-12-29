@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
 """
-Chroniclz — Iteration 6 Additive HD Asset Processor & Manifest Generator
-========================================================================
-Zero-dependency Python 3 + macOS `sips` pipeline that processes raw v6 Gemini
-sheets from `public/assets/_raw_v6/` WITHOUT touching any of the existing 336
-PNGs on disk (unless `--overwrite-existing` is explicitly passed):
-  1. Converts 3 Town Panoramas & 3 Biome Combat Arenas to 1536x864 16:9 PNGs.
-  2. Auto-detects exact box interiors on 24 Hero Portraits & 40 Creature
-     Portraits (256x256 opaque PNGs) and 36 Faction Building Icons (128x128).
+Chroniclz — HD Asset Processor, Toroidal Terrain Tiler & Manifest Generator
+============================================================================
+Reads sheet definitions from `scripts/asset-sheets.json` (single source of
+truth shared with `scripts/generate-assets-v6.mjs`).
+
+Features:
+  1. Converts Town Panoramas & Biome Combat Arenas to target WxH PNGs.
+  2. Auto-detects box interiors on portrait/icon sheets with border peeling.
   3. Runs border-seeded BFS flood-fill + enclosed chroma-hole clearing +
      8-connected component pruning + 2-ring magenta despill & soft edge
-     feathering on all 40 Creature Sprites & 56 Adventure Map Objects
-     (256x256 RGBA PNGs from `#FF00FF` chroma-key).
-  4. Regenerates `src/renderer/assetManifest.ts` across ALL existing + new v6
-     PNGs on disk (guaranteeing ZERO 404s).
+     feathering for `#FF00FF` chroma-key sprites, using fast in-memory Pillow
+     RGBA resampling on Linux (with macOS `sips` fallback if Pillow is absent).
+  4. Runs real 2-pass separable toroidal seamless crossfade on `kind: "terrain"`
+     tiles using `ImageChops.offset` + smooth cosine blend masks (pure Pillow).
+  5. Staging & cherry-picking: `--out-dir=<staging>`, `--cells=0,2`,
+     `--size=512`, `--blend-ratio=0.18`.
+  6. Regenerates `src/renderer/assetManifest.ts` (skipped when `--out-dir` is set).
 
 Usage:
   python3 scripts/process-assets-v6.py
-  python3 scripts/process-assets-v6.py --only=v6_town_rampart_panorama,v6_sprites_creatures_1
+  python3 scripts/process-assets-v6.py --only=hd_v10_terrain_slice --out-dir=public/assets/_qa/staging_v10 --size=512
+  python3 scripts/process-assets-v6.py --only=v7_objects_slice --cells=0,1,4 --out-dir=public/assets/_qa/staging
   python3 scripts/process-assets-v6.py --manifest-only
-  python3 scripts/process-assets-v6.py --cleanup
 """
 
 import argparse
+import json
+import math
 import shutil
 import struct
 import subprocess
@@ -31,446 +36,48 @@ import zlib
 from collections import deque
 from pathlib import Path
 
+try:
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
+
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT / "public" / "assets"
 RAW_DIR = ASSETS_DIR / "_raw_v6"
 MANIFEST_PATH = ROOT / "src" / "renderer" / "assetManifest.ts"
+SHEETS_MANIFEST_PATH = Path(__file__).resolve().parent / "asset-sheets.json"
 
-# =============================================================================
-# V6 SHEET PROCESSING DEFINITIONS (matches scripts/generate-assets-v6.mjs 1:1)
-# =============================================================================
-SHEETS = [
-    # A. 3 Town Panoramas (16:9 -> 1536x864 in public/assets/towns/)
-    {
-        "id": "v6_town_rampart_panorama",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "towns",
-        "out_name": "town_rampart_panorama",
-    },
-    {
-        "id": "v6_town_tower_panorama",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "towns",
-        "out_name": "town_tower_panorama",
-    },
-    {
-        "id": "v6_town_inferno_panorama",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "towns",
-        "out_name": "town_inferno_panorama",
-    },
-
-    # B. 3 Biome Combat Arenas (16:9 -> 1536x864 in public/assets/arenas/)
-    {
-        "id": "v6_arena_rampart_forest",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "arenas",
-        "out_name": "arena_rampart_forest",
-    },
-    {
-        "id": "v6_arena_tower_snow",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "arenas",
-        "out_name": "arena_tower_snow",
-    },
-    {
-        "id": "v6_arena_inferno_lava",
-        "kind": "scene",
-        "width": 1536,
-        "height": 864,
-        "out_dir": "arenas",
-        "out_name": "arena_inferno_lava",
-    },
-
-    # C. 24 New Hero Portraits (3 sheets x 4x2 -> 256x256 opaque PNG)
-    {
-        "id": "v6_portraits_heroes_rampart",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "portraits",
-        "ids": [
-            "mephala", "ivor", "kyrre", "ufretin",
-            "gem", "elleshar", "coronius", "uland",
-        ],
-    },
-    {
-        "id": "v6_portraits_heroes_tower",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "portraits",
-        "ids": [
-            "fafner", "neela", "josephine", "torosar",
-            "solmyr", "theodorus", "astral", "cyra",
-        ],
-    },
-    {
-        "id": "v6_portraits_heroes_inferno",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "portraits",
-        "ids": [
-            "calh", "fiona", "marius", "rashka",
-            "xarfax", "zyidar", "ayden", "ash",
-        ],
-    },
-
-    # D. 40 New Creature Portraits (5 sheets x 4x2 -> 256x256 opaque PNG)
-    {
-        "id": "v6_portraits_creatures_1",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "creatures",
-        "ids": [
-            "centaur", "centaur_captain", "dwarf", "battle_dwarf",
-            "wood_elf", "grand_elf", "pegasus", "silver_pegasus",
-        ],
-    },
-    {
-        "id": "v6_portraits_creatures_2",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "creatures",
-        "ids": [
-            "dendroid_guard", "dendroid_soldier", "unicorn", "war_unicorn",
-            "gremlin", "master_gremlin", "stone_gargoyle", "obsidian_gargoyle",
-        ],
-    },
-    {
-        "id": "v6_portraits_creatures_3",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "creatures",
-        "ids": [
-            "stone_golem", "iron_golem", "mage", "arch_mage",
-            "genie", "master_genie", "naga", "naga_queen",
-        ],
-    },
-    {
-        "id": "v6_portraits_creatures_4",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "creatures",
-        "ids": [
-            "giant", "titan", "imp", "familiar",
-            "gog", "magog", "hell_hound", "cerberus",
-        ],
-    },
-    {
-        "id": "v6_portraits_creatures_5",
-        "kind": "portrait",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "creatures",
-        "ids": [
-            "demon", "horned_demon", "pit_fiend", "pit_lord",
-            "efreeti", "efreet_sultan", "devil", "arch_devil",
-        ],
-    },
-
-    # E. 40 New Full-Body Transparent Creature Sprites (5 x 4x2 -> 256x256 RGBA PNG)
-    {
-        "id": "v6_sprites_creatures_1",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "sprites/creatures",
-        "ids": [
-            "centaur", "centaur_captain", "dwarf", "battle_dwarf",
-            "wood_elf", "grand_elf", "pegasus", "silver_pegasus",
-        ],
-    },
-    {
-        "id": "v6_sprites_creatures_2",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "sprites/creatures",
-        "ids": [
-            "dendroid_guard", "dendroid_soldier", "unicorn", "war_unicorn",
-            "gremlin", "master_gremlin", "stone_gargoyle", "obsidian_gargoyle",
-        ],
-    },
-    {
-        "id": "v6_sprites_creatures_3",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "sprites/creatures",
-        "ids": [
-            "stone_golem", "iron_golem", "mage", "arch_mage",
-            "genie", "master_genie", "naga", "naga_queen",
-        ],
-    },
-    {
-        "id": "v6_sprites_creatures_4",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "sprites/creatures",
-        "ids": [
-            "giant", "titan", "imp", "familiar",
-            "gog", "magog", "hell_hound", "cerberus",
-        ],
-    },
-    {
-        "id": "v6_sprites_creatures_5",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "sprites/creatures",
-        "ids": [
-            "demon", "horned_demon", "pit_fiend", "pit_lord",
-            "efreeti", "efreet_sultan", "devil", "arch_devil",
-        ],
-    },
-
-    # F. 56 Unique 2.5D Transparent Adventure Map Objects & Hero Classes (7 x 4x2 -> 256x256 RGBA)
-    {
-        "id": "v6_objects_1",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "town_rampart", "town_tower", "town_inferno", "dwelling_rampart",
-            "dwelling_tower", "dwelling_inferno", "dwelling_rampart_high", "dwelling_tower_high",
-        ],
-    },
-    {
-        "id": "v6_objects_2",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "dwelling_inferno_high", "hero_ranger", "hero_druid", "hero_alchemist",
-            "hero_wizard", "hero_demoniac", "hero_heretic", "hero_cleric",
-        ],
-    },
-    {
-        "id": "v6_objects_3",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "hero_necromancer", "shrine_1", "shrine_2", "shrine_3",
-            "magic_well", "temple", "fountain_of_youth", "stables",
-        ],
-    },
-    {
-        "id": "v6_objects_4",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "arena", "mercenary_camp", "marletto_tower", "star_axis",
-            "garden_of_revelation", "observation_tower", "lighthouse", "campfire",
-        ],
-    },
-    {
-        "id": "v6_objects_5",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "bank_griffin_conservatory", "bank_crypt", "bank_naga_bank", "bank_dwarven_treasury",
-            "buoy", "flotsam", "sea_chest", "signpost",
-        ],
-    },
-    {
-        "id": "v6_objects_6",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "artifact_weapon", "artifact_armor", "artifact_tome", "artifact_relic",
-            "mine_forest", "mine_snow", "mine_lava", "dwelling_neutral",
-        ],
-    },
-    {
-        "id": "v6_objects_7",
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "tree_elven", "tree_snow_pine", "tree_charred", "mountain_snow",
-            "mountain_volcanic", "lava_crater", "snow_crystal", "reef",
-        ],
-    },
-
-    # G. 36 Faction Building & Grail Icons (128x128 opaque PNGs)
-    {
-        "id": "v6_icons_buildings_specials",
-        "kind": "icon",
-        "cols": 4,
-        "rows": 4,
-        "size": 128,
-        "out_dir": "icons/buildings",
-        "ids": [
-            "rampart_grail", "tower_grail", "inferno_grail", "mystic_pond",
-            "fountain_of_fortune", "treasury", "artifact_merchants", "library",
-            "wall_of_knowledge", "lookout_tower", "birthing_pools", "brimstone_stormclouds",
-            "castle_gate", "order_of_fire", "cages", None,
-        ],
-    },
-    {
-        "id": "v6_icons_buildings_dwellings_1",
-        "kind": "icon",
-        "cols": 4,
-        "rows": 4,
-        "size": 128,
-        "out_dir": "icons/buildings",
-        "ids": [
-            "rampart_dwelling_1", "rampart_dwelling_2", "rampart_dwelling_3", "rampart_dwelling_4",
-            "rampart_dwelling_5", "rampart_dwelling_6", "rampart_dwelling_7", "tower_dwelling_1",
-            "tower_dwelling_2", "tower_dwelling_3", "tower_dwelling_4", "tower_dwelling_5",
-            "tower_dwelling_6", "tower_dwelling_7", None, None,
-        ],
-    },
-    {
-        "id": "v6_icons_buildings_dwellings_2",
-        "kind": "icon",
-        "cols": 4,
-        "rows": 2,
-        "size": 128,
-        "out_dir": "icons/buildings",
-        "ids": [
-            "inferno_dwelling_1", "inferno_dwelling_2", "inferno_dwelling_3", "inferno_dwelling_4",
-            "inferno_dwelling_5", "inferno_dwelling_6", "inferno_dwelling_7", None,
-        ],
-    },
-
-    # H. Opt-In Vertical Slice Sheets (skipped unless passed via --only=)
-    {
-        "id": "v7_terrains_fix",
-        "opt_in_only": True,
-        "kind": "terrain",
-        "cols": 2,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "terrain",
-        "ids": ["cursed", "rock", "road_cobble", "road_dirt"],
-    },
-    {
-        "id": "v7_objects_slice",
-        "opt_in_only": True,
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "observation_tower", "artifact_weapon", "artifact_armor", "artifact_pickup",
-            "shrine_1", "shrine_2", "shrine_3", "resource_crystal",
-        ],
-    },
-
-    # I. Opt-In v8 World Scenery Prop Sheets (16 additive sprites; use --only=)
-    {
-        "id": "v8_world_scenery_1",
-        "opt_in_only": True,
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "prop_ruins_arch", "prop_standing_stones", "prop_boulder_mossy", "prop_bridge_stone_h",
-            "prop_bridge_stone_v", "prop_cavern_fungi", "prop_cavern_stalagmite", "prop_bone_cairn",
-        ],
-    },
-    {
-        "id": "v8_world_scenery_2",
-        "opt_in_only": True,
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "prop_bridge_wood_h", "prop_bridge_wood_v", "prop_flora_meadow", "prop_flora_swamp",
-            "prop_flora_snow", "prop_flora_lava", "prop_flora_sand", "prop_roadside_shrine",
-        ],
-    },
-
-    # J. Opt-In v9 Storytelling Scenery Sheets (16 additive sprites; use --only=)
-    {
-        "id": "v9_story_scenery_1",
-        "opt_in_only": True,
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "prop_waterfall_cliff", "prop_ice_arch", "prop_snow_ruins", "prop_scenic_pond",
-            "prop_fallen_log", "prop_ancient_statue", "prop_ruined_wall", "prop_desert_mesa",
-        ],
-    },
-    {
-        "id": "v9_story_scenery_2",
-        "opt_in_only": True,
-        "kind": "sprite",
-        "cols": 4,
-        "rows": 2,
-        "size": 256,
-        "out_dir": "objects",
-        "ids": [
-            "prop_flowers_bed", "prop_hedge_shrub", "prop_snow_drift", "prop_crystal_outcrop",
-            "prop_ancient_stones", "prop_dead_stump", "prop_battle_relic", "prop_pine_sapling",
-        ],
-    },
-]
-
-
-# =============================================================================
-# PURE-PYTHON BMP READER & RGBA PNG WRITER + SIPS / PILLOW RESAMPLING
-# =============================================================================
 HAS_SIPS = Path("/usr/bin/sips").exists()
 
 
+def load_sheets() -> list[dict]:
+    if not SHEETS_MANIFEST_PATH.exists():
+        raise FileNotFoundError(f"Missing sheet manifest: {SHEETS_MANIFEST_PATH}")
+    data = json.loads(SHEETS_MANIFEST_PATH.read_text(encoding="utf-8"))
+    sheets = []
+    for raw in data.get("sheets", []):
+        s = dict(raw)
+        # Normalize camelCase JSON keys to snake_case used internally
+        if "outDir" in s and "out_dir" not in s:
+            s["out_dir"] = s["outDir"]
+        if "outName" in s and "out_name" not in s:
+            s["out_name"] = s["outName"]
+        if "optInOnly" in s and "opt_in_only" not in s:
+            s["opt_in_only"] = s["optInOnly"]
+        if "defaultEnabled" in s and "opt_in_only" not in s:
+            s["opt_in_only"] = not bool(s["defaultEnabled"])
+        sheets.append(s)
+    return sheets
+
+
+SHEETS = load_sheets()
+
+
+# =============================================================================
+# IMAGE I/O & RESAMPLING (PILLOW FAST PATH + SIPS FALLBACK)
+# =============================================================================
 def run_sips(args):
     res = subprocess.run(
         ["/usr/bin/sips", *args],
@@ -483,27 +90,26 @@ def run_sips(args):
 
 
 def resize_image_file(src_path: Path, out_path: Path, width: int, height: int):
-    """Resizes src_path to (width, height) PNG via macOS sips or Linux Pillow fallback."""
+    """Resizes src_path to (width, height) PNG via Pillow or macOS sips."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    if HAS_SIPS:
+    if HAS_PIL:
+        with Image.open(src_path) as im:
+            mode = "RGBA" if "A" in im.getbands() else "RGB"
+            resized = im.convert(mode).resize((width, height), Image.Resampling.LANCZOS)
+            resized.save(out_path, format="PNG")
+    elif HAS_SIPS:
         run_sips([
             "-s", "format", "png",
             "-z", str(height), str(width),
             str(src_path), "--out", str(out_path),
         ])
     else:
-        from PIL import Image
-        with Image.open(src_path) as im:
-            resized = im.convert("RGBA" if "A" in im.getbands() else "RGB").resize(
-                (width, height), Image.Resampling.LANCZOS
-            )
-            resized.save(out_path, format="PNG")
+        raise RuntimeError("Neither Pillow (PIL) nor macOS sips is available.")
 
 
 def decode_to_rgb(src_path: Path, tmp_dir: Path):
-    """Decodes any PNG/JPG to (width, height, bytearray RGB) via sips BMP or Pillow."""
-    if not HAS_SIPS:
-        from PIL import Image
+    """Decodes any PNG/JPG to (width, height, bytearray RGB) via Pillow or sips BMP."""
+    if HAS_PIL:
         with Image.open(src_path) as im:
             rgb_im = im.convert("RGB")
             w, h = rgb_im.size
@@ -537,7 +143,7 @@ def decode_to_rgb(src_path: Path, tmp_dir: Path):
 
 
 def write_rgba_png(path: Path, w: int, h: int, rgba: bytearray):
-    """Writes a valid 32-bit RGBA PNG using built-in zlib."""
+    """Writes a valid 32-bit RGBA PNG using built-in zlib (fallback when Pillow is absent)."""
     def chunk(tag: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
@@ -557,7 +163,7 @@ def write_rgba_png(path: Path, w: int, h: int, rgba: bytearray):
 
 
 def decode_rgba_png(path: Path):
-    """Decodes an 8-bit RGBA/RGB PNG written by sips (handles PNG filters 0-4)."""
+    """Decodes an 8-bit RGBA/RGB PNG (fallback when Pillow is absent)."""
     data = path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Not a PNG: {path}"
     pos = 8
@@ -626,6 +232,86 @@ def decode_rgba_png(path: Path):
 
 
 # =============================================================================
+# TOROIDAL SEAMLESS TERRAIN CROSSFADE (PURE PILLOW)
+# =============================================================================
+def _cosine_edge_weights(length: int, blend_ratio: float) -> list[int]:
+    """Returns 0..255 weights: 0 at outer edges (0, length-1), 255 across the interior."""
+    ratio = max(0.02, min(0.49, float(blend_ratio)))
+    margin = max(2, min(length // 2, int(round(length * ratio))))
+    weights = []
+    for i in range(length):
+        d = min(i, length - 1 - i)
+        if d >= margin:
+            weights.append(255)
+        else:
+            t = d / max(1, margin - 1)
+            w = 0.5 * (1.0 - math.cos(math.pi * t))
+            weights.append(max(0, min(255, int(round(255.0 * w)))))
+    return weights
+
+
+def flatten_terrain_illumination(img: "Image.Image", strength: float = 0.75) -> "Image.Image":
+    """
+    Flattens low-frequency vignette/corner shading on a terrain tile while
+    preserving crisp micro-texture contrast and hue (pure Pillow, no numpy).
+    """
+    base = img.convert("RGB")
+    w, h = base.size
+    radius = max(16, min(w, h) // 4)
+    luma = base.convert("L")
+    blur_luma = luma.filter(ImageFilter.GaussianBlur(radius=radius))
+    mean_luma = max(12.0, ImageStat.Stat(luma).mean[0])
+
+    src = base.tobytes()
+    bl = blur_luma.tobytes()
+    out = bytearray(len(src))
+    inv_s = 1.0 - strength
+    # Precompute 256-entry gain LUT (clamped so dark noise never blows up)
+    lut = [
+        inv_s + strength * max(0.55, min(1.80, mean_luma / max(12.0, float(v))))
+        for v in range(256)
+    ]
+
+    for i in range(w * h):
+        g = lut[bl[i]]
+        j = i * 3
+        r = int(src[j] * g + 0.5)
+        gr = int(src[j + 1] * g + 0.5)
+        b = int(src[j + 2] * g + 0.5)
+        out[j] = 255 if r > 255 else (0 if r < 0 else r)
+        out[j + 1] = 255 if gr > 255 else (0 if gr < 0 else gr)
+        out[j + 2] = 255 if b > 255 else (0 if b < 0 else b)
+
+    return Image.frombytes("RGB", (w, h), bytes(out))
+
+
+def toroidal_seamless_tile(img: "Image.Image", blend_ratio: float = 0.22) -> "Image.Image":
+    """
+    Two-pass separable toroidal crossfade (pure Pillow, no numpy).
+
+    Pass 1 shifts horizontally by w//2 so the original hard left/right border sits
+    at the center and blends seamlessly using a smooth cosine edge mask (0 at
+    x=0 and x=w-1, 255 in the interior).
+    Pass 2 shifts vertically by h//2 and blends identically across y, ensuring
+    exact edge-matching along both horizontal and vertical wrap seams.
+    """
+    base = img.convert("RGB")
+    w, h = base.size
+
+    # Pass 1: horizontal seam removal
+    wx = bytes(_cosine_edge_weights(w, blend_ratio))
+    mask_x = Image.frombytes("L", (w, 1), wx).resize((w, h), Image.Resampling.NEAREST)
+    shifted_x = ImageChops.offset(base, w // 2, 0)
+    horiz_seamless = Image.composite(base, shifted_x, mask_x)
+
+    # Pass 2: vertical seam removal
+    wy = bytes(_cosine_edge_weights(h, blend_ratio))
+    mask_y = Image.frombytes("L", (1, h), wy).resize((w, h), Image.Resampling.NEAREST)
+    shifted_y = ImageChops.offset(horiz_seamless, 0, h // 2)
+    return Image.composite(horiz_seamless, shifted_y, mask_y)
+
+
+# =============================================================================
 # EXACT GRID & BOX BOUNDARY DETECTION (OPAQUE & CHROMA SHEETS)
 # =============================================================================
 def find_runs(mask: list[bool], min_len: int):
@@ -657,7 +343,7 @@ def merge_nearby_runs(runs, max_gap: int):
 
 
 def detect_opaque_cells(w: int, h: int, rgb: bytearray, cols: int, rows: int):
-    """Detects pixel-perfect interior bounds for every cell on an opaque portrait/icon sheet."""
+    """Detects pixel-perfect interior bounds for every cell on an opaque portrait/icon/terrain sheet."""
     corner_lumas = []
     for cx, cy in ((3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4)):
         i = (cy * w + cx) * 3
@@ -1237,16 +923,29 @@ def chroma_cutout_and_fit(cw: int, ch: int, rgb: bytearray, target_size: int, tm
 
     bw = max_x - min_x + 1
     bh = max_y - min_y + 1
+    max_inner = int(target_size * 0.90)
+    scale = min(max_inner / bw, max_inner / bh)
+    rw = max(1, round(bw * scale))
+    rh = max(1, round(bh * scale))
+    ox = (target_size - rw) // 2
+    oy = max(0, target_size - rh - int(target_size * 0.04))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if HAS_PIL:
+        # Fast in-memory Pillow RGBA path (no temp PNG encode/decode hops)
+        full_im = Image.frombytes("RGBA", (cw, ch), bytes(rgba))
+        crop_im = full_im.crop((min_x, min_y, max_x + 1, max_y + 1))
+        resized = crop_im.resize((rw, rh), Image.Resampling.LANCZOS)
+        canvas_im = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+        canvas_im.paste(resized, (ox, oy))
+        canvas_im.save(out_path, format="PNG")
+        return
+
     crop_rgba = bytearray(bw * bh * 4)
     for y in range(bh):
         s_off = ((min_y + y) * cw + min_x) * 4
         d_off = y * bw * 4
         crop_rgba[d_off : d_off + bw * 4] = rgba[s_off : s_off + bw * 4]
-
-    max_inner = int(target_size * 0.90)
-    scale = min(max_inner / bw, max_inner / bh)
-    rw = max(1, round(bw * scale))
-    rh = max(1, round(bh * scale))
 
     tmp_crop = tmp_dir / "crop_rgba.png"
     tmp_resized = tmp_dir / "resized_rgba.png"
@@ -1271,12 +970,31 @@ def chroma_cutout_and_fit(cw: int, ch: int, rgb: bytearray, target_size: int, tm
     write_rgba_png(out_path, target_size, target_size, canvas)
 
 
-def opaque_crop_and_resize(cw: int, ch: int, rgb: bytearray, target_size: int, kind: str, tmp_dir: Path, out_path: Path):
-    """Peels stray outer frame lines, square-crops, and resizes to target_size PNG."""
+def opaque_crop_and_resize(
+    cw: int,
+    ch: int,
+    rgb: bytearray,
+    target_size: int,
+    kind: str,
+    tmp_dir: Path,
+    out_path: Path,
+    blend_ratio: float = 0.18,
+):
+    """Peels stray outer frame lines, square-crops, optionally applies toroidal crossfade for terrain, and saves PNG."""
     cw, ch, rgb = peel_opaque_cell_borders(cw, ch, rgb)
     side = min(cw, ch)
     ox = (cw - side) // 2
     oy = int((ch - side) * (0.22 if kind == "portrait" else 0.5))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if HAS_PIL:
+        src_im = Image.frombytes("RGB", (cw, ch), bytes(rgb))
+        sq_im = src_im.crop((ox, oy, ox + side, oy + side))
+        if kind == "terrain":
+            sq_im = toroidal_seamless_tile(sq_im, blend_ratio=blend_ratio)
+        resized = sq_im.resize((target_size, target_size), Image.Resampling.LANCZOS)
+        resized.save(out_path, format="PNG")
+        return
 
     rgba = bytearray(side * side * 4)
     for y in range(side):
@@ -1297,21 +1015,33 @@ def opaque_crop_and_resize(cw: int, ch: int, rgb: bytearray, target_size: int, k
 
 
 def find_raw_file(sheet_id: str):
+    candidates = []
     for ext in (".png", ".jpg", ".jpeg", ".webp"):
         p = RAW_DIR / f"{sheet_id}{ext}"
         if p.exists() and p.stat().st_size > 1024:
-            return p
-    return None
+            candidates.append(p)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
 
 
-def process_sheet(sheet: dict, tmp_dir: Path, overwrite_existing: bool):
+def process_sheet(
+    sheet: dict,
+    tmp_dir: Path,
+    overwrite_existing: bool,
+    out_root: Path,
+    cell_filter: set[int] | None,
+    size_override: int | None,
+    blend_ratio: float,
+):
     raw_path = find_raw_file(sheet["id"])
     if not raw_path:
         print(f"[miss] {sheet['id']} (no raw file in {RAW_DIR})")
         return 0
 
     kind = sheet["kind"]
-    out_dir = ASSETS_DIR / sheet["out_dir"]
+    out_dir = out_root / sheet["out_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if kind == "scene":
@@ -1320,7 +1050,7 @@ def process_sheet(sheet: dict, tmp_dir: Path, overwrite_existing: bool):
             print(f"[preserve] {sheet['out_dir']}/{sheet['out_name']}.png already exists")
             return 0
         resize_image_file(raw_path, out_path, sheet["width"], sheet["height"])
-        print(f"[ok] {sheet['out_dir']}/{sheet['out_name']}.png ({sheet['width']}x{sheet['height']})")
+        print(f"[ok] {out_path} ({sheet['width']}x{sheet['height']})")
         return 1
 
     w, h, rgb = decode_to_rgb(raw_path, tmp_dir)
@@ -1329,10 +1059,13 @@ def process_sheet(sheet: dict, tmp_dir: Path, overwrite_existing: bool):
     else:
         cells = detect_opaque_cells(w, h, rgb, sheet["cols"], sheet["rows"])
 
+    target_size = size_override if size_override else sheet["size"]
     count = 0
     preserved = 0
     for idx, item_id in enumerate(sheet["ids"]):
         if not item_id:
+            continue
+        if cell_filter is not None and idx not in cell_filter:
             continue
         out_path = out_dir / f"{item_id}.png"
         if out_path.exists() and not overwrite_existing:
@@ -1341,13 +1074,16 @@ def process_sheet(sheet: dict, tmp_dir: Path, overwrite_existing: bool):
         x0, y0, x1, y1 = cells[idx]
         cw, ch, cell_rgb = extract_sub_rgb(w, rgb, x0, y0, x1, y1)
         if kind == "sprite":
-            chroma_cutout_and_fit(cw, ch, cell_rgb, sheet["size"], tmp_dir, out_path)
+            chroma_cutout_and_fit(cw, ch, cell_rgb, target_size, tmp_dir, out_path)
         else:
-            opaque_crop_and_resize(cw, ch, cell_rgb, sheet["size"], kind, tmp_dir, out_path)
+            opaque_crop_and_resize(
+                cw, ch, cell_rgb, target_size, kind, tmp_dir, out_path, blend_ratio=blend_ratio
+            )
         count += 1
 
     extra = f" (preserved {preserved} existing)" if preserved else ""
-    print(f"[ok] {sheet['id']} -> {count} new PNGs in public/assets/{sheet['out_dir']}/{extra}")
+    rel_disp = out_dir if out_root != ASSETS_DIR else f"public/assets/{sheet['out_dir']}/"
+    print(f"[ok] {sheet['id']} -> {count} new PNGs ({target_size}px) in {rel_disp}{extra}")
     return count
 
 
@@ -1478,14 +1214,25 @@ export const ASSET_MANIFEST = {{
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Process Chroniclz v6 additive raw art sheets and rebuild assetManifest.ts")
-    parser.add_argument("--only", type=str, default="", help="Comma-separated v6 sheet IDs to process")
+    parser = argparse.ArgumentParser(
+        description="Process Chroniclz raw art sheets (from scripts/asset-sheets.json) and rebuild assetManifest.ts"
+    )
+    parser.add_argument("--only", type=str, default="", help="Comma-separated sheet IDs to process")
+    parser.add_argument("--out-dir", type=str, default="", help="Staging output root (skips assetManifest.ts update)")
+    parser.add_argument("--cells", type=str, default="", help="Comma-separated 0-based cell indices to process (e.g. 0,2)")
+    parser.add_argument("--size", type=int, default=0, help="Override square output size in px (e.g. 512)")
+    parser.add_argument("--blend-ratio", type=float, default=0.22, help="Toroidal seamless terrain crossfade ratio (default: 0.22)")
     parser.add_argument("--manifest-only", action="store_true", help="Only regenerate src/renderer/assetManifest.ts")
     parser.add_argument("--overwrite-existing", action="store_true", help="Allow overwriting already-existing PNGs")
     parser.add_argument("--cleanup", action="store_true", help="Delete public/assets/_raw_v6/ after processing")
     args = parser.parse_args()
 
     only_set = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
+    cell_filter = None
+    if args.cells.strip():
+        cell_filter = {int(c.strip()) for c in args.cells.split(",") if c.strip()}
+    out_root = Path(args.out_dir).resolve() if args.out_dir.strip() else ASSETS_DIR
+    size_override = args.size if args.size > 0 else None
 
     if not args.manifest_only:
         targets = (
@@ -1494,17 +1241,28 @@ def main():
             else [s for s in SHEETS if not s.get("opt_in_only")]
         )
         total_out = 0
-        with tempfile.TemporaryDirectory(prefix="chroniclz_v6_proc_") as td:
+        with tempfile.TemporaryDirectory(prefix="chroniclz_proc_") as td:
             tmp_dir = Path(td)
             for sheet in targets:
-                total_out += process_sheet(sheet, tmp_dir, args.overwrite_existing)
-        print(f"\nProcessed {total_out} new v6 output PNGs.")
+                total_out += process_sheet(
+                    sheet,
+                    tmp_dir,
+                    args.overwrite_existing,
+                    out_root=out_root,
+                    cell_filter=cell_filter,
+                    size_override=size_override,
+                    blend_ratio=args.blend_ratio,
+                )
+        print(f"\nProcessed {total_out} output PNGs -> {out_root}")
 
-    generate_manifest()
+    if not args.out_dir.strip() or args.manifest_only:
+        generate_manifest()
+    else:
+        print("[staging] Skipped assetManifest.ts update because --out-dir was specified.")
 
     if args.cleanup and RAW_DIR.exists():
         shutil.rmtree(RAW_DIR)
-        print(f"Removed v6 raw directory: {RAW_DIR}")
+        print(f"Removed raw directory: {RAW_DIR}")
 
 
 if __name__ == "__main__":
