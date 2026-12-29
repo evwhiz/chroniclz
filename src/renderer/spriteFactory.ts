@@ -16,6 +16,7 @@ import type {
   ArtifactSlotType,
   BorderGuardColor,
   BuildingId,
+  CoreFactionId,
   CreatureId,
   FactionId,
   FactionOrNeutral,
@@ -39,6 +40,7 @@ import {
   RESOURCE_META,
   SPELL_SCHOOL_META,
   getFactionMeta,
+  isCoreFaction,
   isCustomFaction,
 } from '../core/constants';
 import { ARTIFACTS } from '../data/artifacts';
@@ -143,6 +145,72 @@ function ensureCustomVisualsSubscribed(): void {
   subscribeCustomFactions(() => {
     syncCustomFactionVisuals(getRegisteredCustomFactions());
   });
+}
+
+const TEMPLATE_HERO_PORTRAITS: Record<CoreFactionId, readonly string[]> = {
+  castle: ['orrin', 'valeska', 'edric', 'sylvia', 'lord_haart', 'sorsha', 'christian', 'adela'],
+  inferno: ['calh', 'fiona', 'marius', 'rashka', 'xarfax', 'zyidar', 'ayden', 'ash'],
+  necropolis: ['straker', 'vokial', 'moandor', 'charna', 'tamika', 'isra', 'clavius', 'sandro'],
+  rampart: ['mephala', 'ivor', 'kyrre', 'ufretin', 'gem', 'elleshar', 'coronius', 'uland'],
+  tower: ['fafner', 'neela', 'josephine', 'torosar', 'solmyr', 'theodorus', 'astral', 'cyra'],
+};
+
+const TEMPLATE_SPELL_ICON_BY_SCHOOL: Record<SpellSchool, string> = {
+  air: 'haste',
+  earth: 'shield',
+  fire: 'bloodlust',
+  water: 'bless',
+};
+
+const TEMPLATE_ARTIFACT_ICON_BY_SLOT: Record<ArtifactSlotType, string> = {
+  weapon: 'centaurs_axe',
+  shield: 'shield_of_the_dwarven_lords',
+  helm: 'helm_of_the_alabaster_unicorn',
+  torso: 'breastplate_of_petrified_wood',
+  neck: 'amulet_of_the_undertaker',
+  cape: 'cape_of_conjuring',
+  feet: 'boots_of_speed',
+  ring: 'ring_of_vitality',
+  misc: 'clover_of_fortune',
+};
+
+const TEMPLATE_SIEGE_ARENA_BY_FACTION: Record<CoreFactionId, string> = {
+  castle: 'arena_siege_castle',
+  necropolis: 'arena_siege_necropolis',
+  rampart: 'arena_rampart_forest',
+  tower: 'arena_tower_snow',
+  inferno: 'arena_inferno_lava',
+};
+
+function resolveCoreTemplateFaction(faction?: FactionId): CoreFactionId {
+  if (!faction) return 'castle';
+  if (isCoreFaction(faction)) return faction;
+  return getFactionMeta(faction).visualTemplate ?? 'castle';
+}
+
+function hashIdIndex(id: string, length: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0) % Math.max(1, length);
+}
+
+function resolveTemplateCreatureId(creatureId: string): string {
+  const def = CREATURES[creatureId];
+  const tplFaction = resolveCoreTemplateFaction(def?.faction);
+  const tier = def?.tier ?? 1;
+  const wantUpgraded = Boolean(def?.upgraded);
+  let sameTierBase: string | null = null;
+  for (const [id, c] of Object.entries(CREATURES)) {
+    if (id.startsWith('custom_')) continue;
+    if (c.faction === tplFaction && c.tier === tier) {
+      if (Boolean(c.upgraded) === wantUpgraded) return id;
+      if (!sameTierBase && !c.upgraded) sameTierBase = id;
+    }
+  }
+  return sameTierBase ?? 'pikeman';
 }
 
 // -----------------------------------------------------------------------------
@@ -5572,6 +5640,14 @@ export class SpriteFactory {
           if (tex && tex !== Texture.EMPTY) this.notifyAssetsUpdated();
         });
       }
+      const tplKey = this.getMapObjectAssetKey('town', {}, resolveCoreTemplateFaction(faction));
+      const tplRes = this.getIllustratedObjectTexture(tplKey, () =>
+        this.getOrCreateTexture(
+          `adv_town:${faction}:${tier}:${hasGrail ? 1 : 0}:${biomeKey}`,
+          () => renderProceduralTown(faction, tier, hasGrail, biomeKey),
+        ),
+      );
+      return tplRes.texture;
     }
     return this.getOrCreateTexture(
       `adv_town:${faction}:${tier}:${hasGrail ? 1 : 0}:${biomeKey}`,
@@ -5619,6 +5695,8 @@ export class SpriteFactory {
           if (tex && tex !== Texture.EMPTY) this.notifyAssetsUpdated();
         });
       }
+      const res = this.getIllustratedCreatureSpriteTexture(creatureId, 'right');
+      if (res.isIllustrated) return res.texture;
     }
     return this.getOrCreateTexture(`adv_cr:${creatureId}`, () =>
       renderProceduralCreature(creatureId),
@@ -5736,13 +5814,14 @@ export class SpriteFactory {
         isIllustrated: false,
       };
     }
-    const url = creatureId.startsWith('custom_')
-      ? null
-      : manifestResolveUrl(
-          activeManifest.creatureSprites,
-          creatureId,
-          '/assets/sprites/creatures',
-        );
+    const lookupId = creatureId.startsWith('custom_')
+      ? resolveTemplateCreatureId(creatureId)
+      : creatureId;
+    const url = manifestResolveUrl(
+      activeManifest.creatureSprites,
+      lookupId,
+      '/assets/sprites/creatures',
+    );
     if (url) {
       const cached = illustratedTextureCache.get(url);
       if (cached) return { texture: cached, isIllustrated: true };
@@ -5917,12 +5996,12 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customCreaturePortraitUrls.get(creatureId);
     if (customUrl) return customUrl;
-    if (creatureId.startsWith('custom_')) {
-      return this.getFallbackCreaturePortraitUrl(creatureId);
-    }
+    const lookupId = creatureId.startsWith('custom_')
+      ? resolveTemplateCreatureId(creatureId)
+      : creatureId;
     const url = manifestResolveUrl(
       activeManifest.creaturePortraits,
-      creatureId,
+      lookupId,
       '/assets/creatures',
     );
     return url ?? this.getFallbackCreaturePortraitUrl(creatureId);
@@ -5932,10 +6011,12 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customCreatureSpriteUrls.get(creatureId);
     if (customUrl) return customUrl;
-    if (creatureId.startsWith('custom_')) return null;
+    const lookupId = creatureId.startsWith('custom_')
+      ? resolveTemplateCreatureId(creatureId)
+      : creatureId;
     return manifestResolveUrl(
       activeManifest.creatureSprites,
-      creatureId,
+      lookupId,
       '/assets/sprites/creatures',
     );
   }
@@ -5956,6 +6037,15 @@ export class SpriteFactory {
     const customUrl = customHeroPortraitUrls.get(normalized);
     if (customUrl) return customUrl;
     if (normalized.startsWith('custom_')) {
+      const tplFaction = resolveCoreTemplateFaction(faction);
+      const pool = TEMPLATE_HERO_PORTRAITS[tplFaction];
+      const tplHeroId = pool[hashIdIndex(normalized, pool.length)];
+      const tplUrl = manifestResolveUrl(
+        activeManifest.heroPortraits,
+        tplHeroId,
+        '/assets/portraits',
+      );
+      if (tplUrl) return tplUrl;
       return this.getFallbackHeroPortraitUrl(heroTemplateId, faction, palette);
     }
     const url = manifestResolveUrl(
@@ -5986,13 +6076,14 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customArtifactIconUrls.get(artifactId);
     if (customUrl) return customUrl;
-    const url = artifactId.startsWith('custom_')
-      ? null
-      : manifestResolveUrl(
-          activeManifest.artifactIcons,
-          artifactId,
-          '/assets/icons/artifacts',
-        );
+    const lookupId = artifactId.startsWith('custom_')
+      ? TEMPLATE_ARTIFACT_ICON_BY_SLOT[slotType] ?? 'clover_of_fortune'
+      : artifactId;
+    const url = manifestResolveUrl(
+      activeManifest.artifactIcons,
+      lookupId,
+      '/assets/icons/artifacts',
+    );
     if (url) return url;
     return this.getOrCreateDataUrl(
       `url:artifact:${artifactId}:${slotType}:${rarity}`,
@@ -6004,13 +6095,14 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customSpellIconUrls.get(spellId);
     if (customUrl) return customUrl;
-    const url = spellId.startsWith('custom_')
-      ? null
-      : manifestResolveUrl(
-          activeManifest.spellIcons,
-          spellId,
-          '/assets/icons/spells',
-        );
+    const lookupId = spellId.startsWith('custom_')
+      ? TEMPLATE_SPELL_ICON_BY_SCHOOL[school ?? 'air'] ?? 'magic_arrow'
+      : spellId;
+    const url = manifestResolveUrl(
+      activeManifest.spellIcons,
+      lookupId,
+      '/assets/icons/spells',
+    );
     if (url) return url;
     return this.getOrCreateDataUrl(`url:spell:${spellId}:${school ?? 'auto'}`, () =>
       renderSpellIconCanvas(spellId, school),
@@ -6035,10 +6127,21 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customBuildingIconUrls.get(`${faction}:${buildingId}`);
     if (customUrl) return customUrl;
-    const lookupFaction = isCustomFaction(faction)
-      ? getFactionMeta(faction).visualTemplate ?? 'castle'
-      : faction;
-    if (!buildingId.startsWith('custom_bldg_')) {
+    const lookupFaction = resolveCoreTemplateFaction(faction);
+    if (buildingId.startsWith('custom_bldg_')) {
+      const tierMatch = /dwelling_([1-7])/.exec(buildingId);
+      const tplKey = tierMatch
+        ? `${lookupFaction}_dwelling_${tierMatch[1]}`
+        : buildingId.includes('grail')
+          ? `${lookupFaction}_grail`
+          : `${lookupFaction}_dwelling_1`;
+      const tplUrl = manifestResolveUrl(
+        activeManifest.buildingIcons,
+        tplKey,
+        '/assets/icons/buildings',
+      );
+      if (tplUrl) return tplUrl;
+    } else {
       const factionUrl = manifestResolveUrl(
         activeManifest.buildingIcons,
         `${lookupFaction}_${buildingId}`,
@@ -6083,11 +6186,18 @@ export class SpriteFactory {
     ensureCustomVisualsSubscribed();
     const customUrl = customCombatArenaUrls.get(arenaKey);
     if (customUrl) return customUrl;
+    let lookupKey = arenaKey;
+    if (arenaKey.startsWith('arena_siege_')) {
+      const suffix = arenaKey.slice('arena_siege_'.length) as FactionId;
+      if (isCustomFaction(suffix)) {
+        lookupKey = TEMPLATE_SIEGE_ARENA_BY_FACTION[resolveCoreTemplateFaction(suffix)];
+      }
+    }
     const col = activeManifest.combatArenas;
     if (col) {
-      return manifestResolveUrl(col, arenaKey, '/assets/arenas');
+      return manifestResolveUrl(col, lookupKey, '/assets/arenas');
     }
-    return resolveAssetUrl(`/assets/arenas/${arenaKey}.png`);
+    return resolveAssetUrl(`/assets/arenas/${lookupKey}.png`);
   }
 
   public getSecondarySkillIconUrl(

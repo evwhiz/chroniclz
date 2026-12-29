@@ -2,7 +2,7 @@
 // Custom Faction Builder — Guided AI Prompts & JSON Schemas
 // =============================================================================
 // 100% Node-safe. Designed for low-cost code-capable models
-// (gemini-3.5-flash-lite, gemini-helium, gemini-3.1-flash-lite, gpt-4o-mini).
+// (gemini-2.5-flash-lite, gemini-2.5-flash, gpt-4o-mini).
 
 import type { CustomFactionBundle } from '../core';
 import type { BuilderStage } from './types';

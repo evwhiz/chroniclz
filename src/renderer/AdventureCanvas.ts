@@ -26,6 +26,8 @@ import type {
 } from '../core/types';
 import {
   PLAYER_COLOR_HEX,
+  getFactionMeta,
+  isCustomFaction,
 } from '../core/constants';
 import { annotatePlannedPath } from '../map/pathfinding';
 import { SpriteFactory, spriteFactory as defaultSpriteFactory } from './spriteFactory';
@@ -177,7 +179,7 @@ export class AdventureCanvasController {
   private readonly fogPool: Sprite[] = [];
   private readonly objectSprites = new Map<
     string,
-    { sprite: Sprite; shadow: Sprite; flag?: Sprite }
+    { sprite: Sprite; shadow: Sprite; flag?: Sprite; fortGraphic?: Graphics }
   >();
   private readonly heroSprites = new Map<
     string,
@@ -352,11 +354,12 @@ export class AdventureCanvasController {
     app.stage.addChild(this.worldContainer);
     app.stage.addChild(this.overlayLayer);
 
-    // Adventure map artwork is 100% code-generated (zero PNG fetches).
+    // Subscribe to async raster asset completion and kick off adventure preloading
     this.unsubscribeAssets = this.sprites.subscribeAssetLoad(() => {
       this.dirtyViewport = true;
       this.dirtyEntities = true;
     });
+    this.sprites.preloadAdventureAssets();
 
     // Events
     canvas.addEventListener('pointerdown', this.boundPointerDown);
@@ -1161,14 +1164,14 @@ export class AdventureCanvasController {
         const bridgeLava = tile.bridge ? isBridgeOverLava(x, y) : false;
         const effectiveWater = tile.terrain === 'water' || Boolean(tile.bridge && !bridgeLava);
 
-        // Seamless continuous 8x8 world-space code-generated painted terrain
+        // Seamless continuous 8x8 world-space painted terrain (on-disk HD PNGs)
         const biomeKey = tile.bridge
           ? bridgeLava
             ? 'lava'
             : 'water'
           : this.getTileBiomeKey(x, y);
         const tsp = this.borrowSprite(this.terrainPool, this.terrainLayer, terrainCount++);
-        tsp.texture = this.sprites.getAdventureTerrainTexture(biomeKey, x, y);
+        tsp.texture = this.sprites.getWorldSpaceTerrainTexture(biomeKey, x, y);
         tsp.position.set(px, py);
         tsp.width = ADVENTURE_TILE_SIZE;
         tsp.height = ADVENTURE_TILE_SIZE;
@@ -1226,7 +1229,7 @@ export class AdventureCanvasController {
             const nbKey = this.getTileBiomeKey(nb.nx, nb.ny);
             if (nbKey !== biomeKey && nbKey > biomeKey) {
               const bsp = this.borrowSprite(this.blendPool, this.blendLayer, blendCount++);
-              bsp.texture = this.sprites.getAdventureBiomeEdgeTexture(nbKey, nb.side);
+              bsp.texture = this.sprites.getBiomeEdgeTexture(nbKey, nb.side);
               bsp.position.set(px, py);
               bsp.width = ADVENTURE_TILE_SIZE;
               bsp.height = ADVENTURE_TILE_SIZE;
@@ -1234,17 +1237,21 @@ export class AdventureCanvasController {
           }
         }
 
-        // Code-generated walkable river / magma bridge
+        // Illustrated walkable river / magma bridge
         if (tile.bridge) {
+          const brKey = this.sprites.getBridgeAssetKey(tile.bridge);
+          const resolvedBr = this.sprites.getIllustratedObjectTexture(brKey, () =>
+            this.sprites.getAdventureBridgeTexture(tile.bridge!, bridgeLava),
+          );
           const brSp = this.borrowSprite(this.bridgePool, this.bridgeLayer, bridgeCount++);
-          brSp.texture = this.sprites.getAdventureBridgeTexture(tile.bridge, bridgeLava);
+          brSp.texture = resolvedBr.texture;
           brSp.anchor.set(0.5);
           brSp.position.set(px + ADVENTURE_TILE_SIZE / 2, py + ADVENTURE_TILE_SIZE / 2);
           brSp.width = 80;
           brSp.height = 80;
           brSp.alpha = fog === 1 ? 0.8 : 1;
         } else if (tile.road !== 'none') {
-          // Organic biome-matched dirt, gravel & cobblestone roads
+          // Organic feathered painted dirt & cobblestone roads
           let mask = 0;
           if (y > 0 && (grid[y - 1]?.[x]?.road !== 'none' || grid[y - 1]?.[x]?.bridge)) mask |= 1;
           if (x < map.width - 1 && (row[x + 1]?.road !== 'none' || row[x + 1]?.bridge)) mask |= 2;
@@ -1252,13 +1259,13 @@ export class AdventureCanvasController {
           if (x > 0 && (row[x - 1]?.road !== 'none' || row[x - 1]?.bridge)) mask |= 8;
 
           const rsp = this.borrowSprite(this.roadPool, this.roadLayer, roadCount++);
-          rsp.texture = this.sprites.getAdventureRoadTexture(tile.road, mask, biomeKey);
+          rsp.texture = this.sprites.getOrganicRoadTexture(tile.road, mask);
           rsp.position.set(px, py);
           rsp.width = ADVENTURE_TILE_SIZE;
           rsp.height = ADVENTURE_TILE_SIZE;
         }
 
-        // Passable non-blocking biome micro-flora, flagstones, leaves, cairns & wayside markers
+        // Passable non-blocking biome micro-flora, snowdrifts, crystals, flagstones & wayside markers
         if (
           tile.decorKind &&
           !tile.objectId &&
@@ -1267,43 +1274,55 @@ export class AdventureCanvasController {
           !tile.bridge
         ) {
           const decHash = ((x * 2654435761) ^ (y * 1597334677)) >>> 0;
-          const dSp = this.borrowSprite(this.decorPool, this.decorLayer, decorCount++);
-          dSp.texture = this.sprites.getAdventureDecorTexture(
-            tile.decorKind,
-            biomeKey,
-            decHash % 3,
+          const decKey = this.sprites.getDecorAssetKey(tile.decorKind);
+          const resolvedDec = this.sprites.getIllustratedObjectTexture(decKey, () =>
+            this.sprites.getGroundShadowTexture(),
           );
-          const isFlatGround =
-            tile.decorKind === 'ancient_stones' ||
-            tile.decorKind === 'snow_drift' ||
-            tile.decorKind === 'fallen_leaves' ||
-            tile.decorKind === 'cracked_earth' ||
-            tile.decorKind === 'mushroom_ring';
-          dSp.anchor.set(0.5, isFlatGround ? 0.58 : 0.78);
-          const dSz = (isFlatGround ? 54 : 46) + ((decHash & 0x0f) / 15) * 14;
-          const dJx = (((decHash >>> 4) & 0x0f) / 15 - 0.5) * 12;
-          const dJy = (((decHash >>> 8) & 0x0f) / 15 - 0.5) * 8;
-          dSp.position.set(
-            px + ADVENTURE_TILE_SIZE / 2 + dJx,
-            py + ADVENTURE_TILE_SIZE * (isFlatGround ? 0.58 : 0.76) + dJy,
-          );
-          dSp.width = dSz;
-          dSp.height = dSz;
-          if (((decHash >>> 12) & 1) === 1) {
-            dSp.scale.x = -Math.abs(dSp.scale.x);
+          if (resolvedDec.isIllustrated) {
+            const dSp = this.borrowSprite(this.decorPool, this.decorLayer, decorCount++);
+            dSp.texture = resolvedDec.texture;
+            const isFlatGround =
+              tile.decorKind === 'ancient_stones' ||
+              tile.decorKind === 'snow_drift' ||
+              tile.decorKind === 'fallen_leaves' ||
+              tile.decorKind === 'cracked_earth' ||
+              tile.decorKind === 'mushroom_ring';
+            dSp.anchor.set(0.5, isFlatGround ? 0.64 : 0.78);
+            const dSz = (isFlatGround ? 48 : 42) + ((decHash & 0x0f) / 15) * 14;
+            const dJx = (((decHash >>> 4) & 0x0f) / 15 - 0.5) * 14;
+            const dJy = (((decHash >>> 8) & 0x0f) / 15 - 0.5) * 10;
+            dSp.position.set(
+              px + ADVENTURE_TILE_SIZE / 2 + dJx,
+              py + ADVENTURE_TILE_SIZE * (isFlatGround ? 0.64 : 0.76) + dJy,
+            );
+            dSp.width = dSz;
+            dSp.height = dSz;
+            if (((decHash >>> 12) & 1) === 1) {
+              dSp.scale.x = -Math.abs(dSp.scale.x);
+            }
+            dSp.alpha = fog === 1 ? 0.68 : 0.96;
           }
-          dSp.alpha = fog === 1 ? 0.68 : 0.96;
         }
 
-        // Oversized 2.5D code-generated biome-cohesive obstacles
+        // Oversized 2.5D illustrated obstacles (trees, mountains, waterfalls, ponds, ice arches, ruins, fungi)
         if (tile.obstacleKind) {
           const obsHash = ((x * 73856093) ^ (y * 19349663) ^ 0x5f3759df) >>> 0;
           const rand01 = (shift: number) => ((obsHash >>> shift) & 0xff) / 255;
-          const obsTex = this.sprites.getAdventureObstacleTexture(
+          const obsKey = this.sprites.getObstacleAssetKey(
             tile.obstacleKind,
-            biomeKey,
-            obsHash % 4,
+            tile.terrain,
+            x * 17 + y * 29,
           );
+          const fallbackTex = () =>
+            this.sprites.getAdventureObstacleTexture(
+              tile.obstacleKind!,
+              biomeKey,
+              obsHash % 4,
+            );
+          const resolvedObs = obsKey
+            ? this.sprites.getIllustratedObjectTexture(obsKey, fallbackTex)
+            : { texture: fallbackTex(), isIllustrated: false };
+          const obsTex = resolvedObs.texture;
 
           const isMountain =
             tile.obstacleKind === 'mountain' || tile.obstacleKind === 'cavern_wall';
@@ -1531,15 +1550,141 @@ export class AdventureCanvasController {
     return 0;
   }
 
+  private drawTownFortificationOverlay(
+    g: Graphics,
+    town: GameState['towns'][string],
+    tier: 0 | 1 | 2 | 3,
+    wx: number,
+    wy: number,
+    w: number,
+    h: number,
+  ): void {
+    g.clear();
+    const effFaction = isCustomFaction(town.faction)
+      ? getFactionMeta(town.faction).visualTemplate ?? 'castle'
+      : town.faction;
+    const isNecro = effFaction === 'necropolis';
+    const wallFill = isNecro
+      ? 0x262133
+      : effFaction === 'inferno'
+        ? 0x291c1e
+        : effFaction === 'tower'
+          ? 0xe2e8f0
+          : effFaction === 'rampart'
+            ? 0xcbd5c0
+            : 0xd6cfc0;
+    const wallDark = isNecro
+      ? 0x161221
+      : effFaction === 'inferno'
+        ? 0x1a1012
+        : effFaction === 'tower'
+          ? 0x94a3b8
+          : effFaction === 'rampart'
+            ? 0x6b7f5e
+            : 0x8f8574;
+    const ink = 0x0c0912;
+    const accent = isNecro
+      ? 0x34d399
+      : effFaction === 'inferno'
+        ? 0xfb923c
+        : effFaction === 'tower'
+          ? 0x38bdf8
+          : 0xfacc15;
+    const spire = isNecro
+      ? 0x581c87
+      : effFaction === 'inferno'
+        ? 0x991b1b
+        : effFaction === 'tower'
+          ? 0x0284c7
+          : effFaction === 'rampart'
+            ? 0x15803d
+            : 0x1d4ed8;
+
+    // Tier 0: Village Hall — subtle warm/spectral hearth glow only
+    if (tier === 0) {
+      g.ellipse(wx, wy - h * 0.12, w * 0.36, 12).fill({ color: accent, alpha: 0.14 });
+      return;
+    }
+
+    const wallHalfW = tier === 3 ? 66 : tier === 2 ? 56 : 46;
+    const wallY = wy - 10;
+    const wallH = tier === 3 ? 20 : tier === 2 ? 16 : 13;
+
+    // Tier 1+: Hand-inked outer curtain wall + 2 front corner watchtowers
+    g.roundRect(wx - wallHalfW, wallY - wallH, wallHalfW * 2, wallH, 3)
+      .fill({ color: wallFill })
+      .stroke({ width: 1.8, color: ink });
+
+    // Gatehouse arch in center of front wall
+    g.roundRect(wx - 11, wallY - wallH + 2, 22, wallH - 2, 6)
+      .fill({ color: 0x0e0b16 })
+      .stroke({ width: 1.5, color: accent });
+
+    // Front corner watchtowers
+    for (const dir of [-1, 1]) {
+      const tx = wx + dir * wallHalfW;
+      const th = tier === 3 ? 34 : tier === 2 ? 28 : 22;
+      g.rect(tx - 8, wallY - th, 16, th)
+        .fill({ color: wallDark })
+        .stroke({ width: 1.8, color: ink });
+      g.poly([tx - 10, wallY - th, tx, wallY - th - 12, tx + 10, wallY - th])
+        .fill({ color: spire })
+        .stroke({ width: 1.6, color: ink });
+      g.circle(tx, wallY - th + 8, 2.3).fill({ color: accent });
+    }
+
+    // Tier 2+: Inner battlements, taller flanking keep towers & glowing braziers
+    if (tier >= 2) {
+      for (let bx = -wallHalfW + 12; bx <= wallHalfW - 16; bx += 14) {
+        if (Math.abs(bx) < 12) continue;
+        g.rect(wx + bx, wallY - wallH - 5, 7, 5)
+          .fill({ color: wallFill })
+          .stroke({ width: 1.2, color: ink });
+      }
+      for (const dir of [-1, 1]) {
+        const kx = wx + dir * (wallHalfW * 0.56);
+        const kh = tier === 3 ? 48 : 38;
+        g.rect(kx - 7, wallY - kh, 14, kh - wallH + 4)
+          .fill({ color: wallFill })
+          .stroke({ width: 1.6, color: ink });
+        g.poly([kx - 9, wallY - kh, kx, wallY - kh - 14, kx + 9, wallY - kh])
+          .fill({ color: spire })
+          .stroke({ width: 1.5, color: ink });
+        g.circle(wx + dir * 18, wallY - wallH - 2, 3.6).fill({ color: accent, alpha: 0.92 });
+      }
+    }
+
+    // Tier 3: Monumental Capitol / Castle gilded spires + radiant aura (+ Grail beacon!)
+    if (tier >= 3) {
+      g.ellipse(wx, wy - h * 0.35, wallHalfW * 1.15, 28).fill({
+        color: accent,
+        alpha: town.hasGrail ? 0.24 : 0.14,
+      });
+      for (const dir of [-1, 1]) {
+        const sx = wx + dir * 24;
+        g.poly([sx - 6, wy - h * 0.62, sx, wy - h * 0.86, sx + 6, wy - h * 0.62])
+          .fill({ color: accent })
+          .stroke({ width: 1.4, color: ink });
+      }
+      if (town.hasGrail) {
+        g.poly([wx - 6, wy - h * 0.72, wx, wy - h * 1.04, wx + 6, wy - h * 0.72])
+          .fill({ color: 0xffffff, alpha: 0.88 })
+          .stroke({ width: 1.8, color: accent });
+        g.circle(wx, wy - h * 0.92, 10).fill({ color: accent, alpha: 0.5 });
+      }
+    }
+  }
+
   private getObjectVisualSize(
     type: string,
+    isIllustrated: boolean,
     town?: GameState['towns'][string],
   ): { w: number; h: number } {
-    // 1. Towns dominate cleanly with integrated fortifications & Grail beacons
+    // 1. Towns dominate the landscape cleanly, scaling progressively by fortification tier
     if (type === 'town') {
       const tier = town ? this.getTownProgressionTier(town) : 1;
-      const w = tier >= 3 ? 204 : tier === 2 ? 182 : tier === 1 ? 162 : 142;
-      return { w, h: Math.round(w * (180 / 196)) };
+      const dim = tier >= 3 ? 196 : tier === 2 ? 172 : tier === 1 ? 148 : 126;
+      return isIllustrated ? { w: dim, h: dim } : { w: dim, h: Math.round(dim * 0.8) };
     }
     // 2. Major landmarks & Creature Banks
     if (type === 'dragon_utopia' || type === 'creature_bank') {
@@ -1623,23 +1768,31 @@ export class AdventureCanvasController {
       activeObjectIds.add(obj.id);
       const town = obj.type === 'town' && obj.data.townId ? state.towns[obj.data.townId] : undefined;
       const ownerColor = this.getPlayerColor(town?.ownerId ?? obj.ownerId);
-      const biomeKey = this.getTileBiomeKey(obj.coord.x, obj.coord.y);
-      const objHash = ((obj.coord.x * 374761393) ^ (obj.coord.y * 668265263)) >>> 0;
 
-      let tex: ReturnType<SpriteFactory['getAdventureObjectTexture']>;
+      let tex: ReturnType<SpriteFactory['getMapObjectTexture']>;
+      let isIllustrated = false;
+
       if (obj.type === 'neutral_stack' && obj.data.creatureId) {
-        tex = this.sprites.getAdventureCreatureTexture(obj.data.creatureId);
-      } else if (obj.type === 'town' && town) {
-        const tier = this.getTownProgressionTier(town);
-        tex = this.sprites.getAdventureTownTexture(town.faction, tier, Boolean(town.hasGrail), biomeKey);
+        const res = this.sprites.getIllustratedCreatureSpriteTexture(obj.data.creatureId, 'right');
+        tex = res.texture;
+        isIllustrated = res.isIllustrated;
       } else {
-        tex = this.sprites.getAdventureObjectTexture(
+        const tileTerrain = state.map.layers[this.activeLayer]?.[obj.coord.y]?.[obj.coord.x]?.terrain;
+        const assetKey = this.sprites.getMapObjectAssetKey(
           obj.type,
           obj.data,
           town?.faction ?? 'castle',
-          biomeKey,
-          objHash % 2,
+          tileTerrain,
         );
+        const res = this.sprites.getIllustratedObjectTexture(assetKey, () =>
+          this.sprites.getMapObjectTexture(obj.type, {
+            data: obj.data,
+            faction: town?.faction ?? 'castle',
+            ownerColor,
+          }),
+        );
+        tex = res.texture;
+        isIllustrated = res.isIllustrated;
       }
 
       let entry = this.objectSprites.get(obj.id);
@@ -1657,7 +1810,7 @@ export class AdventureCanvasController {
         entry.sprite.texture = tex;
       }
 
-      const { w, h } = this.getObjectVisualSize(obj.type, town);
+      const { w, h } = this.getObjectVisualSize(obj.type, isIllustrated, town);
       const wx = (obj.coord.x + 0.5) * ADVENTURE_TILE_SIZE;
       const wy = (obj.coord.y + 0.92) * ADVENTURE_TILE_SIZE;
 
@@ -1679,15 +1832,30 @@ export class AdventureCanvasController {
       entry.sprite.alpha = fog === 1 ? 0.72 : 1;
 
       // Grounded elliptical contact shadow scaled proportionally to object footprint
-      const shadowWidthFactor = obj.type === 'town' ? 0.72 : isMajorLandmark ? 0.68 : isPickup ? 0.52 : 0.62;
-      const shadowHeightFactor = obj.type === 'town' ? 0.22 : isMajorLandmark ? 0.22 : isPickup ? 0.18 : 0.2;
-      entry.shadow.position.set(wx + (isMajorLandmark ? 3 : 2), wy - (isPickup ? 4 : 7));
+      const shadowWidthFactor = obj.type === 'town' ? 0.78 : isMajorLandmark ? 0.74 : isPickup ? 0.58 : 0.66;
+      const shadowHeightFactor = obj.type === 'town' ? 0.25 : isMajorLandmark ? 0.24 : isPickup ? 0.2 : 0.22;
+      entry.shadow.position.set(wx + (isMajorLandmark ? 4 : 2), wy - (isPickup ? 4 : 7));
       entry.shadow.width = w * shadowWidthFactor;
       entry.shadow.height = h * shadowHeightFactor;
-      entry.shadow.alpha = fog === 1 ? 0.28 : isMajorLandmark ? 0.52 : isPickup ? 0.42 : 0.48;
+      entry.shadow.alpha = fog === 1 ? 0.34 : isMajorLandmark ? 0.68 : isPickup ? 0.52 : 0.6;
 
-      // Waving player pennant flag on owned landmarks (towns, mines, dwellings, shipyards, lighthouses, garrisons)
-      if (ownerColor) {
+      // Progressive Town Fortifications (Village -> Town/Fort -> City/Citadel -> Capitol/Castle + Grail)
+      if (obj.type === 'town' && town) {
+        const tier = this.getTownProgressionTier(town);
+        if (!entry.fortGraphic) {
+          entry.fortGraphic = new Graphics();
+          this.objectLayer.addChild(entry.fortGraphic);
+        }
+        entry.fortGraphic.visible = true;
+        entry.fortGraphic.zIndex = entry.sprite.zIndex + 1;
+        entry.fortGraphic.alpha = entry.sprite.alpha;
+        this.drawTownFortificationOverlay(entry.fortGraphic, town, tier, wx, wy, w, h);
+      } else if (entry.fortGraphic) {
+        entry.fortGraphic.visible = false;
+      }
+
+      // Waving player pennant flag on owned illustrated landmarks (towns, mines, dwellings, shipyards, lighthouses, garrisons)
+      if (ownerColor && isIllustrated) {
         const flagTex = this.sprites.getFlagTexture(ownerColor, flagFrame);
         if (!entry.flag) {
           entry.flag = new Sprite(flagTex);
@@ -1701,8 +1869,8 @@ export class AdventureCanvasController {
         entry.flag.width = obj.type === 'town' ? 28 + townTier * 4 : 24;
         entry.flag.height = obj.type === 'town' ? 32 + townTier * 5 : 28;
         entry.flag.position.set(
-          wx + w * 0.22,
-          wy - (obj.type === 'town' ? h * 0.68 : h * 0.56),
+          wx + w * 0.24,
+          wy - (obj.type === 'town' ? h * 0.62 : h * 0.54),
         );
         entry.flag.zIndex = entry.sprite.zIndex + 2;
         entry.flag.alpha = entry.sprite.alpha;
@@ -1716,11 +1884,12 @@ export class AdventureCanvasController {
         entry.sprite.destroy();
         entry.shadow.destroy();
         entry.flag?.destroy();
+        entry.fortGraphic?.destroy();
         this.objectSprites.delete(id);
       }
     }
 
-    // 2. Oversized 2.5D Code-Generated Mounted Heroes & Galleons
+    // 2. Oversized 2.5D Illustrated Mounted Heroes & Galleons
     const activeHeroIds = new Set<string>();
     for (const hero of Object.values(state.heroes)) {
       if (!hero.alive || hero.garrisonedTownId) continue;
@@ -1746,13 +1915,11 @@ export class AdventureCanvasController {
       const inBoat = override ? override.inBoat : hero.inBoat;
       const frame = override ? Math.floor(this.animTime * 10) % 4 : 0;
 
-      const heroTex = this.sprites.getAdventureHeroTexture(
-        hero.faction,
-        hero.heroClass,
-        color,
-        inBoat,
-        frame,
+      const heroAssetKey = this.sprites.getHeroAssetKey(hero.faction, inBoat, hero.heroClass);
+      const resolvedHero = this.sprites.getIllustratedObjectTexture(heroAssetKey, () =>
+        this.sprites.getHeroMapSpriteTexture(hero.faction, color, inBoat, facing, frame),
       );
+      const heroTex = resolvedHero.texture;
       const flagTex = this.sprites.getFlagTexture(color, flagFrame);
 
       let entry = this.heroSprites.get(hero.id);

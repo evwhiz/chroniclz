@@ -144,10 +144,10 @@ export interface CustomArtAsset {
 }
 
 export interface CustomFactionAssets {
-  crest: CustomArtAsset;
-  townPanorama: CustomArtAsset;
-  townMapIcon: CustomArtAsset;
-  combatArena: CustomArtAsset;
+  crest?: CustomArtAsset;
+  townPanorama?: CustomArtAsset;
+  townMapIcon?: CustomArtAsset;
+  combatArena?: CustomArtAsset;
   creatureSprites: Record<string, CustomArtAsset>;
   creaturePortraits: Record<string, CustomArtAsset>;
   heroPortraits: Record<string, CustomArtAsset>;

@@ -46,10 +46,15 @@ import {
 } from '../engine';
 import { findPath, getTownSightRadius } from '../map';
 import {
+  DEFAULT_AI_TOKEN_CONFIG,
+  GEMINI_IMAGE_MODEL_PRESETS,
+  GEMINI_TEXT_MODEL_PRESETS,
   analyzeFactionBalance,
-  createSvgDataUrl,
+  buildGeminiJsonPayload,
+  classifyChromaPixel,
+  computeSheetGridRects,
   getStarterFactionBlueprints,
-  isValidImageDataUrl,
+  runFactionAiJson,
   sanitizeSvgMarkup,
   synthesizeFactionFromPrompt,
   validateAndNormalizeFactionBundle,
@@ -147,10 +152,13 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
       expect(bundle.heroes.length).toBeGreaterThanOrEqual(4);
       expect(bundle.spells.length).toBeGreaterThanOrEqual(1);
       expect(bundle.buildings.some((b) => b.category === 'special')).toBe(true);
-      expect(bundle.assets.crest.svg?.startsWith('<svg')).toBe(true);
-      expect(bundle.assets.townPanorama.svg?.startsWith('<svg')).toBe(true);
-      expect(isValidImageDataUrl(createSvgDataUrl(bundle.assets.crest.svg!))).toBe(true);
-      expect(isValidImageDataUrl(createSvgDataUrl(bundle.assets.townPanorama.svg!))).toBe(true);
+      expect(bundle.assets.crest).toBeUndefined();
+      expect(bundle.assets.townPanorama).toBeUndefined();
+      expect(bundle.assets.townMapIcon).toBeUndefined();
+      expect(bundle.assets.combatArena).toBeUndefined();
+      expect(Object.keys(bundle.assets.creatureSprites)).toHaveLength(0);
+      expect(Object.keys(bundle.assets.creaturePortraits)).toHaveLength(0);
+      expect(Object.keys(bundle.assets.heroPortraits)).toHaveLength(0);
 
       const report = analyzeFactionBalance(bundle);
       expect(report.tierComparisons).toHaveLength(7);
@@ -477,5 +485,64 @@ describe('Iteration 11 — Custom Faction Builder, Showcase & Bundles', () => {
     ctrl.registerCustomFaction(bundle);
     expect(FACTIONS).toContain(bundle.id);
     ctrl.destroy();
+  });
+
+  it('uses verified Gemini generateContent presets, payload builder, chroma-key classifier, and sheet slicing rects', async () => {
+    expect(DEFAULT_AI_TOKEN_CONFIG.model).toBe('gemini-2.5-flash-lite');
+    expect(DEFAULT_AI_TOKEN_CONFIG.imageModel).toBe('gemini-3.1-flash-image-preview');
+    expect(GEMINI_TEXT_MODEL_PRESETS.some((m) => m.id === 'gemini-2.5-flash-lite')).toBe(true);
+    expect(GEMINI_IMAGE_MODEL_PRESETS[0].id).toBe('gemini-3.1-flash-image-preview');
+
+    const payload = buildGeminiJsonPayload('sys-prompt', 'user-prompt') as {
+      systemInstruction: { parts: Array<{ text: string }> };
+      contents: Array<{ role: string; parts: Array<{ text: string }> }>;
+      generationConfig: { responseMimeType: string };
+    };
+    expect(payload.systemInstruction.parts[0].text).toBe('sys-prompt');
+    expect(payload.contents[0].role).toBe('user');
+    expect(payload.contents[0].parts[0].text).toBe('user-prompt');
+    expect(payload.generationConfig.responseMimeType).toBe('application/json');
+
+    // Mock fetch to verify :generateContent URL & response parsing
+    const origFetch = globalThis.fetch;
+    let calledUrl = '';
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calledUrl = String(input);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"ok":true,"count":4}' }] } }],
+          usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 8, totalTokenCount: 20 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await runFactionAiJson<{ ok: boolean; count: number }>(
+        { ...DEFAULT_AI_TOKEN_CONFIG, provider: 'gemini', apiKey: 'test-key' },
+        'sys',
+        'ping',
+      );
+      expect(calledUrl).toContain('/v1beta/models/gemini-2.5-flash-lite:generateContent');
+      expect(calledUrl).not.toContain('interactions');
+      expect(res.data).toEqual({ ok: true, count: 4 });
+      expect(res.usage.totalTokens).toBe(20);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Pure #FF00FF chroma-key pixel classifier
+    expect(classifyChromaPixel(255, 0, 255)).toBe(true);
+    expect(classifyChromaPixel(230, 25, 225)).toBe(true);
+    expect(classifyChromaPixel(40, 44, 52)).toBe(false);
+    expect(classifyChromaPixel(210, 175, 80)).toBe(false);
+
+    // Sheet slicing geometry (4x2 grid)
+    const rects = computeSheetGridRects(1408, 768, 4, 2, 0.03);
+    expect(rects).toHaveLength(8);
+    expect(rects[0].x).toBeGreaterThan(0);
+    expect(rects[0].y).toBeGreaterThan(0);
+    expect(rects[7].x + rects[7].w).toBeLessThanOrEqual(1408);
+    expect(rects[7].y + rects[7].h).toBeLessThanOrEqual(768);
   });
 });

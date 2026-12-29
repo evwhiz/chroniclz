@@ -799,11 +799,10 @@ export function svgAsset(svg: string, width: number, height: number, note?: stri
 
 function normalizeSingleAsset(
   asset: CustomArtAsset | undefined,
-  fallbackFn: () => CustomArtAsset,
   width: number,
   height: number,
-): CustomArtAsset {
-  if (!asset) return fallbackFn();
+): CustomArtAsset | undefined {
+  if (!asset) return undefined;
   if (asset.format === 'image_data_url' && isValidImageDataUrl(asset.dataUrl)) {
     return { ...asset, width: asset.width || width, height: asset.height || height };
   }
@@ -819,7 +818,7 @@ function normalizeSingleAsset(
       return { ...asset, format: 'svg', svg: clean, width, height };
     }
   }
-  return fallbackFn();
+  return undefined;
 }
 
 export function ensureCompleteFactionAssets(
@@ -828,90 +827,50 @@ export function ensureCompleteFactionAssets(
   },
 ): CustomFactionAssets {
   const existing = bundle.assets ?? {};
-  const meta = bundle.meta;
 
   const creatureSprites: Record<string, CustomArtAsset> = {};
   const creaturePortraits: Record<string, CustomArtAsset> = {};
   for (const c of bundle.creatures) {
-    creatureSprites[c.id] = normalizeSingleAsset(
-      existing.creatureSprites?.[c.id],
-      () => svgAsset(generateCreatureSpriteSvg(c, meta), 256, 256, 'Procedural creature sprite'),
-      256,
-      256,
-    );
-    creaturePortraits[c.id] = normalizeSingleAsset(
-      existing.creaturePortraits?.[c.id],
-      () => svgAsset(generateCreaturePortraitSvg(c, meta), 256, 256, 'Procedural creature portrait'),
-      256,
-      256,
-    );
+    const spr = normalizeSingleAsset(existing.creatureSprites?.[c.id], 256, 256);
+    if (spr) creatureSprites[c.id] = spr;
+    const por = normalizeSingleAsset(existing.creaturePortraits?.[c.id], 256, 256);
+    if (por) creaturePortraits[c.id] = por;
   }
 
   const heroPortraits: Record<string, CustomArtAsset> = {};
   for (const h of bundle.heroes) {
-    heroPortraits[h.id] = normalizeSingleAsset(
-      existing.heroPortraits?.[h.id],
-      () => svgAsset(generateHeroPortraitSvg(h, meta), 256, 256, 'Procedural hero portrait'),
-      256,
-      256,
-    );
+    const por = normalizeSingleAsset(existing.heroPortraits?.[h.id], 256, 256);
+    if (por) heroPortraits[h.id] = por;
   }
 
   const spellIcons: Record<string, CustomArtAsset> = {};
   for (const s of bundle.spells) {
-    spellIcons[s.id] = normalizeSingleAsset(
-      existing.spellIcons?.[s.id],
-      () => svgAsset(generateSpellIconSvg(s, meta), 128, 128, 'Procedural spell icon'),
-      128,
-      128,
-    );
+    const ico = normalizeSingleAsset(existing.spellIcons?.[s.id], 128, 128);
+    if (ico) spellIcons[s.id] = ico;
   }
 
   const buildingIcons: Record<string, CustomArtAsset> = {};
   for (const b of bundle.buildings) {
-    buildingIcons[b.id] = normalizeSingleAsset(
-      existing.buildingIcons?.[b.id],
-      () => svgAsset(generateBuildingIconSvg(b, meta), 128, 128, 'Procedural building icon'),
-      128,
-      128,
-    );
+    const ico = normalizeSingleAsset(existing.buildingIcons?.[b.id], 128, 128);
+    if (ico) buildingIcons[b.id] = ico;
   }
 
   const artifactIcons: Record<string, CustomArtAsset> = {};
   for (const a of bundle.artifacts) {
-    artifactIcons[a.id] = normalizeSingleAsset(
-      existing.artifactIcons?.[a.id],
-      () => svgAsset(generateArtifactIconSvg(a, meta), 128, 128, 'Procedural artifact icon'),
-      128,
-      128,
-    );
+    const ico = normalizeSingleAsset(existing.artifactIcons?.[a.id], 128, 128);
+    if (ico) artifactIcons[a.id] = ico;
   }
 
+  const crest = normalizeSingleAsset(existing.crest, 256, 256);
+  const townPanorama = normalizeSingleAsset(existing.townPanorama, 1536, 864);
+  const townMapIcon = normalizeSingleAsset(existing.townMapIcon, 256, 256);
+  const combatArena = normalizeSingleAsset(existing.combatArena, 1536, 864);
+
   return {
-    crest: normalizeSingleAsset(
-      existing.crest,
-      () => svgAsset(generateFactionCrestSvg(meta), 256, 256, 'Procedural faction crest'),
-      256,
-      256,
-    ),
-    townPanorama: normalizeSingleAsset(
-      existing.townPanorama,
-      () => svgAsset(generateTownPanoramaSvg(meta, bundle.buildings), 1536, 864, 'Procedural town panorama'),
-      1536,
-      864,
-    ),
-    townMapIcon: normalizeSingleAsset(
-      existing.townMapIcon,
-      () => svgAsset(generateTownMapIconSvg(meta), 256, 256, 'Procedural town map icon'),
-      256,
-      256,
-    ),
-    combatArena: normalizeSingleAsset(
-      existing.combatArena,
-      () => svgAsset(generateCombatArenaSvg(meta), 1536, 864, 'Procedural combat arena'),
-      1536,
-      864,
-    ),
+    ...(crest ? { crest } : {}),
+    ...(townPanorama ? { townPanorama } : {}),
+    ...(townMapIcon ? { townMapIcon } : {}),
+    ...(combatArena ? { combatArena } : {}),
     creatureSprites,
     creaturePortraits,
     heroPortraits,
