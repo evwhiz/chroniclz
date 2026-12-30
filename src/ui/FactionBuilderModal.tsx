@@ -67,12 +67,15 @@ import {
   analyzeFactionBalance,
   applyArtAssetToBundle,
   applyFactionPatch,
+  buildFactionCohesionBrief,
   buildSpellScaling,
   clearAiTokenConfig,
   clearArtAssetFromBundle,
   createBlankCustomFaction,
   generateFactionArtSheet,
   generateSvgArtBatch,
+  getArtSheetPreviewSpec,
+  getDefaultArtPrompt,
   getStarterFactionBlueprints,
   isAiTokenReady,
   loadAiTokenConfig,
@@ -307,25 +310,40 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   const [promptText, setPromptText] = useState('');
-  const [chat, setChat] = useState<BuilderChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Describe a faction to forge it right away in Local Mode (zero setup needed) — name your units, heroes, spells, alignment, and homeland! Or use the quick edit chips below, or click + New Faction anytime.',
-      timestamp: new Date().toISOString(),
-      suggestedPrompts: [
-        'Make Tier 7 a flying dragon with dragon breath',
-        'Shift colors to emerald and antique gold',
-        'Give heroes stronger starting armies',
-      ],
-    },
-  ]);
+  const [chat, setChat] = useState<BuilderChatMessage[]>(() => {
+    const ready = isAiTokenReady(loadAiTokenConfig());
+    const cfg = loadAiTokenConfig();
+    return [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        text: ready
+          ? `AI Co-Pilot ready (${cfg.model}). Describe a brand-new faction or edits to the current faction below, or click + New Faction to open the guided wizard.`
+          : 'Local Forge is active (instant & free). Describe a new faction or edits to the current faction below, click + New Faction for the guided wizard, or connect a Gemini API key anytime.',
+        timestamp: new Date().toISOString(),
+        suggestedPrompts: [
+          'Make Tier 7 a flying dragon with dragon breath',
+          'Shift colors to emerald and antique gold',
+          'Give heroes stronger starting armies',
+        ],
+      },
+    ];
+  });
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<StageProgressEvent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
+  const [lastUpdateBanner, setLastUpdateBanner] = useState<{ title: string; items: string[] } | null>(null);
 
-  const [artEditorTarget, setArtEditorTarget] = useState<BuilderArtTarget | null>(null);
+  const [artStudio, setArtStudio] = useState<
+    | { mode: 'single'; target: BuilderArtTarget }
+    | { mode: 'sheet'; kinds: ArtSheetKind[] }
+    | null
+  >(null);
+  const [artPromptDraft, setArtPromptDraft] = useState('');
+  const [artDirectionDraft, setArtDirectionDraft] = useState('');
+  const [artAdvancedSvgOpen, setArtAdvancedSvgOpen] = useState(false);
+  const [artStudioFeedback, setArtStudioFeedback] = useState<string | null>(null);
   const [artEditorSvg, setArtEditorSvg] = useState('');
   const [artEditorError, setArtEditorError] = useState<string | null>(null);
 
@@ -392,10 +410,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           commitBundle(forged);
           setActiveTab('overview');
           setMobilePane('showcase');
+          setLastUpdateBanner({
+            title: `Created "${forged.meta.name}"`,
+            items: res.appliedSummary ?? [`Faction: ${forged.meta.name}`],
+          });
           pushToast(`Forged "${forged.meta.name}"!`);
         } else {
-          commitBundle(applyFactionPatch(bundle, res.patch));
-          pushToast(res.appliedSummary?.[0] ?? `Updated "${bundle.meta.name}"!`);
+          const next = applyFactionPatch(bundle, res.patch);
+          commitBundle(next);
+          if (res.appliedSummary?.length) {
+            setLastUpdateBanner({
+              title: `Updated "${next.meta.name}"`,
+              items: res.appliedSummary,
+            });
+          }
+          pushToast(res.appliedSummary?.[0] ?? `Updated "${next.meta.name}"!`);
         }
       }
       appendChat({
@@ -418,8 +447,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   };
 
   const runForgeWithConcept = async (concept: string) => {
-    const cleanConcept = concept.trim() || bundle.conceptPrompt || bundle.meta.description || bundle.meta.name;
-    if (busy) return;
+    const cleanConcept = concept.trim();
+    if (!cleanConcept || busy) return;
     setBusy(true);
     setProgress({ stage: 'concept', message: 'Starting faction forge...', progressPct: 10 });
     appendChat({ role: 'user', text: `Forge full faction: ${cleanConcept}`, stage: 'concept' });
@@ -429,6 +458,10 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       setCreateWizardOpen(false);
       setActiveTab('overview');
       setMobilePane('showcase');
+      setLastUpdateBanner({
+        title: `Forged "${res.bundle.meta.name}"`,
+        items: res.appliedSummary,
+      });
       appendChat({
         role: 'assistant',
         text: res.summary,
@@ -454,12 +487,6 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     }
   };
 
-  const handleForgeFull = async () => {
-    const concept = promptText.trim() || bundle.conceptPrompt || bundle.meta.description || bundle.meta.name;
-    setPromptText('');
-    await runForgeWithConcept(concept);
-  };
-
   const handleWizardForge = async () => {
     const parts: string[] = [];
     if (wizardName.trim()) parts.push(`The ${wizardName.trim()} faction.`);
@@ -483,6 +510,10 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     setCreateWizardOpen(false);
     setActiveTab('overview');
     setMobilePane('showcase');
+    setLastUpdateBanner({
+      title: `Created blank "${normalized.meta.name}"`,
+      items: [`Faction: ${normalized.meta.name} (${normalized.meta.alignment})`],
+    });
     appendChat({
       role: 'assistant',
       text: `Created blank faction "${normalized.meta.name}". Edit creatures, heroes, spells, relics, and buildings directly in the tabs — then click Save & Play!`,
@@ -491,39 +522,120 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     pushToast(`Created blank faction "${normalized.meta.name}".`);
   };
 
-  const handleOpenArtEditor = (target: BuilderArtTarget) => {
+  const handleOpenSingleArt = (target: BuilderArtTarget) => {
     const asset = getAssetForTarget(bundle, target);
-    setArtEditorTarget(target);
+    const preview = getDefaultArtPrompt(bundle, target);
+    setArtStudio({ mode: 'single', target });
+    setArtPromptDraft(asset?.artPrompt?.trim() || preview.defaultPrompt);
+    setArtDirectionDraft(bundle.designNotes ?? '');
+    setArtAdvancedSvgOpen(false);
+    setArtStudioFeedback(null);
     setArtEditorSvg(asset?.svg ?? '');
     setArtEditorError(null);
   };
 
+  const handleOpenSheetArt = (kinds: ArtSheetKind[]) => {
+    const spec = getArtSheetPreviewSpec(bundle, kinds);
+    setArtStudio({ mode: 'sheet', kinds });
+    setArtPromptDraft(spec.defaultPrompt);
+    setArtDirectionDraft(bundle.designNotes ?? '');
+    setArtAdvancedSvgOpen(false);
+    setArtStudioFeedback(null);
+    setArtEditorSvg('');
+    setArtEditorError(null);
+  };
+
+  const handleRunArtStudio = async () => {
+    if (!artStudio || busy) return;
+    if (tokenConfig.provider !== 'gemini' || !aiReady) {
+      pushToast('Connect a Gemini API key in AI Settings to generate HD painted art.');
+      setTokenPopoverOpen(true);
+      return;
+    }
+
+    const trimmedDir = artDirectionDraft.trim();
+    const baseBundle =
+      trimmedDir && trimmedDir !== (bundle.designNotes ?? '').trim()
+        ? applyFactionPatch(bundle, { designNotes: trimmedDir })
+        : bundle;
+
+    setBusy(true);
+    setArtStudioFeedback(null);
+    try {
+      if (artStudio.mode === 'single') {
+        const next = await upgradeAssetWithGeminiImage(
+          tokenConfig,
+          baseBundle,
+          artStudio.target,
+          { customPrompt: artPromptDraft, artDirection: trimmedDir },
+        );
+        commitBundle(next);
+        const label = labelForTarget(artStudio.target);
+        setArtStudioFeedback(`Updated ${label} with cohesive HD art.`);
+        setLastUpdateBanner({ title: 'AI Art Updated', items: [`Art: ${label}`] });
+        pushToast(`Updated ${label} to HD art!`);
+      } else {
+        const calls = artStudio.kinds.length;
+        let next = baseBundle;
+        let totalUpdated = 0;
+        let lastModel = tokenConfig.imageModel;
+        for (const k of artStudio.kinds) {
+          const res = await generateFactionArtSheet(tokenConfig, next, k, {
+            customPrompt: artPromptDraft,
+            artDirection: trimmedDir,
+          });
+          next = res.bundle;
+          totalUpdated += res.updatedCount;
+          lastModel = res.model;
+          commitBundle(next);
+        }
+        const spec = getArtSheetPreviewSpec(next, artStudio.kinds);
+        setArtStudioFeedback(`Updated ${totalUpdated} assets via ${lastModel} (${calls} ${calls === 1 ? 'call' : 'calls'}).`);
+        setLastUpdateBanner({
+          title: `AI Art Sheet Updated (${totalUpdated} assets)`,
+          items: spec.affectedItems.slice(0, 6).map((a) => a.label),
+        });
+        pushToast(`Generated ${totalUpdated} HD asset(s) via ${lastModel}!`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'HD art generation failed.';
+      setArtStudioFeedback(`Error: ${msg}`);
+      pushToast(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveArtSvg = () => {
-    if (!artEditorTarget) return;
-    const prev = getAssetForTarget(bundle, artEditorTarget);
-    const w = prev?.width ?? (artEditorTarget.kind === 'townPanorama' || artEditorTarget.kind === 'combatArena' ? 1536 : 256);
-    const h = prev?.height ?? (artEditorTarget.kind === 'townPanorama' || artEditorTarget.kind === 'combatArena' ? 864 : 256);
+    if (!artStudio || artStudio.mode !== 'single') return;
+    const target = artStudio.target;
+    const prev = getAssetForTarget(bundle, target);
+    const w = prev?.width ?? (target.kind === 'townPanorama' || target.kind === 'combatArena' ? 1536 : 256);
+    const h = prev?.height ?? (target.kind === 'townPanorama' || target.kind === 'combatArena' ? 864 : 256);
     const clean = sanitizeSvgMarkup(artEditorSvg, w, h);
     if (!clean) {
       setArtEditorError('SVG must contain a valid <svg>...</svg> root and at least one safe shape element.');
       return;
     }
     commitBundle(
-      applyArtAssetToBundle(bundle, artEditorTarget, {
+      applyArtAssetToBundle(bundle, target, {
         format: 'svg',
         svg: clean,
         width: w,
         height: h,
+        artPrompt: artPromptDraft.trim() || undefined,
         generatorNote: 'Edited SVG code',
       }),
     );
     setArtEditorError(null);
-    pushToast(`Saved SVG code for ${labelForTarget(artEditorTarget)}.`);
+    setArtStudioFeedback(`Saved custom SVG for ${labelForTarget(target)}.`);
+    pushToast(`Saved SVG code for ${labelForTarget(target)}.`);
   };
 
   const handleClearArtToTemplate = (target: BuilderArtTarget) => {
     commitBundle(clearArtAssetFromBundle(bundle, target));
-    if (artEditorTarget) setArtEditorSvg('');
+    setArtEditorSvg('');
+    setArtStudioFeedback(`Reset ${labelForTarget(target)} to ${humanizeId(bundle.visualTemplate)} HD template art.`);
     pushToast(`Reset ${labelForTarget(target)} to ${humanizeId(bundle.visualTemplate)} HD template art.`);
   };
 
@@ -534,66 +646,18 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     }
     setBusy(true);
     try {
-      const res = await generateSvgArtBatch(tokenConfig, bundle, [target]);
+      const res = await generateSvgArtBatch(tokenConfig, bundle, [target], {
+        customPrompt: artPromptDraft,
+        artDirection: artDirectionDraft,
+      });
       commitBundle(res.bundle);
-      if (artEditorTarget) {
-        setArtEditorSvg(getAssetForTarget(res.bundle, target)?.svg ?? '');
-      }
+      setArtEditorSvg(getAssetForTarget(res.bundle, target)?.svg ?? '');
+      setArtStudioFeedback(`AI authored SVG for ${labelForTarget(target)}.`);
       pushToast(`AI authored SVG for ${labelForTarget(target)}.`);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'SVG generation failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleGenerateArtSheet = async (kinds: ArtSheetKind[], label: string) => {
-    if (tokenConfig.provider !== 'gemini' || !aiReady) {
-      pushToast('Set a Gemini API token in AI Token Settings to generate HD art sheets.');
-      setTokenPopoverOpen(true);
-      return;
-    }
-    const calls = kinds.length;
-    const confirmed =
-      typeof window === 'undefined' ||
-      window.confirm(
-        `Generate ${label} using Gemini (${calls} batched API ${calls === 1 ? 'call' : 'calls'})?\n\nModel: ${tokenConfig.imageModel}\nUses style-anchor reference PNGs and client-side #FF00FF chroma-key cutouts.`,
-      );
-    if (!confirmed) return;
-
-    setBusy(true);
-    try {
-      let next = bundle;
-      let totalUpdated = 0;
-      let lastModel = tokenConfig.imageModel;
-      for (const k of kinds) {
-        const res = await generateFactionArtSheet(tokenConfig, next, k);
-        next = res.bundle;
-        totalUpdated += res.updatedCount;
-        lastModel = res.model;
-        commitBundle(next);
-      }
-      pushToast(`Generated ${totalUpdated} HD asset(s) via ${lastModel} (${calls} ${calls === 1 ? 'call' : 'calls'})!`);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'HD sheet generation failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpgradeArtRaster = async (target: BuilderArtTarget) => {
-    if (tokenConfig.provider !== 'gemini' || !aiReady) {
-      pushToast('Set a Gemini API token in AI Token Settings to upgrade art to HD raster.');
-      setTokenPopoverOpen(true);
-      return;
-    }
-    setBusy(true);
-    try {
-      const next = await upgradeAssetWithGeminiImage(tokenConfig, bundle, target);
-      commitBundle(next);
-      pushToast(`Upgraded ${labelForTarget(target)} to HD raster!`);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'HD raster upgrade failed.');
+      const msg = err instanceof Error ? err.message : 'SVG generation failed.';
+      setArtStudioFeedback(`Error: ${msg}`);
+      pushToast(msg);
     } finally {
       setBusy(false);
     }
@@ -721,32 +785,31 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
       {/* Top Studio Header */}
       <header className="fb-header">
-        <div className="fb-brand-top">
-          <div className="fb-brand">
-            <ArtPreviewImg
-              asset={bundle.assets.crest}
-              fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
-              alt={bundle.meta.name}
-              className="fb-header-crest"
-            />
-            <div style={{ minWidth: 0 }}>
-              <div className="fb-brand-row">
-                <span className="font-display fb-title">{bundle.meta.name}</span>
-                <span className="fb-badge" style={{ borderColor: ratingColor, color: ratingColor }}>
-                  {balance.overallRating}
-                </span>
-                <span className="fb-badge">{bundle.meta.alignment}</span>
-                <span className="fb-badge">{humanizeId(bundle.meta.nativeTerrain)}</span>
-              </div>
-              <div className="fb-subtitle">
-                {bundle.meta.subtitle} · {bundleKb} KB bundle{hasUnsavedChanges ? ' · Unsaved' : ''}
-              </div>
+        <div className="fb-brand">
+          <ArtPreviewImg
+            asset={bundle.assets.crest}
+            fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'crest' })}
+            alt={bundle.meta.name}
+            className="fb-header-crest"
+          />
+          <div style={{ minWidth: 0 }}>
+            <div className="fb-brand-row">
+              <span className="font-display fb-title">{bundle.meta.name}</span>
+              <span className="fb-badge" style={{ borderColor: ratingColor, color: ratingColor }}>
+                {balance.overallRating}
+              </span>
+              <span className="fb-badge">{bundle.meta.alignment}</span>
+              <span className="fb-badge">{humanizeId(bundle.meta.nativeTerrain)}</span>
+            </div>
+            <div className="fb-subtitle">
+              {bundle.meta.subtitle} · {bundleKb} KB bundle{hasUnsavedChanges ? ' · Unsaved' : ''}
             </div>
           </div>
-          <button type="button" className="hud-icon-btn fb-close-btn" onClick={onClose} aria-label="Close Faction Builder">
-            <X size={16} />
-          </button>
         </div>
+
+        <button type="button" className="hud-icon-btn fb-close-btn" onClick={onClose} aria-label="Close Faction Builder">
+          <X size={16} />
+        </button>
 
         <div className="fb-header-actions">
           <button
@@ -1031,9 +1094,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           </div>
 
           <div className="fb-quick-actions">
-            <button type="button" className="homm-btn fb-accent-btn" disabled={busy} onClick={() => void handleForgeFull()}>
-              <Wand2 size={14} />
-              <span>Forge New Faction</span>
+            <button type="button" className="homm-btn fb-accent-btn" disabled={busy} onClick={() => setCreateWizardOpen(true)}>
+              <PlusCircle size={14} />
+              <span>New Faction</span>
             </button>
             <button type="button" className="hud-icon-btn" disabled={undoStack.length === 0} onClick={handleUndo} title="Undo last change">
               <Undo2 size={14} />
@@ -1115,9 +1178,13 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           </div>
 
           <div className="fb-composer">
+            <label htmlFor="fb-composer-input" className="fb-muted" style={{ fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Edit &ldquo;{bundle.meta.name}&rdquo; or describe a new faction
+            </label>
             <textarea
+              id="fb-composer-input"
               className="homm-input fb-textarea"
-              placeholder="Describe a new faction (name, monsters, heroes, spells, alignment, terrain) or request edits like 'Add hero Aria'..."
+              placeholder="e.g. 'Add hero Aria', 'Make Tier 7 a flying dragon', or describe a brand-new faction..."
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
               onKeyDown={(e) => {
@@ -1134,7 +1201,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
               onClick={() => void handleSendPrompt()}
             >
               <Send size={14} />
-              <span>Send</span>
+              <span>{busy ? 'Applying...' : 'Apply Prompt'}</span>
             </button>
           </div>
         </aside>
@@ -1163,6 +1230,26 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
           </nav>
 
           <div className="fb-stage-body">
+            {lastUpdateBanner && (
+              <div className="fb-update-banner" role="status">
+                <Check size={15} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong>{lastUpdateBanner.title}</strong>
+                  {lastUpdateBanner.items.length > 0 && (
+                    <span className="fb-update-banner-items"> · {lastUpdateBanner.items.join(' · ')}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="hud-icon-btn"
+                  aria-label="Dismiss update banner"
+                  onClick={() => setLastUpdateBanner(null)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div className="fb-overview-grid">
@@ -1189,23 +1276,20 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     </div>
                   </div>
                   <div className="fb-inline-actions" style={{ marginTop: 10 }}>
-                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['icons'], 'Crest, Town Icon & Relic Sheet')}>
-                      <Sparkles size={13} /> Icons Sheet (1 call)
+                    <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['icons'])}>
+                      <Sparkles size={13} /> AI Sheet: Icons (4 items · 1 call)
                     </button>
-                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'townPanorama' })}>
-                      <Sparkles size={13} /> HD Panorama (1 call)
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'townPanorama' })}>
+                      <Sparkles size={13} /> AI Art: Town Panorama
                     </button>
-                    <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'crest' })}>
-                      <Code size={13} /> Crest SVG
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'crest' })}>
+                      <Sparkles size={13} /> AI Art: Crest
                     </button>
-                    <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'townPanorama' })}>
-                      <Code size={13} /> Panorama SVG
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'townMapIcon' })}>
+                      <Sparkles size={13} /> AI Art: Map Icon
                     </button>
-                    <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'townMapIcon' })}>
-                      <Code size={13} /> Map Icon SVG
-                    </button>
-                    <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'combatArena' })}>
-                      <Code size={13} /> Arena SVG
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'combatArena' })}>
+                      <Sparkles size={13} /> AI Art: Combat Arena
                     </button>
                   </div>
                 </div>
@@ -1424,17 +1508,14 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       <p className="fb-muted" style={{ fontSize: '0.82rem', margin: '4px 0 8px' }}>{selectedCreature.description}</p>
                       <div className="fb-inline-actions">
                         <button type="button" className="hud-icon-btn" onClick={() => setSpriteFlipped((v) => !v)}>Flip Facing</button>
-                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['creatures_t1_t4', 'creatures_t5_t7'], 'All 14 Creature Sprites')}>
-                          <Sparkles size={13} /> Creature Sheets (2 calls)
+                        <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['creatures_t1_t4', 'creatures_t5_t7'])}>
+                          <Sparkles size={13} /> AI Sheet: All 14 Sprites (2 calls)
                         </button>
-                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
-                          <Sparkles size={13} /> Single Sprite (1 call)
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
+                          <Sparkles size={13} /> AI Art: This Sprite
                         </button>
-                        <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
-                          <Code size={13} /> Sprite SVG
-                        </button>
-                        <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'creaturePortrait', id: selectedCreature.id, label: selectedCreature.name })}>
-                          <Code size={13} /> Portrait SVG
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'creaturePortrait', id: selectedCreature.id, label: selectedCreature.name })}>
+                          <Sparkles size={13} /> AI Art: This Portrait
                         </button>
                       </div>
                     </div>
@@ -1590,14 +1671,11 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       <div className="fb-muted">{selectedHero.title} · {selectedHero.heroClassLabel ?? humanizeId(selectedHero.heroClass)}</div>
                       <p style={{ fontSize: '0.82rem', margin: '6px 0' }}>{selectedHero.biography}</p>
                       <div className="fb-inline-actions">
-                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleGenerateArtSheet(['heroes'], '4 Hero Portraits')}>
-                          <Sparkles size={13} /> Hero Sheet (1 call)
+                        <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['heroes'])}>
+                          <Sparkles size={13} /> AI Sheet: Hero Portraits (1 call)
                         </button>
-                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
-                          <Sparkles size={13} /> Single Portrait (1 call)
-                        </button>
-                        <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
-                          <Code size={13} /> Portrait SVG
+                        <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'heroPortrait', id: selectedHero.id, label: selectedHero.name })}>
+                          <Sparkles size={13} /> AI Art: This Portrait
                         </button>
                       </div>
                     </div>
@@ -1851,8 +1929,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                             value={sp.name}
                             onChange={(e) => updateSpell({ name: e.target.value })}
                           />
-                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'spellIcon', id: sp.id, label: sp.name })} title="Edit spell icon SVG">
-                            <Code size={13} />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenSingleArt({ kind: 'spellIcon', id: sp.id, label: sp.name })} title="Customize spell icon with AI Art Studio">
+                            <Sparkles size={13} /> Art
                           </button>
                           <button
                             type="button"
@@ -2071,8 +2149,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                             value={art.name}
                             onChange={(e) => updateArt({ name: e.target.value })}
                           />
-                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'artifactIcon', id: art.id, label: art.name })} title="Edit relic icon SVG">
-                            <Code size={13} />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenSingleArt({ kind: 'artifactIcon', id: art.id, label: art.name })} title="Customize relic icon with AI Art Studio">
+                            <Sparkles size={13} /> Art
                           </button>
                           <button
                             type="button"
@@ -2170,8 +2248,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 38, height: 38, borderRadius: 6 }} />
                           <input className="homm-input" style={{ flex: 1, fontWeight: 700 }} value={b.name} onChange={(e) => updateBldg({ name: e.target.value })} />
-                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor({ kind: 'buildingIcon', id: b.id, label: b.name })}>
-                            <Code size={12} />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenSingleArt({ kind: 'buildingIcon', id: b.id, label: b.name })} title="Customize building icon with AI Art Studio">
+                            <Sparkles size={12} /> Art
                           </button>
                         </div>
                         <input className="homm-input" value={b.description} onChange={(e) => updateBldg({ description: e.target.value })} />
@@ -2224,6 +2302,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <ArtPreviewImg asset={bundle.assets.buildingIcons[b.id]} fallbackUrl={getTemplateFallbackUrl(bundle, { kind: 'buildingIcon', id: b.id, label: b.name })} alt={b.name} style={{ width: 40, height: 40, borderRadius: 6 }} />
                           <input className="homm-input" style={{ flex: 1, fontWeight: 700 }} value={b.name} onChange={(e) => updateSpecial({ name: e.target.value })} />
+                          <button type="button" className="hud-icon-btn" onClick={() => handleOpenSingleArt({ kind: 'buildingIcon', id: b.id, label: b.name })} title="Customize building icon with AI Art Studio">
+                            <Sparkles size={12} /> Art
+                          </button>
                           <button
                             type="button"
                             className="hud-icon-btn fb-danger-btn"
@@ -2307,8 +2388,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         <span>{row.label}</span>
                         <span className="fb-badge">{row.format}</span>
                         <span className="fb-muted">{(row.size / 1024).toFixed(1)} KB</span>
-                        <button type="button" className="hud-icon-btn" onClick={() => handleOpenArtEditor(row.target)}>
-                          <Code size={12} />
+                        <button type="button" className="hud-icon-btn" onClick={() => handleOpenSingleArt(row.target)} title="Customize asset with AI Art Studio">
+                          <Sparkles size={12} /> Art
                         </button>
                       </div>
                     ))}
@@ -2342,60 +2423,172 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
         </section>
       </div>
 
-      {/* Art Code Inspector Sub-Modal */}
-      {artEditorTarget && (
-        <div className="fb-art-modal-backdrop" onClick={() => setArtEditorTarget(null)}>
-          <div className="fb-art-modal hud-glass-strong" onClick={(e) => e.stopPropagation()}>
-            <div className="fb-popover-head">
-              <strong className="font-display">Art Code Inspector — {labelForTarget(artEditorTarget)}</strong>
-              <button type="button" className="hud-icon-btn" onClick={() => setArtEditorTarget(null)}><X size={15} /></button>
-            </div>
-            <div className="fb-art-editor-grid">
-              <div className="fb-art-preview-box">
-                <ArtPreviewImg
-                  asset={
-                    sanitizeSvgMarkup(artEditorSvg, 256, 256)
-                      ? {
-                          format: 'svg',
-                          svg: sanitizeSvgMarkup(artEditorSvg, 256, 256)!,
-                          width: 256,
-                          height: 256,
-                        }
-                      : undefined
-                  }
-                  fallbackUrl={getTemplateFallbackUrl(bundle, artEditorTarget)}
-                  alt="Art Preview"
-                  style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain' }}
-                />
-                <div className="fb-inline-actions" style={{ marginTop: 10 }}>
-                  <button type="button" className="hud-icon-btn" onClick={() => handleClearArtToTemplate(artEditorTarget)}>
-                    <RefreshCw size={13} /> Reset to Template HD
-                  </button>
-                  <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleRegenArtWithAi(artEditorTarget)}>
-                    <Wand2 size={13} /> AI Rewrite SVG
-                  </button>
-                  <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleUpgradeArtRaster(artEditorTarget)}>
-                    <Sparkles size={13} /> HD Raster (1 call)
-                  </button>
+      {/* Unified AI Art Studio Modal */}
+      {artStudio && (() => {
+        const singlePreview = artStudio.mode === 'single' ? getDefaultArtPrompt(bundle, artStudio.target) : null;
+        const sheetSpec = artStudio.mode === 'sheet' ? getArtSheetPreviewSpec(bundle, artStudio.kinds) : null;
+        const studioTitle = singlePreview ? singlePreview.title : sheetSpec!.title;
+        const scopeLabel = singlePreview ? singlePreview.scopeLabel : sheetSpec!.scopeLabel;
+        const defaultPrompt = singlePreview ? singlePreview.defaultPrompt : sheetSpec!.defaultPrompt;
+        const currentAsset = artStudio.mode === 'single' ? getAssetForTarget(bundle, artStudio.target) : undefined;
+        const geminiReady = aiReady && tokenConfig.provider === 'gemini';
+
+        return (
+          <div className="fb-art-modal-backdrop" onClick={() => setArtStudio(null)} role="dialog" aria-modal="true" aria-label={`AI Art Studio — ${studioTitle}`}>
+            <div className="fb-art-modal hud-glass-strong" onClick={(e) => e.stopPropagation()}>
+              <div className="fb-popover-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
+                  <strong className="font-display">AI Art Studio — {studioTitle}</strong>
+                  <span className="fb-badge">{scopeLabel}</span>
                 </div>
+                <button type="button" className="hud-icon-btn" onClick={() => setArtStudio(null)} aria-label="Close AI Art Studio">
+                  <X size={15} />
+                </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <textarea
-                  className="homm-input fb-json-view"
-                  style={{ height: 240 }}
-                  value={artEditorSvg}
-                  onChange={(e) => setArtEditorSvg(e.target.value)}
-                />
-                {artEditorError && <div style={{ color: '#f87171', fontSize: '0.76rem' }}>{artEditorError}</div>}
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button type="button" className="homm-btn" onClick={() => setArtEditorTarget(null)}>Cancel</button>
-                  <button type="button" className="homm-btn fb-accent-btn" onClick={handleSaveArtSvg}>Apply Sanitized SVG</button>
+
+              <div className="fb-art-editor-grid">
+                {artStudio.mode === 'single' ? (
+                  <div className="fb-art-preview-box">
+                    <ArtPreviewImg
+                      asset={currentAsset}
+                      fallbackUrl={getTemplateFallbackUrl(bundle, artStudio.target)}
+                      alt={studioTitle}
+                    />
+                    <div className="fb-muted">
+                      {currentAsset ? `Custom ${currentAsset.format.toUpperCase()} art` : `${humanizeId(bundle.visualTemplate)} HD template fallback`}
+                    </div>
+                    <button
+                      type="button"
+                      className="hud-icon-btn"
+                      disabled={busy}
+                      onClick={() => handleClearArtToTemplate(artStudio.target)}
+                    >
+                      <RefreshCw size={13} /> Reset to Template HD
+                    </button>
+                  </div>
+                ) : (
+                  <div className="fb-art-scope-panel">
+                    <strong style={{ fontSize: '0.78rem', color: '#f7dc84' }}>
+                      Affected Assets ({sheetSpec!.affectedItems.length})
+                    </strong>
+                    <div className="fb-art-scope-grid">
+                      {sheetSpec!.affectedItems.map((item, idx) => (
+                        <div key={`${item.target.kind}-${'id' in item.target ? item.target.id : idx}`} className="fb-art-scope-item">
+                          <ArtPreviewImg
+                            asset={getAssetForTarget(bundle, item.target)}
+                            fallbackUrl={getTemplateFallbackUrl(bundle, item.target)}
+                            alt={item.label}
+                          />
+                          <span>{item.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+                  <label className="fb-field">
+                    <span>Shared Faction Art Direction (kept cohesive across all assets)</span>
+                    <textarea
+                      className="homm-input fb-art-studio-prompt"
+                      rows={2}
+                      value={artDirectionDraft}
+                      onChange={(e) => setArtDirectionDraft(e.target.value)}
+                      placeholder={buildFactionCohesionBrief(bundle)}
+                    />
+                    <span className="fb-muted">
+                      Existing custom assets (e.g. sprite/crest) are automatically sent as visual anchors so generated art matches your faction theme.
+                    </span>
+                  </label>
+
+                  <label className="fb-field">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span>Prompt for {studioTitle}</span>
+                      <button
+                        type="button"
+                        className="hud-icon-btn"
+                        onClick={() => setArtPromptDraft(defaultPrompt)}
+                      >
+                        <RefreshCw size={12} /> Reset Default Prompt
+                      </button>
+                    </div>
+                    <textarea
+                      className="homm-input fb-art-studio-prompt"
+                      rows={artStudio.mode === 'sheet' ? 6 : 4}
+                      value={artPromptDraft}
+                      onChange={(e) => setArtPromptDraft(e.target.value)}
+                    />
+                  </label>
+
+                  {artStudioFeedback && (
+                    <div className={`fb-art-feedback ${artStudioFeedback.startsWith('Error:') ? 'is-error' : 'is-success'}`}>
+                      {artStudioFeedback}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="homm-btn" onClick={() => setArtStudio(null)}>Close</button>
+                    <button
+                      type="button"
+                      className="homm-btn fb-accent-btn"
+                      disabled={busy}
+                      onClick={() => void handleRunArtStudio()}
+                    >
+                      {!geminiReady ? (
+                        <>
+                          <Sparkles size={14} /> Connect Gemini API Key
+                        </>
+                      ) : busy ? (
+                        'Generating HD Art…'
+                      ) : artStudio.mode === 'single' ? (
+                        <>
+                          <Sparkles size={14} /> Generate HD Art (1 Call)
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={14} /> Generate All {sheetSpec!.affectedItems.length} Assets ({sheetSpec!.apiCalls} {sheetSpec!.apiCalls === 1 ? 'Call' : 'Calls'})
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {artStudio.mode === 'single' && (
+                    <>
+                      <button
+                        type="button"
+                        className="hud-icon-btn fb-advanced-toggle"
+                        onClick={() => setArtAdvancedSvgOpen((v) => !v)}
+                      >
+                        <Code size={13} /> {artAdvancedSvgOpen ? 'Hide' : 'Show'} Advanced: Raw SVG Code
+                      </button>
+                      {artAdvancedSvgOpen && (
+                        <div className="fb-advanced-svg">
+                          <textarea
+                            className="homm-input fb-json-view"
+                            style={{ minHeight: 160, height: 180 }}
+                            value={artEditorSvg}
+                            onChange={(e) => setArtEditorSvg(e.target.value)}
+                            placeholder="Optional raw <svg>...</svg> markup"
+                          />
+                          {artEditorError && <div style={{ color: '#f87171', fontSize: '0.76rem' }}>{artEditorError}</div>}
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                            <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => void handleRegenArtWithAi(artStudio.target)}>
+                              <Wand2 size={13} /> AI Rewrite SVG
+                            </button>
+                            <button type="button" className="homm-btn fb-accent-btn" onClick={handleSaveArtSvg}>
+                              Apply Sanitized SVG
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       {/* Guided Create New Faction Quick-Start Wizard */}
       {createWizardOpen && (
         <div

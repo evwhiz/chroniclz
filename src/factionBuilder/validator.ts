@@ -11,6 +11,7 @@ import {
   SPELL_SCHOOLS,
   isCoreFaction,
   type ArtifactDefinition,
+  type ArtifactEffect,
   type ArtifactRarity,
   type ArtifactSlotType,
   type BuildingDefinition,
@@ -28,6 +29,7 @@ import {
   type HeroClassId,
   type HeroTemplate,
   type PartialResourceBundle,
+  type PrimaryStats,
   type ResourceType,
   type SecondarySkillId,
   type SkillLevel,
@@ -420,7 +422,9 @@ export function validateAndNormalizeFactionBundle(
 
   for (const rs of rawSpells.slice(0, 8)) {
     if (!rs || typeof rs !== 'object') continue;
-    const sName = cleanStr(rs.name, 'Arcane Surge', 36);
+    const rsRec = rs as Partial<SpellDefinition> & Record<string, unknown>;
+    const rawSpellName = rs.name ?? rsRec.title ?? rsRec.spellName;
+    const sName = cleanStr(rawSpellName, 'Arcane Surge', 36);
     let slug = slugifyPart(
       rs.id ? stripEntityPrefix(String(rs.id), shortPrefix) : sName,
       'surge',
@@ -437,20 +441,59 @@ export function validateAndNormalizeFactionBundle(
       rs.school && (SPELL_SCHOOLS as readonly string[]).includes(rs.school) ? rs.school : 'water';
     const tier = clampInt(rs.tier, 1, 5, 2) as SpellTier;
     const context: SpellContext = rs.context === 'adventure' ? 'adventure' : 'combat';
+    const descText = cleanStr(rs.description ?? rsRec.effect, `Signature ${school} spell of ${rawName}.`, 220);
+
+    let isDamageSpell = Boolean(rs.isDamageSpell);
+    let healAmount = Boolean(rs.healAmount);
+    let statusEffect =
+      rs.statusEffect && VALID_STATUS_EFFECTS.has(rs.statusEffect) ? rs.statusEffect : undefined;
+
+    if (!isDamageSpell && !healAmount && !statusEffect) {
+      const hint = `${sName} ${descText}`.toLowerCase();
+      if (/\b(?:heal|heals|healing|cure|cures|restore|restores|mend|mends|revive|snack|soothe|growth)\b/.test(hint)) {
+        healAmount = true;
+      } else if (/\b(?:damage|damages|inflict|inflicts|blast|crush|slam|screech|strike|bolt|burn|smite|hurt|grasp|storm|rain|zap|explode|poison|shard)\b/.test(hint)) {
+        isDamageSpell = true;
+      } else if (/\b(?:slow|freeze|curse|blind|weaken|weakness|berserk|misfortune|sorrow|disrupt|prevent)\b/.test(hint)) {
+        statusEffect = /slow|freeze|prevent/.test(hint)
+          ? 'slow'
+          : /blind/.test(hint)
+            ? 'blind'
+            : /curse/.test(hint)
+              ? 'curse'
+              : 'weakness';
+      } else if (/\b(?:speed|haste|shield|armor|protect|bless|prayer|rally|boost|strength)\b/.test(hint)) {
+        statusEffect = /shield|armor|protect/.test(hint)
+          ? 'shield'
+          : /bless/.test(hint)
+            ? 'bless'
+            : /prayer/.test(hint)
+              ? 'prayer'
+              : 'haste';
+      }
+    }
+
+    const hintMass = /\b(?:all|every|mass|entire|map|non-)\b/i.test(`${sName} ${descText}`);
+    const isHarmful =
+      isDamageSpell ||
+      statusEffect === 'slow' ||
+      statusEffect === 'curse' ||
+      statusEffect === 'weakness' ||
+      statusEffect === 'blind' ||
+      statusEffect === 'misfortune' ||
+      statusEffect === 'sorrow';
     const targetType: SpellTargetType =
       rs.targetType && VALID_SPELL_TARGETS.has(rs.targetType)
         ? rs.targetType
-        : rs.healAmount
-          ? 'single_ally'
-          : rs.isDamageSpell
-            ? 'single_enemy'
-            : 'single_ally';
-    const statusEffect =
-      rs.statusEffect && VALID_STATUS_EFFECTS.has(rs.statusEffect) ? rs.statusEffect : undefined;
+        : healAmount
+          ? hintMass ? 'all_allies' : 'single_ally'
+          : isHarmful
+            ? hintMass ? 'all_enemies' : 'single_enemy'
+            : hintMass ? 'all_allies' : 'single_ally';
 
     const baseMana = clampInt(rs.scaling?.none?.manaCost, 3, 40, 4 + tier * 3);
-    const defaultVal = rs.isDamageSpell ? 15 + tier * 20 : rs.healAmount ? 15 + tier * 15 : 2 + Math.floor(tier / 2);
-    const defaultMult = rs.isDamageSpell ? 10 + tier * 5 : rs.healAmount ? 15 : 0;
+    const defaultVal = isDamageSpell ? 15 + tier * 20 : healAmount ? 15 + tier * 15 : 2 + Math.floor(tier / 2);
+    const defaultMult = isDamageSpell ? 10 + tier * 5 : healAmount ? 15 : 0;
 
     const normScaling = (m: SkillMastery) => {
       const sc = rs.scaling?.[m];
@@ -462,7 +505,7 @@ export function validateAndNormalizeFactionBundle(
         powerMultiplier: clampNum(sc?.powerMultiplier, 0, 120, defaultMult),
         durationRounds: sc?.durationRounds !== undefined ? clampInt(sc.durationRounds, 1, 20, 3) : undefined,
         aoeRadius: sc?.aoeRadius !== undefined ? clampInt(sc.aoeRadius, 0, 3, 1) : undefined,
-        massTarget: Boolean(sc?.massTarget),
+        massTarget: Boolean(sc?.massTarget) || targetType === 'all_enemies' || targetType === 'all_allies',
         description: cleanStr(sc?.description, `${sName} (${m} mastery).`, 180),
       };
     };
@@ -474,21 +517,21 @@ export function validateAndNormalizeFactionBundle(
       tier,
       context,
       targetType,
-      description: cleanStr(rs.description, `Signature ${school} spell of ${rawName}.`, 220),
+      description: descText,
       scaling: {
         none: normScaling('none'),
         basic: normScaling('basic'),
         advanced: normScaling('advanced'),
         expert: normScaling('expert'),
       },
-      isDamageSpell: Boolean(rs.isDamageSpell),
+      isDamageSpell,
       isMindSpell: Boolean(rs.isMindSpell),
       affectsUndead: rs.affectsUndead !== false,
       onlyUndead: Boolean(rs.onlyUndead),
       statusEffect,
       vfxColorHex: cleanHex(rs.vfxColorHex, meta.accentHex),
       factionAffinity: factionId,
-      healAmount: Boolean(rs.healAmount),
+      healAmount,
       resurrectLiving: Boolean(rs.resurrectLiving),
       resurrectUndead: Boolean(rs.resurrectUndead),
       chainBounces: rs.chainBounces ? clampInt(rs.chainBounces, 2, 6, 4) : undefined,
@@ -650,7 +693,35 @@ export function validateAndNormalizeFactionBundle(
       ra.slotType && VALID_ARTIFACT_SLOTS.has(ra.slotType) ? ra.slotType : 'misc';
     const rarity: ArtifactRarity =
       ra.rarity && VALID_ARTIFACT_RARITIES.has(ra.rarity) ? ra.rarity : 'major';
-    const effects = (Array.isArray(ra.effects) ? ra.effects : []).slice(0, 3).filter((e) => e && typeof e.kind === 'string');
+    const validEffectKinds = new Set<ArtifactEffect['kind']>([
+      'primary_stat', 'morale', 'luck', 'speed', 'movement', 'sea_movement',
+      'mana_regen', 'spell_duration', 'spell_power_pct', 'necromancy_pct',
+      'magic_resistance_pct', 'daily_resource', 'grant_all_spells_school',
+      'grant_spell', 'archer_damage_pct', 'no_range_penalty',
+      'prevent_morale_penalty', 'shackles_of_war',
+    ]);
+    const validStats = new Set<keyof PrimaryStats>(['attack', 'defense', 'power', 'knowledge']);
+    const effects: ArtifactEffect[] = (Array.isArray(ra.effects) ? ra.effects : [])
+      .slice(0, 3)
+      .filter((e): e is ArtifactEffect => Boolean(e && typeof e === 'object'))
+      .map((e) => {
+        const rec = e as unknown as Record<string, unknown>;
+        const rawKind = typeof rec.kind === 'string' ? (rec.kind as ArtifactEffect['kind']) : 'primary_stat';
+        const kind: ArtifactEffect['kind'] = validEffectKinds.has(rawKind) ? rawKind : 'primary_stat';
+        const stat: keyof PrimaryStats | undefined =
+          kind === 'primary_stat'
+            ? validStats.has(rec.stat as keyof PrimaryStats)
+              ? (rec.stat as keyof PrimaryStats)
+              : 'attack'
+            : undefined;
+        const value = clampInt(rec.value ?? rec.amount ?? rec.bonus, 1, 500, 2);
+        return {
+          ...e,
+          kind,
+          stat,
+          value,
+        };
+      });
     if (effects.length === 0) {
       effects.push({ kind: 'primary_stat', stat: 'power', value: 2 });
     }

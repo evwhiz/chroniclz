@@ -12,9 +12,14 @@ import {
 import { createNewGame } from '../engine';
 import {
   DEFAULT_AI_TOKEN_CONFIG,
+  type AiTokenConfig,
   analyzeFactionBalance,
   applyFactionPatch,
+  buildFactionCohesionBrief,
   createBlankCustomFaction,
+  getArtSheetPreviewSpec,
+  getDefaultArtPrompt,
+  normalizeAiPatch,
   runFactionAdvisorTurn,
   runFullFactionForge,
   synthesizeFactionFromPrompt,
@@ -25,6 +30,24 @@ const SPORTAGEN_PROMPT =
   "The sportagen faction. This faction represents a riff on the modern athletic family - The family that's always on a constant run around to make it to the next sporting event. Soccer basketball, volleyball hockey you name. Monsters include t-ballers Junior hockey players, volleyball spikers basketball dunkers overly aggressive parents and the final tier monster is the Superstar. Two heroes. Johnsavius and JoAnus. Spells include The mom screech that inflicts damage upon all of those non-sporting entities on the map. Another spell is for game time snacks that heals sporting entities. This is a good faction, not evil. Normally dwelling in The woodlands.";
 
 const registeredIds: CustomFactionId[] = [];
+const originalFetch = globalThis.fetch;
+
+const GEMINI_TEST_CONFIG: AiTokenConfig = {
+  ...DEFAULT_AI_TOKEN_CONFIG,
+  provider: 'gemini',
+  apiKey: 'test-gemini-key',
+  model: 'gemini-2.5-flash-lite',
+};
+
+function makeGeminiJsonResponse(payload: unknown, totalTokens = 420): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+      usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 220, totalTokenCount: totalTokens },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
 
 function registerTracked(bundle: CustomFactionBundle): CustomFactionBundle {
   registeredIds.push(bundle.id);
@@ -33,6 +56,7 @@ function registerTracked(bundle: CustomFactionBundle): CustomFactionBundle {
 }
 
 afterEach(() => {
+  globalThis.fetch = originalFetch;
   while (registeredIds.length > 0) {
     const id = registeredIds.pop()!;
     unregisterCustomFaction(id);
@@ -263,5 +287,190 @@ describe('Iteration 14 — Faction Forge Usability & Prompt Synthesis', () => {
     expect(report.tierComparisons).toHaveLength(7);
     expect(report.averagePowerRatio).toBeGreaterThan(0.5);
     expect(report.averagePowerRatio).toBeLessThan(1.8);
+  });
+
+  it('normalizes nested AI patches, string tiers, base/upgraded pairs, spell aliases, and artifact effects', () => {
+    const fallback = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const normalized = normalizeAiPatch(
+      {
+        patch: {
+          faction: {
+            factionName: 'Sportagen',
+            alignment: 'Good',
+            terrain: 'Grass',
+            monsters: [
+              {
+                tier: 'Tier 2',
+                base: { name: 'Rink Skater', attack: 5, defense: 4, hp: 16, speed: 6 },
+                upgraded: { name: 'Power Skater', attack: 7, defense: 5, hp: 20, speed: 7 },
+              },
+            ],
+            spells: [
+              { title: 'Whistle Blast', school: 'air', description: 'Deals shock damage to all enemies.' },
+              { spellName: 'Halftime Juice', school: 'water', description: 'Heals target friendly stack.' },
+            ],
+            relics: [
+              {
+                name: 'Golden Cleats',
+                slotType: 'boots',
+                rarity: 'minor',
+                description: 'Boosts attack power.',
+                effects: [{ kind: 'primary_stat', bonus: 3 }],
+              },
+            ],
+          },
+        },
+      },
+      fallback,
+    );
+
+    expect(normalized).toBeDefined();
+    expect(normalized?.meta?.name).toBe('Sportagen');
+    expect(normalized?.meta?.nativeTerrain).toBe('grass');
+
+    // Partial creature merge retains all 14 slots without "<Faction> Tier N" corruption
+    expect(normalized?.creatures).toHaveLength(14);
+    const t2Base = normalized!.creatures!.find((c) => c.tier === 2 && !c.upgraded)!;
+    const t2Upg = normalized!.creatures!.find((c) => c.tier === 2 && c.upgraded)!;
+    expect(t2Base.name).toBe('Rink Skater');
+    expect(t2Upg.name).toBe('Power Skater');
+    expect(normalized!.creatures!.some((c) => /Sportagen Tier \d/i.test(c.name))).toBe(false);
+
+    // Spell aliases & damage/heal inference
+    const merged = applyFactionPatch(fallback, normalized!);
+    const blast = merged.spells.find((s) => s.name === 'Whistle Blast');
+    const juice = merged.spells.find((s) => s.name === 'Halftime Juice');
+    expect(blast).toBeDefined();
+    expect(blast!.isDamageSpell).toBe(true);
+    expect(blast!.targetType).toBe('all_enemies');
+    expect(juice).toBeDefined();
+    expect(juice!.healAmount).toBe(true);
+
+    // Artifact numeric coercion & default primary_stat
+    const cleats = merged.artifacts.find((a) => a.name === 'Golden Cleats');
+    expect(cleats).toBeDefined();
+    expect(cleats!.effects[0].kind).toBe('primary_stat');
+    expect(cleats!.effects[0].stat).toBe('attack');
+    expect(cleats!.effects[0].value).toBe(3);
+  });
+
+  it('guards against Gemini commentary-only replies by replacing the starter faction via Local Forge', async () => {
+    const starter = createBlankCustomFaction('Tidebound Atlantis');
+    let callCount = 0;
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      return makeGeminiJsonResponse({
+        reply: "I've created a draft for the Sportagen faction.",
+      }, 4990);
+    }) as unknown as typeof fetch;
+
+    const turn = await runFactionAdvisorTurn(
+      GEMINI_TEST_CONFIG,
+      starter,
+      [],
+      SPORTAGEN_PROMPT,
+      'concept',
+    );
+
+    expect(callCount).toBe(1);
+    expect(turn.replaceBundle).toBe(true);
+    expect(turn.patch?.meta?.name).toBe('Sportagen');
+    expect(turn.patch?.creatures?.length).toBe(14);
+    expect(turn.appliedSummary?.length).toBeGreaterThanOrEqual(4);
+    expect(turn.reply).toContain('Local Forge');
+  });
+
+  it('forges a full AI faction in exactly 2 cohesive Gemini calls without spell or artifact fallbacks', async () => {
+    const phase1Creatures = Array.from({ length: 7 }, (_, i) => ({
+      tier: `Tier ${i + 1}`,
+      base: { name: `Sportagen Base ${i + 1}`, attack: 3 + i * 2, defense: 3 + i * 2, hp: 10 + i * 18, speed: 5 + Math.floor(i / 2) },
+      upgraded: { name: `Sportagen Pro ${i + 1}`, attack: 4 + i * 2, defense: 4 + i * 2, hp: 14 + i * 20, speed: 6 + Math.floor(i / 2) },
+    }));
+
+    let callCount = 0;
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return makeGeminiJsonResponse({
+          reply: 'Forged Sportagen core identity and roster.',
+          patch: {
+            meta: {
+              name: 'Sportagen',
+              subtitle: 'Suburban Athletic Dynasty',
+              alignment: 'Good',
+              nativeTerrain: 'grass',
+              description: 'An energetic sports-family faction rallying across grass fields.',
+              accentHex: '#10b981',
+              secondaryHex: '#f59e0b',
+            },
+            creatures: phase1Creatures,
+          },
+        }, 1800);
+      }
+      return makeGeminiJsonResponse({
+        reply: 'Added heroes, spells, relics, and special buildings.',
+        patch: {
+          heroes: [
+            { name: 'Johnsavius', heroClass: 'knight', specialtyName: 'Team Spirit', specialtyDescription: 'Boosts allied speed.' },
+            { name: 'JoAnus', heroClass: 'cleric', specialtyName: 'Sideline Recovery', specialtyDescription: 'Boosts healing spells.' },
+          ],
+          spells: [
+            { title: 'The Mom Screech', school: 'air', level: 3, manaCost: 12, description: 'Inflicts sonic damage on all enemies.' },
+            { spellName: 'Game Time Snacks', school: 'water', level: 2, manaCost: 8, description: 'Heals target friendly stack.' },
+          ],
+          relics: [
+            {
+              name: 'Coach Stopwatch',
+              slotType: 'misc',
+              rarity: 'major',
+              cost: 5000,
+              description: 'Grants +2 Attack.',
+              effects: [{ kind: 'primary_stat', bonus: 2 }],
+            },
+          ],
+        },
+      }, 1500);
+    }) as unknown as typeof fetch;
+
+    const result = await runFullFactionForge(GEMINI_TEST_CONFIG, SPORTAGEN_PROMPT);
+    expect(callCount).toBe(2);
+    expect(result.bundle.meta.name).toBe('Sportagen');
+    expect(result.bundle.creatures).toHaveLength(14);
+    expect(result.bundle.spells.some((s) => /Arcane Surge/i.test(s.name))).toBe(false);
+    expect(result.bundle.spells.some((s) => s.name === 'The Mom Screech')).toBe(true);
+    expect(result.bundle.spells.some((s) => s.name === 'Game Time Snacks')).toBe(true);
+    const stopwatch = result.bundle.artifacts.find((a) => a.name === 'Coach Stopwatch');
+    expect(stopwatch).toBeDefined();
+    expect(stopwatch!.effects[0].value).toBe(2);
+    expect(result.totalTokens).toBe(3300);
+  });
+
+  it('builds cohesive AI Art Studio prompts and exact affected-asset scope specs', () => {
+    const bundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const brief = buildFactionCohesionBrief(bundle, 'Painterly gouache sports banners with warm dusk lighting');
+    expect(brief).toContain('Sportagen');
+    expect(brief).toContain(bundle.meta.accentHex);
+    expect(brief).toContain(bundle.meta.secondaryHex);
+    expect(brief).toContain(bundle.meta.nativeTerrain);
+    expect(brief).toContain('Painterly gouache sports banners with warm dusk lighting');
+
+    const crestPrompt = getDefaultArtPrompt(bundle, { kind: 'crest' });
+    expect(crestPrompt.scopeLabel).toBe('Updates 1 Asset · 1 API Call');
+    expect(crestPrompt.defaultPrompt.length).toBeGreaterThan(15);
+
+    const c0 = bundle.creatures[0];
+    const portraitPrompt = getDefaultArtPrompt(bundle, { kind: 'creaturePortrait', id: c0.id, label: c0.name });
+    expect(portraitPrompt.scopeLabel).toBe('Updates 1 Asset · 1 API Call');
+    expect(portraitPrompt.defaultPrompt.length).toBeGreaterThan(15);
+
+    const iconsSheet = getArtSheetPreviewSpec(bundle, ['icons']);
+    expect(iconsSheet.apiCalls).toBe(1);
+    expect(iconsSheet.affectedItems).toHaveLength(4);
+    expect(iconsSheet.scopeLabel).toBe('Updates 4 Assets · 1 API Call');
+
+    const allCreaturesSheet = getArtSheetPreviewSpec(bundle, ['creatures_t1_t4', 'creatures_t5_t7']);
+    expect(allCreaturesSheet.apiCalls).toBe(2);
+    expect(allCreaturesSheet.affectedItems).toHaveLength(14);
+    expect(allCreaturesSheet.scopeLabel).toBe('Updates 14 Assets · 2 API Calls');
   });
 });
