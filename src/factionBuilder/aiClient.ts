@@ -1044,7 +1044,6 @@ function getEntriesForSheetKind(
   anchorCategory: 'portrait' | 'creature' | 'town' | 'arena' | 'icon';
   entries: Array<{ target: BuilderArtTarget; label: string }>;
 } {
-  const shortTheme = extractVisualThemeSnippet(bundle);
   const mood =
     bundle.meta.alignment === 'Evil'
       ? 'brooding dark-fantasy bust portrait, no smiling'
