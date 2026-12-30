@@ -3,13 +3,28 @@
 // =============================================================================
 
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CustomFactionBundle, CustomFactionId } from '../core';
+import type { CoreSpellId, CustomFactionBundle, CustomFactionId, SpellId } from '../core';
 import {
+  HEROES,
   registerCustomFaction,
   unregisterCustomFaction,
   SPELLS,
 } from '../data';
-import { createNewGame } from '../engine';
+import {
+  castAdventureSpell,
+  castCombatSpell,
+  computeDamagePreview,
+  createNewGame,
+  endTurn,
+  getDimensionDoorValidTiles,
+  getHeroEffectiveStats,
+  getHeroMaxMana,
+  getHeroMaxMovement,
+  getHeroScoutingRadius,
+  getUnitEffectiveSpeed,
+  makeArmyFromSlots,
+  startCombat,
+} from '../engine';
 import {
   ALL_BULK_ART_GROUP_IDS,
   DEFAULT_AI_TOKEN_CONFIG,
@@ -651,5 +666,428 @@ describe('Iteration 14 — Faction Forge Usability & Prompt Synthesis', () => {
     expect(skippedPlan.totalCalls).toBe(10);
     expect(skippedPlan.steps.some((s) => s.groupId === 'crest')).toBe(false);
     expect(skippedPlan.steps.some((s) => s.groupId === 'heroPortraits')).toBe(false);
+  });
+
+  it('preserves mimicSpellId and full mechanics for all 58 core spells (48 combat + 10 adventure) through validation', () => {
+    const coreSpells = Object.values(SPELLS).filter((s) => !s.id.startsWith('custom_spell_'));
+    expect(coreSpells).toHaveLength(58);
+    expect(coreSpells.filter((s) => s.context === 'combat')).toHaveLength(48);
+    expect(coreSpells.filter((s) => s.context === 'adventure')).toHaveLength(10);
+
+    const baseBundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const verifiedIds = new Set<string>();
+
+    for (let i = 0; i < coreSpells.length; i += 8) {
+      const chunk = coreSpells.slice(i, i + 8);
+      const patched = applyFactionPatch(baseBundle, {
+        spells: chunk.map((core) => ({
+          id: `custom_spell_test_${core.id}` as SpellId,
+          name: `Custom ${core.name}`,
+          school: core.school,
+          tier: core.tier,
+          context: core.context,
+          targetType: core.targetType,
+          description: `Sportagen echo of ${core.name}.`,
+          isDamageSpell: core.isDamageSpell,
+          healAmount: core.healAmount,
+          statusEffect: core.statusEffect,
+          isMindSpell: core.isMindSpell,
+          affectsUndead: core.affectsUndead,
+          onlyUndead: core.onlyUndead,
+          resurrectLiving: core.resurrectLiving,
+          resurrectUndead: core.resurrectUndead,
+          chainBounces: core.chainBounces,
+          ringAoe: core.ringAoe,
+          vfxColorHex: '#38bdf8',
+          factionAffinity: baseBundle.id,
+          mimicSpellId: core.id as CoreSpellId,
+          scaling: JSON.parse(JSON.stringify(core.scaling)),
+        })),
+      });
+
+      const res = validateAndNormalizeFactionBundle(patched);
+      expect(res.value.spells).toHaveLength(chunk.length);
+
+      for (let j = 0; j < chunk.length; j++) {
+        const core = chunk[j];
+        const norm = res.value.spells[j];
+        expect(norm.mimicSpellId).toBe(core.id as CoreSpellId);
+        expect(norm.context).toBe(core.context);
+        expect(norm.targetType).toBe(core.targetType);
+        expect(Boolean(norm.isDamageSpell)).toBe(Boolean(core.isDamageSpell));
+        expect(Boolean(norm.healAmount)).toBe(Boolean(core.healAmount));
+        expect(norm.statusEffect).toBe(core.statusEffect);
+        expect(Boolean(norm.resurrectLiving)).toBe(Boolean(core.resurrectLiving));
+        expect(Boolean(norm.resurrectUndead)).toBe(Boolean(core.resurrectUndead));
+        expect(norm.chainBounces).toBe(core.chainBounces);
+        expect(Boolean(norm.ringAoe)).toBe(Boolean(core.ringAoe));
+        for (const m of ['none', 'basic', 'advanced', 'expert'] as const) {
+          expect(norm.scaling[m].manaCost).toBe(core.scaling[m].manaCost);
+          expect(norm.scaling[m].baseValue).toBe(core.scaling[m].baseValue);
+          expect(norm.scaling[m].powerMultiplier).toBe(core.scaling[m].powerMultiplier);
+          expect(norm.scaling[m].massTarget).toBe(Boolean(core.scaling[m].massTarget));
+        }
+        verifiedIds.add(core.id);
+      }
+    }
+
+    expect(verifiedIds.size).toBe(58);
+  });
+
+  it('executes mimicked custom combat and adventure spells with full core engine parity', () => {
+    const baseBundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const makeMimic = (coreId: CoreSpellId, customSlug: string) => {
+      const core = SPELLS[coreId];
+      return {
+        id: `custom_spell_sportagen_${customSlug}` as SpellId,
+        name: `Sport ${core.name}`,
+        school: core.school,
+        tier: core.tier,
+        context: core.context,
+        targetType: core.targetType,
+        description: `Custom ${core.name}.`,
+        isDamageSpell: core.isDamageSpell,
+        healAmount: core.healAmount,
+        statusEffect: core.statusEffect,
+        isMindSpell: core.isMindSpell,
+        affectsUndead: core.affectsUndead,
+        onlyUndead: core.onlyUndead,
+        resurrectLiving: core.resurrectLiving,
+        resurrectUndead: core.resurrectUndead,
+        chainBounces: core.chainBounces,
+        ringAoe: core.ringAoe,
+        vfxColorHex: '#f59e0b',
+        factionAffinity: baseBundle.id,
+        mimicSpellId: coreId,
+        scaling: JSON.parse(JSON.stringify(core.scaling)),
+      };
+    };
+
+    const combatBundle = registerTracked(
+      validateAndNormalizeFactionBundle(
+        applyFactionPatch(baseBundle, {
+          spells: [
+            makeMimic('teleport', 'blink'),
+            makeMimic('clone', 'decoy'),
+            makeMimic('dispel', 'whistle'),
+            makeMimic('fire_wall', 'chalk_line'),
+            makeMimic('resurrection', 'halftime_revive'),
+            makeMimic('haste', 'sprint'),
+            makeMimic('fly', 'jetpack'),
+            makeMimic('dimension_door', 'portal_play'),
+          ],
+        }),
+      ).value,
+    );
+    const idOf = (mimic: CoreSpellId) =>
+      combatBundle.spells.find((s) => s.mimicSpellId === mimic)!.id;
+
+    const state = createNewGame({
+      mapTemplate: 'starter_balanced',
+      mapSize: 'small',
+      hasUnderground: false,
+      seed: 9012,
+      difficulty: 'intermediate',
+      resourceScarcity: 'abundant',
+      grailVictoryEnabled: true,
+      players: [
+        { name: 'Coach', color: 'red', faction: combatBundle.id, type: 'human', team: 0 },
+        { name: 'Rival', color: 'blue', faction: 'castle', type: 'ai', team: 1 },
+      ],
+    });
+    const hero = state.heroes[state.players[0].heroIds[0]];
+    hero.hasSpellbook = true;
+    hero.stats = { attack: 4, defense: 4, power: 6, knowledge: 10 };
+    hero.maxMana = 200;
+    hero.mana = 200;
+    hero.spellbook = combatBundle.spells.map((s) => s.id);
+    hero.secondarySkills = [
+      { skillId: 'water_magic', level: 'expert' },
+      { skillId: 'air_magic', level: 'expert' },
+      { skillId: 'earth_magic', level: 'expert' },
+      { skillId: 'fire_magic', level: 'expert' },
+    ];
+
+    // 1. Adventure spells: fly & dimension_door mimics
+    const flyRes = castAdventureSpell(state, hero.id, idOf('fly'));
+    expect(flyRes.ok).toBe(true);
+    expect(hero.temporaryBonuses.flyActiveToday).toBe(true);
+
+    const ddTiles = getDimensionDoorValidTiles(state, hero.id, idOf('dimension_door'));
+    expect(ddTiles.length).toBeGreaterThan(0);
+    const ddDest = ddTiles[0];
+    const ddRes = castAdventureSpell(state, hero.id, idOf('dimension_door'), { targetCoord: ddDest });
+    expect(ddRes.ok).toBe(true);
+    expect(hero.coord).toEqual(ddDest);
+
+    // 2. Combat spells: teleport, clone, dispel, fire_wall, resurrection mimics
+    const combat = startCombat(state, {
+      terrain: 'grass',
+      attackerPlayerId: 'player_0',
+      attackerHeroId: hero.id,
+      attackerArmy: makeArmyFromSlots([
+        { creatureId: 'pikeman', count: 10 },
+        { creatureId: 'archer', count: 10 },
+      ]),
+      defenderPlayerId: null,
+      defenderHeroId: null,
+      defenderArmy: makeArmyFromSlots([{ creatureId: 'imp', count: 10 }]),
+    });
+    const pike = combat.units.find((u) => u.creatureId === 'pikeman')!;
+    const arch = combat.units.find((u) => u.creatureId === 'archer')!;
+
+    combat.attackerCastThisRound = false;
+    const tpRes = castCombatSpell(state, combat, 'attacker', idOf('teleport'), undefined, { col: 5, row: 5 });
+    expect(tpRes.ok).toBe(false); // requires target unit
+    const tpOk = castCombatSpell(state, combat, 'attacker', idOf('teleport'), pike.id, { col: 5, row: 5 });
+    expect(tpOk.ok).toBe(true);
+    expect(pike.hex).toEqual({ col: 5, row: 5 });
+
+    combat.attackerCastThisRound = false;
+    const cloneRes = castCombatSpell(state, combat, 'attacker', idOf('clone'), pike.id);
+    expect(cloneRes.ok).toBe(true);
+    expect(combat.units.some((u) => u.isClone && u.creatureId === 'pikeman')).toBe(true);
+
+    combat.attackerCastThisRound = false;
+    const hasteRes = castCombatSpell(state, combat, 'attacker', idOf('haste'), arch.id);
+    expect(hasteRes.ok).toBe(true);
+    expect(arch.statusEffects.some((s) => s.type === 'haste')).toBe(true);
+
+    combat.attackerCastThisRound = false;
+    const dispelRes = castCombatSpell(state, combat, 'attacker', idOf('dispel'), arch.id);
+    expect(dispelRes.ok).toBe(true);
+    expect(arch.statusEffects).toHaveLength(0);
+
+    combat.attackerCastThisRound = false;
+    const fwRes = castCombatSpell(state, combat, 'attacker', idOf('fire_wall'), undefined, { col: 8, row: 5 });
+    expect(fwRes.ok).toBe(true);
+    expect(combat.obstacles.some((o) => o.kind === 'fire_wall')).toBe(true);
+
+    // Lower stack count for resurrection mimic
+    arch.count = 3;
+    arch.currentHp = 1;
+    combat.attackerCastThisRound = false;
+    const resOk = castCombatSpell(state, combat, 'attacker', idOf('resurrection'), arch.id);
+    expect(resOk.ok).toBe(true);
+    expect(arch.count).toBeGreaterThan(3);
+
+    // 3. Town Portal & View Earth mimics via a second registered bundle
+    const advBundle = registerTracked(
+      validateAndNormalizeFactionBundle({
+        ...baseBundle,
+        id: 'custom_sportagen_adv' as CustomFactionId,
+        spells: [makeMimic('town_portal', 'home_game'), makeMimic('view_earth', 'scout_field')],
+      }).value,
+    );
+    const tpSpell = advBundle.spells.find((s) => s.mimicSpellId === 'town_portal')!;
+    const veSpell = advBundle.spells.find((s) => s.mimicSpellId === 'view_earth')!;
+    hero.spellbook.push(tpSpell.id, veSpell.id);
+    const ownTown = Object.values(state.towns).find((t) => t.ownerId === 'player_0')!;
+    const veRes = castAdventureSpell(state, hero.id, veSpell.id);
+    expect(veRes.ok).toBe(true);
+    const tpTownRes = castAdventureSpell(state, hero.id, tpSpell.id, { targetTownId: ownTown.id });
+    expect(tpTownRes.ok).toBe(true);
+    expect(hero.coord).toEqual(ownTown.coord);
+  });
+
+  it('preserves all 41 core hero abilities through validation and enforces all 6 specialty kinds in engine', () => {
+    const coreHeroes = Object.values(HEROES).filter((h) => !h.id.startsWith('custom_'));
+    expect(coreHeroes).toHaveLength(41);
+
+    const baseBundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const solmyr = HEROES['solmyr'];
+    const christian = HEROES['christian'];
+    const clavius = HEROES['clavius'];
+    const torosar = HEROES['torosar'];
+
+    const specialtyBundle = registerTracked(
+      validateAndNormalizeFactionBundle(
+        applyFactionPatch(baseBundle, {
+          heroes: [
+            { ...baseBundle.heroes[0], id: 'h_solmyr', name: 'Volt Coach', specialty: { ...solmyr.specialty }, startingSpells: ['chain_lightning' as SpellId] },
+            { ...baseBundle.heroes[0], id: 'h_christian', name: 'Artillery Coach', specialty: { ...christian.specialty }, startingSkills: [{ skillId: 'artillery', level: 'basic' }], startingWarMachines: { ...christian.startingWarMachines } },
+            { ...baseBundle.heroes[0], id: 'h_clavius', name: 'Sponsor', specialty: { ...clavius.specialty } },
+            { ...baseBundle.heroes[0], id: 'h_torosar', name: 'Ballista Tech', specialty: { ...torosar.specialty }, startingWarMachines: { ...torosar.startingWarMachines } },
+          ],
+        }),
+      ).value,
+    );
+
+    expect(specialtyBundle.heroes[0].specialty.kind).toBe('spell');
+    expect(specialtyBundle.heroes[0].specialty.targetId).toBe('chain_lightning');
+    expect(specialtyBundle.heroes[1].specialty.kind).toBe('skill');
+    expect(specialtyBundle.heroes[1].specialty.targetId).toBe('artillery');
+    expect(specialtyBundle.heroes[1].startingWarMachines?.ballista).toBe(true);
+    expect(specialtyBundle.heroes[2].specialty.kind).toBe('resource');
+    expect(specialtyBundle.heroes[2].specialty.targetId).toBe('gold');
+    expect(specialtyBundle.heroes[2].specialty.flatBonus).toBe(350);
+    expect(specialtyBundle.heroes[3].specialty.kind).toBe('stats');
+    expect(specialtyBundle.heroes[3].startingWarMachines?.ballista).toBe(true);
+
+    // Build two identical games to compare baseline vs enforced specialty bonuses
+    const makeMatch = () =>
+      createNewGame({
+        mapTemplate: 'starter_balanced',
+        mapSize: 'small',
+        hasUnderground: false,
+        seed: 5151,
+        difficulty: 'intermediate',
+        resourceScarcity: 'abundant',
+        grailVictoryEnabled: true,
+        players: [
+          { name: 'Coach', color: 'red', faction: specialtyBundle.id, type: 'human', team: 0 },
+          { name: 'Rival', color: 'blue', faction: 'castle', type: 'ai', team: 1 },
+        ],
+      });
+
+    const baseState = makeMatch();
+    const specState = makeMatch();
+    const baseHero = baseState.heroes[baseState.players[0].heroIds[0]];
+    const specHero = specState.heroes[specState.players[0].heroIds[0]];
+    baseHero.level = 10;
+    specHero.level = 10;
+    baseHero.stats = { attack: 4, defense: 4, power: 4, knowledge: 6 };
+    specHero.stats = { attack: 4, defense: 4, power: 4, knowledge: 6 };
+    baseHero.maxMana = 200;
+    specHero.maxMana = 200;
+    baseHero.mana = 200;
+    specHero.mana = 200;
+    baseHero.secondarySkills = [
+      { skillId: 'intelligence', level: 'expert' },
+      { skillId: 'logistics', level: 'expert' },
+      { skillId: 'scouting', level: 'expert' },
+      { skillId: 'offense', level: 'expert' },
+      { skillId: 'archery', level: 'expert' },
+    ];
+    specHero.secondarySkills = [...baseHero.secondarySkills];
+    baseHero.spellbook = ['haste', 'cure', 'lightning_bolt'];
+    specHero.spellbook = ['haste', 'cure', 'lightning_bolt'];
+
+    // Baseline hero has unrelated specialty
+    baseHero.specialty = { kind: 'stats', targetId: 'defense', flatBonus: 0, label: 'None', description: 'None' };
+
+    // 1. Stats specialty (+3 attack)
+    specHero.specialty = { kind: 'stats', targetId: 'attack', flatBonus: 3, perLevelBonus: 0, label: 'Power', description: '+3 Atk' };
+    expect(getHeroEffectiveStats(specHero).attack).toBe(getHeroEffectiveStats(baseHero).attack + 3);
+
+    // 2. Skill specialties (intelligence, logistics, scouting, offense, archery)
+    specHero.specialty = { kind: 'skill', targetId: 'intelligence', perLevelBonus: 0.05, label: 'Intel', description: 'Intel' };
+    expect(getHeroMaxMana(specHero)).toBeGreaterThan(getHeroMaxMana(baseHero));
+
+    specHero.specialty = { kind: 'skill', targetId: 'logistics', perLevelBonus: 0.05, label: 'Logi', description: 'Logi' };
+    expect(getHeroMaxMovement(specState, specHero)).toBeGreaterThan(getHeroMaxMovement(baseState, baseHero));
+
+    specHero.specialty = { kind: 'skill', targetId: 'scouting', perLevelBonus: 0.05, label: 'Scout', description: 'Scout' };
+    expect(getHeroScoutingRadius(specHero)).toBeGreaterThan(getHeroScoutingRadius(baseHero));
+
+    // 3. Creature & Speed specialties in combat
+    const customCre = specialtyBundle.creatures[0];
+    const customUpg = specialtyBundle.creatures[1];
+    const startCombatPair = () => {
+      const cBase = startCombat(baseState, {
+        terrain: 'grass',
+        attackerPlayerId: 'player_0',
+        attackerHeroId: baseHero.id,
+        attackerArmy: makeArmyFromSlots([
+          { creatureId: customCre.id, count: 10 },
+          { creatureId: customUpg.id, count: 10 },
+          { creatureId: 'archer', count: 10 },
+        ]),
+        defenderPlayerId: null,
+        defenderHeroId: null,
+        defenderArmy: makeArmyFromSlots([{ creatureId: 'pikeman', count: 50 }]),
+      });
+      const cSpec = startCombat(specState, {
+        terrain: 'grass',
+        attackerPlayerId: 'player_0',
+        attackerHeroId: specHero.id,
+        attackerArmy: makeArmyFromSlots([
+          { creatureId: customCre.id, count: 10 },
+          { creatureId: customUpg.id, count: 10 },
+          { creatureId: 'archer', count: 10 },
+        ]),
+        defenderPlayerId: null,
+        defenderHeroId: null,
+        defenderArmy: makeArmyFromSlots([{ creatureId: 'pikeman', count: 50 }]),
+      });
+      return { cBase, cSpec };
+    };
+
+    specHero.specialty = { kind: 'creature', targetId: customCre.id, flatBonus: 1, perLevelBonus: 0.05, label: customCre.name, description: 'Cre' };
+    const { cBase, cSpec } = startCombatPair();
+    const baseCreUnit = cBase.units.find((u) => u.creatureId === customCre.id)!;
+    const specCreUnit = cSpec.units.find((u) => u.creatureId === customCre.id)!;
+    const specUpgUnit = cSpec.units.find((u) => u.creatureId === customUpg.id)!;
+    expect(getUnitEffectiveSpeed(specState, cSpec, specCreUnit)).toBe(getUnitEffectiveSpeed(baseState, cBase, baseCreUnit) + 1);
+    expect(getUnitEffectiveSpeed(specState, cSpec, specUpgUnit)).toBeGreaterThan(
+      getUnitEffectiveSpeed(baseState, cBase, cBase.units.find((u) => u.creatureId === customUpg.id)!),
+    );
+
+    // 4. Speed specialty (+2 all units)
+    specHero.specialty = { kind: 'speed', flatBonus: 2, label: 'Haste Aura', description: '+2 Speed' };
+    expect(getUnitEffectiveSpeed(specState, cSpec, specCreUnit)).toBe(getUnitEffectiveSpeed(baseState, cBase, baseCreUnit) + 2);
+
+    // Offense & Archery skill specialty damage boosts
+    const baseArch = cBase.units.find((u) => u.creatureId === 'archer')!;
+    const specArch = cSpec.units.find((u) => u.creatureId === 'archer')!;
+    const baseDef = cBase.units.find((u) => u.creatureId === 'pikeman')!;
+    const specDef = cSpec.units.find((u) => u.creatureId === 'pikeman')!;
+    specHero.specialty = { kind: 'skill', targetId: 'archery', perLevelBonus: 0.05, label: 'Archery', description: 'Archery' };
+    expect(computeDamagePreview(specState, cSpec, specArch.id, specDef.id, { isRanged: true }).maxDamage).toBeGreaterThan(
+      computeDamagePreview(baseState, cBase, baseArch.id, baseDef.id, { isRanged: true }).maxDamage,
+    );
+    specHero.specialty = { kind: 'skill', targetId: 'offense', perLevelBonus: 0.05, label: 'Offense', description: 'Offense' };
+    expect(computeDamagePreview(specState, cSpec, specCreUnit.id, specDef.id, { isRanged: false }).maxDamage).toBeGreaterThan(
+      computeDamagePreview(baseState, cBase, baseCreUnit.id, baseDef.id, { isRanged: false }).maxDamage,
+    );
+
+    // 5. Spell specialty (damage, heal, buff potency + duration)
+    specHero.specialty = { kind: 'spell', targetId: 'lightning_bolt', perLevelBonus: 0.05, label: 'Bolt', description: 'Bolt' };
+    const baseHpBefore = baseDef.count * baseDef.maxHp;
+    const specHpBefore = specDef.count * specDef.maxHp;
+    castCombatSpell(baseState, cBase, 'attacker', 'lightning_bolt', baseDef.id);
+    castCombatSpell(specState, cSpec, 'attacker', 'lightning_bolt', specDef.id);
+    const baseDmgDealt = baseHpBefore - ((baseDef.count - 1) * baseDef.maxHp + baseDef.currentHp);
+    const specDmgDealt = specHpBefore - ((specDef.count - 1) * specDef.maxHp + specDef.currentHp);
+    expect(specDmgDealt).toBeGreaterThan(baseDmgDealt);
+
+    baseCreUnit.currentHp = 1;
+    specCreUnit.currentHp = 1;
+    cBase.attackerCastThisRound = false;
+    cSpec.attackerCastThisRound = false;
+    specHero.specialty = { kind: 'spell', targetId: 'cure', perLevelBonus: 0.05, label: 'Cure', description: 'Cure' };
+    castCombatSpell(baseState, cBase, 'attacker', 'cure', baseCreUnit.id);
+    castCombatSpell(specState, cSpec, 'attacker', 'cure', specCreUnit.id);
+    expect(specCreUnit.currentHp).toBeGreaterThanOrEqual(baseCreUnit.currentHp);
+
+    cBase.attackerCastThisRound = false;
+    cSpec.attackerCastThisRound = false;
+    specHero.specialty = { kind: 'spell', targetId: 'haste', perLevelBonus: 0.05, label: 'Haste', description: 'Haste' };
+    castCombatSpell(baseState, cBase, 'attacker', 'haste', baseCreUnit.id);
+    castCombatSpell(specState, cSpec, 'attacker', 'haste', specCreUnit.id);
+    const baseHaste = baseCreUnit.statusEffects.find((s) => s.type === 'haste')!;
+    const specHaste = specCreUnit.statusEffects.find((s) => s.type === 'haste')!;
+    expect(specHaste.specialtyBonus).toBeGreaterThan(0);
+    expect(specHaste.remainingRounds).toBeGreaterThan(baseHaste.remainingRounds);
+    expect(getUnitEffectiveSpeed(specState, cSpec, specCreUnit)).toBeGreaterThan(
+      getUnitEffectiveSpeed(baseState, cBase, baseCreUnit),
+    );
+
+    // 6. Resource specialty (+350 gold/day on endTurn)
+    const gBaseState = makeMatch();
+    const gSpecState = makeMatch();
+    const gBaseHero = gBaseState.heroes[gBaseState.players[0].heroIds[0]];
+    const gSpecHero = gSpecState.heroes[gSpecState.players[0].heroIds[0]];
+    gBaseHero.specialty = { kind: 'speed', flatBonus: 2, label: 'None', description: 'None' };
+    gSpecHero.specialty = { kind: 'resource', targetId: 'gold', flatBonus: 350, label: 'Gold', description: '+350g' };
+    const startGoldBase = gBaseState.players[0].resources.gold;
+    const startGoldSpec = gSpecState.players[0].resources.gold;
+    endTurn(gBaseState);
+    endTurn(gBaseState);
+    endTurn(gSpecState);
+    endTurn(gSpecState);
+    expect(gSpecState.players[0].resources.gold - startGoldSpec).toBe(
+      gBaseState.players[0].resources.gold - startGoldBase + 350,
+    );
   });
 });

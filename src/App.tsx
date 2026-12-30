@@ -390,7 +390,9 @@ export function App(): React.ReactElement {
   const [puzzleRevealFromVisited, setPuzzleRevealFromVisited] = useState<number | null>(null);
   const [puzzleDiscoveryMessage, setPuzzleDiscoveryMessage] = useState<string | null>(null);
   const [townPortalOpen, setTownPortalOpen] = useState(false);
+  const [townPortalSpellId, setTownPortalSpellId] = useState<SpellId>('town_portal');
   const [pendingDimensionDoor, setPendingDimensionDoor] = useState(false);
+  const [pendingDimensionDoorSpellId, setPendingDimensionDoorSpellId] = useState<SpellId>('dimension_door');
   const [selectedCombatSpellId, setSelectedCombatSpellId] = useState<SpellId | null>(null);
   const [combatToast, setCombatToast] = useState<string | null>(null);
   const [combatHoverPreview, setCombatHoverPreview] =
@@ -867,7 +869,7 @@ export function App(): React.ReactElement {
           : null;
       const dimensionDoorTiles =
         pendingDimensionDoor && hero && hero.alive && hero.ownerId === viewer?.id
-          ? getDimensionDoorValidTiles(state, hero.id)
+          ? getDimensionDoorValidTiles(state, hero.id, pendingDimensionDoorSpellId)
           : [];
 
       if (adventureControllerRef.current) {
@@ -898,6 +900,7 @@ export function App(): React.ReactElement {
     [
       currentLayer,
       pendingDimensionDoor,
+      pendingDimensionDoorSpellId,
       showAdventureGrid,
       guardZoneTiles,
       pathTriggersCombat,
@@ -1535,27 +1538,29 @@ export function App(): React.ReactElement {
     // Left click dismisses tooltip
     setInspectTooltip(null);
 
-    // If casting Dimension Door adventure spell, teleport to clicked tile!
+    // If casting Dimension Door (or mimicked custom spell), teleport to clicked tile!
     if (pendingDimensionDoor && state.activeHeroId) {
+      const ddSpellId = pendingDimensionDoorSpellId;
+      const ddName = SPELLS[ddSpellId]?.name ?? 'Dimension Door';
       setPendingDimensionDoor(false);
       if (isOnlineMode) {
         dispatchOnlineCommand({
           type: 'cast_adventure_spell',
           heroId: state.activeHeroId,
-          spellId: 'dimension_door',
+          spellId: ddSpellId,
           targetCoord: coord,
         });
         return;
       }
-      const res = castAdventureSpell(state, state.activeHeroId, 'dimension_door', {
+      const res = castAdventureSpell(state, state.activeHeroId, ddSpellId, {
         targetCoord: coord,
       });
       playSfxSafe(res.sfx ?? (res.ok ? 'portal' : 'error'));
       if (res.ok) {
         adventureControllerRef.current?.centerOnTile(coord.x, coord.y, false);
-        adventureControllerRef.current?.showFloatingText(coord, 'Dimension Door!', '#93c5fd');
+        adventureControllerRef.current?.showFloatingText(coord, `${ddName}!`, '#93c5fd');
       } else {
-        setActivePrompt({ kind: 'info', title: 'Dimension Door', message: res.message });
+        setActivePrompt({ kind: 'info', title: ddName, message: res.message });
       }
       bump();
       return;
@@ -2802,24 +2807,27 @@ export function App(): React.ReactElement {
       setSpellbookOpen(false);
       clearAdventureHover();
 
-      if (spellId === 'dimension_door') {
-        const validTiles = getDimensionDoorValidTiles(state, state.activeHeroId);
+      const behaviorId = spell.mimicSpellId ?? spellId;
+      if (behaviorId === 'dimension_door') {
+        const validTiles = getDimensionDoorValidTiles(state, state.activeHeroId, spellId);
         if (validTiles.length === 0) {
           playSfxSafe('error');
           setActivePrompt({
             kind: 'info',
-            title: 'Dimension Door',
-            message: 'No explored passable destination tiles within Dimension Door range.',
+            title: spell.name,
+            message: `No explored passable destination tiles within ${spell.name} range.`,
           });
           return;
         }
+        setPendingDimensionDoorSpellId(spellId);
         setPendingDimensionDoor(true);
         playSfxSafe('click');
         return;
       }
 
-      if (spellId === 'town_portal') {
+      if (behaviorId === 'town_portal') {
         const cp = viewerPlayer ?? state.players[state.currentPlayerIndex];
+        setTownPortalSpellId(spellId);
         if (cp && cp.townIds.length > 1) {
           setTownPortalOpen(true);
           playSfxSafe('click');
@@ -2830,12 +2838,12 @@ export function App(): React.ReactElement {
           dispatchOnlineCommand({
             type: 'cast_adventure_spell',
             heroId: state.activeHeroId,
-            spellId: 'town_portal',
+            spellId,
             targetTownId,
           });
           return;
         }
-        const res = castAdventureSpell(state, state.activeHeroId, 'town_portal', {
+        const res = castAdventureSpell(state, state.activeHeroId, spellId, {
           targetTownId,
         });
         playSfxSafe(res.sfx);
@@ -2847,7 +2855,7 @@ export function App(): React.ReactElement {
             adventureControllerRef.current?.centerOnTile(hero.coord.x, hero.coord.y, false);
           }
         } else {
-          setActivePrompt({ kind: 'info', title: 'Town Portal', message: res.message });
+          setActivePrompt({ kind: 'info', title: spell.name, message: res.message });
         }
         bump();
         return;
@@ -4309,12 +4317,12 @@ export function App(): React.ReactElement {
                   dispatchOnlineCommand({
                     type: 'cast_adventure_spell',
                     heroId: activeHero.id,
-                    spellId: 'town_portal',
+                    spellId: townPortalSpellId,
                     targetTownId: townId,
                   });
                   return;
                 }
-                const res = castAdventureSpell(game, activeHero.id, 'town_portal', {
+                const res = castAdventureSpell(game, activeHero.id, townPortalSpellId, {
                   targetTownId: townId,
                 });
                 playSfxSafe(res.sfx ?? 'portal');

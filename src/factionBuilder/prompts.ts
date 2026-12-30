@@ -50,9 +50,9 @@ EXACT JSON KEYS INSIDE "patch" (only include keys you are changing):
 - creatures: Array of 14 objects (or pairs for edited tiers), each MUST use numeric integer tier (1..7) and boolean upgraded:
   { tier: 1, upgraded: false, name, pluralName, description, attack, defense, minDamage, maxDamage, hp, speed, shots, weeklyGrowth, size: 1|2, cost: { gold }, abilities: string[] }
 - heroes: Array of objects (2..8):
-  { name, title, heroClass, heroClassLabel, biography, startingStats: { attack, defense, power, knowledge }, startingSpells: string[], startingArmy: [{ creatureId, count }], specialty: { kind, targetId?, label, description } }
-- spells: Array of objects (1..8) — MUST include "name" (NOT "title") and explicit boolean isDamageSpell / healAmount / statusEffect:
-  { name, school, tier: 1..5, targetType, description, isDamageSpell: boolean, healAmount: boolean, statusEffect?: string, scaling: { none: { manaCost, baseValue, powerMultiplier, description }, basic: {...}, advanced: {...}, expert: {...} } }
+  { name, title, heroClass, heroClassLabel, biography, startingStats: { attack, defense, power, knowledge }, startingSpells: string[], startingArmy: [{ creatureId, count }], startingWarMachines?: { ballista?: boolean, firstAidTent?: boolean, ammoCart?: boolean }, specialty: { kind: "creature"|"spell"|"skill"|"resource"|"speed"|"stats", targetId?: string, label, description, flatBonus?: number, perLevelBonus?: number } }
+- spells: Array of objects (1..8) — MUST include "name" (NOT "title") and explicit boolean isDamageSpell / healAmount / statusEffect, OR optional "mimicSpellId" (any of the 58 core spell IDs including teleport, clone, dispel, resurrection, fire_wall, force_field, dimension_door, town_portal, fly, etc.):
+  { name, mimicSpellId?: string, school, tier: 1..5, context?: "combat"|"adventure", targetType, description, isDamageSpell: boolean, healAmount: boolean, statusEffect?: string, scaling: { none: { manaCost, baseValue, powerMultiplier, description }, basic: {...}, advanced: {...}, expert: {...} } }
 - artifacts: Array of objects (1..6) — every effect MUST have numeric "value":
   { name, slotType, rarity, cost, description, effects: [{ kind: "primary_stat", stat: "attack"|"defense"|"power"|"knowledge", value: 2 }] }
 - buildings: Array of dwelling_1..dwelling_7_upg ({ id, name, category: "dwelling", description, dwellingTier: 1..7, upgradedDwelling: boolean }) and custom special buildings ({ id, name, category: "special", description, cost: { gold }, specialEffect }).

@@ -991,6 +991,8 @@ export interface SpellDefinition {
   chainBounces?: number;
   /** If true, damages the 6 adjacent ring hexes around targetHex (excludes centerHex). */
   ringAoe?: boolean;
+  /** Optional core spell ID whose exact engine mechanics this custom spell mimics. */
+  mimicSpellId?: CoreSpellId;
 }
 
 // -----------------------------------------------------------------------------
@@ -1176,6 +1178,8 @@ export interface ActiveStatusEffect {
   power: number;
   mastery: SkillMastery;
   sourceSpellId?: SpellId;
+  /** Optional bonus magnitude from a casting hero's spell specialty. */
+  specialtyBonus?: number;
 }
 
 export interface CombatUnit {

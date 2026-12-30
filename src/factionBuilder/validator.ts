@@ -17,6 +17,7 @@ import {
   type BuildingDefinition,
   type BuildingId,
   type CoreFactionId,
+  type CoreSpellId,
   type CreatureAbilityId,
   type CreatureDefinition,
   type CreatureId,
@@ -44,6 +45,7 @@ import {
   type TerrainType,
 } from '../core';
 import { CREATURE_LIST } from '../data/creatures';
+import { SPELLS } from '../data/spells';
 import { ensureCompleteFactionAssets } from './proceduralArt';
 import type {
   FactionBalanceRating,
@@ -99,6 +101,7 @@ export const VALID_STATUS_EFFECTS = new Set<StatusEffectType>([
 export const VALID_SPELL_TARGETS = new Set<SpellTargetType>([
   'single_enemy', 'single_ally', 'all_enemies', 'all_allies', 'all_units',
   'hex_area_1', 'hex_area_2', 'empty_hex', 'dead_ally', 'obstacle', 'self',
+  'map_tile', 'town',
 ]);
 
 export const VALID_ARTIFACT_SLOTS = new Set<ArtifactSlotType>([
@@ -437,18 +440,46 @@ export function validateAndNormalizeFactionBundle(
     seenSpellIds.add(spellId);
     if (rs.id) oldToNewSpellId.set(rs.id, spellId);
 
+    const rawMimic = typeof rs.mimicSpellId === 'string' ? rs.mimicSpellId : undefined;
+    const mimicSpellId: CoreSpellId | undefined =
+      rawMimic && !rawMimic.startsWith('custom_spell_') && SPELLS[rawMimic]
+        ? (rawMimic as CoreSpellId)
+        : undefined;
+    const mimicDef = mimicSpellId ? SPELLS[mimicSpellId] : undefined;
+
     const school: SpellSchool =
-      rs.school && (SPELL_SCHOOLS as readonly string[]).includes(rs.school) ? rs.school : 'water';
-    const tier = clampInt(rs.tier, 1, 5, 2) as SpellTier;
-    const context: SpellContext = rs.context === 'adventure' ? 'adventure' : 'combat';
-    const descText = cleanStr(rs.description ?? rsRec.effect, `Signature ${school} spell of ${rawName}.`, 220);
+      rs.school && (SPELL_SCHOOLS as readonly string[]).includes(rs.school)
+        ? rs.school
+        : mimicDef?.school ?? 'water';
+    const tier = (
+      rs.tier !== undefined ? clampInt(rs.tier, 1, 5, mimicDef?.tier ?? 2) : mimicDef?.tier ?? 2
+    ) as SpellTier;
+    const context: SpellContext =
+      rs.context === 'adventure' || rs.context === 'combat'
+        ? rs.context
+        : mimicDef?.context ?? 'combat';
+    const descText = cleanStr(
+      rs.description ?? rsRec.effect,
+      mimicDef?.description ?? `Signature ${school} spell of ${rawName}.`,
+      220,
+    );
 
-    let isDamageSpell = Boolean(rs.isDamageSpell);
-    let healAmount = Boolean(rs.healAmount);
-    let statusEffect =
-      rs.statusEffect && VALID_STATUS_EFFECTS.has(rs.statusEffect) ? rs.statusEffect : undefined;
+    let isDamageSpell =
+      rs.isDamageSpell !== undefined
+        ? Boolean(rs.isDamageSpell)
+        : Boolean(mimicDef?.isDamageSpell);
+    let healAmount =
+      rs.healAmount !== undefined
+        ? Boolean(rs.healAmount)
+        : Boolean(mimicDef?.healAmount);
+    let statusEffect: StatusEffectType | undefined =
+      rs.statusEffect && VALID_STATUS_EFFECTS.has(rs.statusEffect)
+        ? rs.statusEffect
+        : rs.statusEffect === undefined
+          ? mimicDef?.statusEffect
+          : undefined;
 
-    if (!isDamageSpell && !healAmount && !statusEffect) {
+    if (!mimicDef && !isDamageSpell && !healAmount && !statusEffect) {
       const hint = `${sName} ${descText}`.toLowerCase();
       if (/\b(?:heal|heals|healing|cure|cures|restore|restores|mend|mends|revive|snack|soothe|growth)\b/.test(hint)) {
         healAmount = true;
@@ -485,28 +516,43 @@ export function validateAndNormalizeFactionBundle(
     const targetType: SpellTargetType =
       rs.targetType && VALID_SPELL_TARGETS.has(rs.targetType)
         ? rs.targetType
-        : healAmount
-          ? hintMass ? 'all_allies' : 'single_ally'
-          : isHarmful
-            ? hintMass ? 'all_enemies' : 'single_enemy'
-            : hintMass ? 'all_allies' : 'single_ally';
+        : mimicDef
+          ? mimicDef.targetType
+          : healAmount
+            ? hintMass ? 'all_allies' : 'single_ally'
+            : isHarmful
+              ? hintMass ? 'all_enemies' : 'single_enemy'
+              : hintMass ? 'all_allies' : 'single_ally';
 
-    const baseMana = clampInt(rs.scaling?.none?.manaCost, 3, 40, 4 + tier * 3);
+    const baseMana = clampInt(
+      rs.scaling?.none?.manaCost,
+      1,
+      50,
+      mimicDef?.scaling.none.manaCost ?? 4 + tier * 3,
+    );
     const defaultVal = isDamageSpell ? 15 + tier * 20 : healAmount ? 15 + tier * 15 : 2 + Math.floor(tier / 2);
     const defaultMult = isDamageSpell ? 10 + tier * 5 : healAmount ? 15 : 0;
 
     const normScaling = (m: SkillMastery) => {
       const sc = rs.scaling?.[m];
-      const manaFallback = m === 'none' ? baseMana : Math.max(2, baseMana - 2);
+      const msc = mimicDef?.scaling[m];
+      const manaFallback = msc?.manaCost ?? (m === 'none' ? baseMana : Math.max(2, baseMana - 2));
       const valMult = m === 'none' ? 1 : m === 'basic' ? 1.15 : m === 'advanced' ? 1.45 : 1.75;
+      const durRaw = sc?.durationRounds ?? msc?.durationRounds;
+      const aoeRaw = sc?.aoeRadius ?? msc?.aoeRadius;
       return {
         manaCost: clampInt(sc?.manaCost, 1, 50, manaFallback),
-        baseValue: clampNum(sc?.baseValue, 0, 500, Math.round(defaultVal * valMult)),
-        powerMultiplier: clampNum(sc?.powerMultiplier, 0, 120, defaultMult),
-        durationRounds: sc?.durationRounds !== undefined ? clampInt(sc.durationRounds, 1, 20, 3) : undefined,
-        aoeRadius: sc?.aoeRadius !== undefined ? clampInt(sc.aoeRadius, 0, 3, 1) : undefined,
-        massTarget: Boolean(sc?.massTarget) || targetType === 'all_enemies' || targetType === 'all_allies',
-        description: cleanStr(sc?.description, `${sName} (${m} mastery).`, 180),
+        baseValue: clampNum(sc?.baseValue, 0, 500, msc?.baseValue ?? Math.round(defaultVal * valMult)),
+        powerMultiplier: clampNum(sc?.powerMultiplier, 0, 120, msc?.powerMultiplier ?? defaultMult),
+        durationRounds: durRaw !== undefined ? clampInt(durRaw, 1, 20, 3) : undefined,
+        aoeRadius: aoeRaw !== undefined ? clampInt(aoeRaw, 0, 30, 1) : undefined,
+        massTarget:
+          sc?.massTarget !== undefined
+            ? Boolean(sc.massTarget)
+            : msc?.massTarget !== undefined
+              ? Boolean(msc.massTarget)
+              : targetType === 'all_enemies' || targetType === 'all_allies',
+        description: cleanStr(sc?.description, msc?.description ?? `${sName} (${m} mastery).`, 180),
       };
     };
 
@@ -525,17 +571,23 @@ export function validateAndNormalizeFactionBundle(
         expert: normScaling('expert'),
       },
       isDamageSpell,
-      isMindSpell: Boolean(rs.isMindSpell),
-      affectsUndead: rs.affectsUndead !== false,
-      onlyUndead: Boolean(rs.onlyUndead),
+      isMindSpell: rs.isMindSpell !== undefined ? Boolean(rs.isMindSpell) : Boolean(mimicDef?.isMindSpell),
+      affectsUndead:
+        rs.affectsUndead !== undefined
+          ? rs.affectsUndead !== false
+          : mimicDef?.affectsUndead !== false,
+      onlyUndead: rs.onlyUndead !== undefined ? Boolean(rs.onlyUndead) : Boolean(mimicDef?.onlyUndead),
       statusEffect,
-      vfxColorHex: cleanHex(rs.vfxColorHex, meta.accentHex),
+      vfxColorHex: cleanHex(rs.vfxColorHex, mimicDef?.vfxColorHex ?? meta.accentHex),
       factionAffinity: factionId,
       healAmount,
-      resurrectLiving: Boolean(rs.resurrectLiving),
-      resurrectUndead: Boolean(rs.resurrectUndead),
-      chainBounces: rs.chainBounces ? clampInt(rs.chainBounces, 2, 6, 4) : undefined,
-      ringAoe: Boolean(rs.ringAoe),
+      resurrectLiving:
+        rs.resurrectLiving !== undefined ? Boolean(rs.resurrectLiving) : Boolean(mimicDef?.resurrectLiving),
+      resurrectUndead:
+        rs.resurrectUndead !== undefined ? Boolean(rs.resurrectUndead) : Boolean(mimicDef?.resurrectUndead),
+      chainBounces: rs.chainBounces ? clampInt(rs.chainBounces, 2, 6, 4) : mimicDef?.chainBounces,
+      ringAoe: rs.ringAoe !== undefined ? Boolean(rs.ringAoe) : Boolean(mimicDef?.ringAoe),
+      mimicSpellId,
     });
   }
 
@@ -608,6 +660,53 @@ export function validateAndNormalizeFactionBundle(
         ]
       : [meta.accentHex, meta.secondaryHex, '#111827'];
 
+    const startingWarMachines =
+      rh.startingWarMachines && typeof rh.startingWarMachines === 'object'
+        ? {
+            ...(rh.startingWarMachines.ballista ? { ballista: true } : {}),
+            ...(rh.startingWarMachines.firstAidTent ? { firstAidTent: true } : {}),
+            ...(rh.startingWarMachines.ammoCart ? { ammoCart: true } : {}),
+          }
+        : undefined;
+
+    const specKind: HeroTemplate['specialty']['kind'] =
+      rh.specialty?.kind === 'creature' ||
+      rh.specialty?.kind === 'spell' ||
+      rh.specialty?.kind === 'skill' ||
+      rh.specialty?.kind === 'resource' ||
+      rh.specialty?.kind === 'speed' ||
+      rh.specialty?.kind === 'stats'
+        ? rh.specialty.kind
+        : 'creature';
+    const rawTid = typeof rh.specialty?.targetId === 'string' ? rh.specialty.targetId : undefined;
+    const specTargetId =
+      specKind === 'creature'
+        ? rawTid
+          ? oldToNewCreatureId.get(rawTid) ??
+            (creatures.some((c) => c.id === rawTid) ? rawTid : creatures[0].id)
+          : creatures[0].id
+        : specKind === 'spell'
+          ? rawTid && oldToNewSpellId.has(rawTid)
+            ? oldToNewSpellId.get(rawTid)!
+            : rawTid && !rawTid.startsWith('custom_spell_') && SPELLS[rawTid]
+              ? rawTid
+              : rawTid && spells.some((s) => s.id === rawTid)
+                ? rawTid
+                : spells[0]?.id ?? 'magic_arrow'
+          : specKind === 'skill'
+            ? rawTid && VALID_SECONDARY_SKILLS.has(rawTid as SecondarySkillId)
+              ? rawTid
+              : 'archery'
+            : specKind === 'resource'
+              ? rawTid && (RESOURCE_TYPES as readonly string[]).includes(rawTid)
+                ? rawTid
+                : 'gold'
+              : specKind === 'stats'
+                ? rawTid && ['attack', 'defense', 'power', 'knowledge', 'all', 'ballista'].includes(rawTid)
+                  ? rawTid
+                  : undefined
+                : undefined;
+
     heroes.push({
       id: heroId,
       name: hName,
@@ -625,16 +724,12 @@ export function validateAndNormalizeFactionBundle(
       startingSkills,
       startingSpells,
       startingArmy: mappedArmy,
+      ...(startingWarMachines && Object.keys(startingWarMachines).length > 0
+        ? { startingWarMachines }
+        : {}),
       specialty: {
-        kind: ['creature', 'spell', 'skill', 'resource', 'speed', 'stats'].includes(rh.specialty?.kind ?? '')
-          ? rh.specialty!.kind
-          : 'creature',
-        targetId:
-          rh.specialty?.kind === 'creature' && rh.specialty.targetId
-            ? oldToNewCreatureId.get(rh.specialty.targetId) ?? creatures[0].id
-            : rh.specialty?.kind === 'spell' && rh.specialty.targetId
-              ? oldToNewSpellId.get(rh.specialty.targetId) ?? spells[0]?.id ?? rh.specialty.targetId
-              : rh.specialty?.targetId,
+        kind: specKind,
+        targetId: specTargetId,
         label: cleanStr(rh.specialty?.label, creatures[0].name, 36),
         description: cleanStr(rh.specialty?.description, `Bolsters ${rawName} armies with experience.`, 160),
         flatBonus: rh.specialty?.flatBonus !== undefined ? clampNum(rh.specialty.flatBonus, 0, 1000, 1) : undefined,

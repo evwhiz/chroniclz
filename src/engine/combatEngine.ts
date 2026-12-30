@@ -309,7 +309,7 @@ export function getUnitEffectiveSpeed(
       hero.specialty.kind === 'creature' &&
       (hero.specialty.targetId === def.id || hero.specialty.targetId === def.baseCreatureId)
     ) {
-      speed += 1;
+      speed += hero.specialty.flatBonus ?? 1;
     }
     if (hero.specialty.kind === 'speed') {
       speed += hero.specialty.flatBonus ?? 2;
@@ -326,9 +326,15 @@ export function getUnitEffectiveSpeed(
     }
   }
   const haste = getStatus(unit, 'haste');
-  if (haste) speed += haste.mastery === 'advanced' || haste.mastery === 'expert' ? 5 : 3;
+  if (haste) {
+    speed +=
+      (haste.mastery === 'advanced' || haste.mastery === 'expert' ? 5 : 3) +
+      (haste.specialtyBonus ?? 0);
+  }
   const prayer = getStatus(unit, 'prayer');
-  if (prayer) speed += prayer.mastery === 'expert' ? 4 : 2;
+  if (prayer) {
+    speed += (prayer.mastery === 'expert' ? 4 : 2) + (prayer.specialtyBonus ?? 0);
+  }
   const slow = getStatus(unit, 'slow');
   if (slow) {
     const factor = slow.mastery === 'advanced' || slow.mastery === 'expert' ? 0.5 : 0.75;
@@ -364,21 +370,31 @@ function getUnitEffectiveAttack(
       hero.specialty.kind === 'creature' &&
       (hero.specialty.targetId === def.id || hero.specialty.targetId === def.baseCreatureId)
     ) {
-      atk += Math.max(1, Math.floor(def.attack * 0.05 * hero.level));
+      atk += Math.max(1, Math.floor(def.attack * (hero.specialty.perLevelBonus ?? 0.05) * hero.level));
     }
   }
   const bloodlust = getStatus(unit, 'bloodlust');
   if (bloodlust && !isRanged) {
-    atk += bloodlust.mastery === 'advanced' || bloodlust.mastery === 'expert' ? 6 : 3;
+    atk +=
+      (bloodlust.mastery === 'advanced' || bloodlust.mastery === 'expert' ? 6 : 3) +
+      (bloodlust.specialtyBonus ?? 0);
   }
   const precision = getStatus(unit, 'precision');
   if (precision && isRanged) {
-    atk += precision.mastery === 'advanced' || precision.mastery === 'expert' ? 6 : 3;
+    atk +=
+      (precision.mastery === 'advanced' || precision.mastery === 'expert' ? 6 : 3) +
+      (precision.specialtyBonus ?? 0);
   }
   const prayer = getStatus(unit, 'prayer');
-  if (prayer) atk += prayer.mastery === 'expert' ? 4 : 2;
+  if (prayer) {
+    atk += (prayer.mastery === 'expert' ? 4 : 2) + (prayer.specialtyBonus ?? 0);
+  }
   const weakness = getStatus(unit, 'weakness');
-  if (weakness) atk -= weakness.mastery === 'advanced' || weakness.mastery === 'expert' ? 6 : 3;
+  if (weakness) {
+    atk -=
+      (weakness.mastery === 'advanced' || weakness.mastery === 'expert' ? 6 : 3) +
+      (weakness.specialtyBonus ?? 0);
+  }
   const disease = getStatus(unit, 'disease');
   if (disease) atk -= 2;
   const frenzy = getStatus(unit, 'frenzy');
@@ -407,15 +423,19 @@ function getUnitEffectiveDefense(
       hero.specialty.kind === 'creature' &&
       (hero.specialty.targetId === def.id || hero.specialty.targetId === def.baseCreatureId)
     ) {
-      defense += Math.max(1, Math.floor(def.defense * 0.05 * hero.level));
+      defense += Math.max(1, Math.floor(def.defense * (hero.specialty.perLevelBonus ?? 0.05) * hero.level));
     }
   }
   const stoneSkin = getStatus(unit, 'stone_skin');
   if (stoneSkin) {
-    defense += stoneSkin.mastery === 'advanced' || stoneSkin.mastery === 'expert' ? 6 : 3;
+    defense +=
+      (stoneSkin.mastery === 'advanced' || stoneSkin.mastery === 'expert' ? 6 : 3) +
+      (stoneSkin.specialtyBonus ?? 0);
   }
   const prayer = getStatus(unit, 'prayer');
-  if (prayer) defense += prayer.mastery === 'expert' ? 4 : 2;
+  if (prayer) {
+    defense += (prayer.mastery === 'expert' ? 4 : 2) + (prayer.specialtyBonus ?? 0);
+  }
   const disease = getStatus(unit, 'disease');
   if (disease) defense -= 2;
   const ray = getStatus(unit, 'disrupting_ray');
@@ -1049,10 +1069,13 @@ function executeRoundStartPassives(state: GameState, combat: CombatState): void 
           artLvl === 'expert' ? 1.0 : artLvl === 'advanced' ? 0.75 : artLvl === 'basic' ? 0.5 : 0;
         const artSpecMult =
           hero.specialty.kind === 'skill' && hero.specialty.targetId === 'artillery'
-            ? 1 + 0.05 * hero.level
+            ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
             : 1;
         const torosarBonus =
-          hero.specialty.kind === 'stats' ? hero.specialty.flatBonus ?? 1 : 0;
+          hero.specialty.kind === 'stats' &&
+          (!hero.specialty.targetId || hero.specialty.targetId === 'ballista')
+            ? hero.specialty.flatBonus ?? 1
+            : 0;
         for (let s = 0; s < shots && target.count > 0; s++) {
           const baseDmg = nextInt(state, 2, 3) * (stats.attack + grailAtk + torosarBonus + 1);
           const doubleRoll = doubleChance > 0 && nextRandom(state) < doubleChance ? 2.0 : 1.0;
@@ -1078,7 +1101,7 @@ function executeRoundStartPassives(state: GameState, combat: CombatState): void 
           faLvl === 'expert' ? 100 : faLvl === 'advanced' ? 75 : faLvl === 'basic' ? 50 : 25;
         const faSpecMult =
           hero.specialty.kind === 'skill' && hero.specialty.targetId === 'first_aid'
-            ? 1 + 0.05 * hero.level
+            ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
             : 1;
         const healMax = Math.round(healBase * faSpecMult);
         const heal = nextInt(state, Math.floor(healMax * 0.5), healMax);
@@ -1482,8 +1505,14 @@ export function computeDamagePreview(
   const bless = getStatus(attacker, 'bless');
   if (bless) {
     const bonus = bless.mastery === 'advanced' || bless.mastery === 'expert' ? 1 : 0;
+    const specExtra = bless.specialtyBonus ?? 0;
     baseMin = attDef.maxDamage + bonus;
     baseMax = attDef.maxDamage + bonus;
+    if (specExtra > 0) {
+      // Adela Bless specialty boosts blessed unit output per hero level
+      baseMin += Math.round(specExtra * 0.5);
+      baseMax += Math.round(specExtra * 0.5);
+    }
   }
   const curse = getStatus(attacker, 'curse');
   if (curse) {
@@ -1503,7 +1532,7 @@ export function computeDamagePreview(
     (defDef.tier === 7 ||
       ((slayer.mastery === 'advanced' || slayer.mastery === 'expert') && defDef.tier >= 6))
   ) {
-    effAtk += 8;
+    effAtk += 8 + (slayer.specialtyBonus ?? 0);
   }
 
   const diff = effAtk - effDef;
@@ -1514,19 +1543,26 @@ export function computeDamagePreview(
 
   // Offensive bonuses (Offense / Archery / Specialty / Jousting)
   let bonusMod = 1.0;
+  if (bless?.specialtyBonus) {
+    bonusMod += bless.specialtyBonus * 0.03;
+  }
   if (isRanged) {
     const archVal = getHeroSkillValue(attHero, 'archery');
     const archFrac = archVal > 2 ? archVal / 100 : archVal;
     const archSpecMult =
       attHero?.specialty.kind === 'skill' && attHero.specialty.targetId === 'archery'
-        ? 1 + 0.05 * attHero.level
+        ? 1 + (attHero.specialty.perLevelBonus ?? 0.05) * attHero.level
         : 1;
     const artArch = sumArtifactEffect(attHero, 'archer_damage_pct');
     bonusMod += archFrac * archSpecMult + (artArch > 2 ? artArch / 100 : artArch);
   } else {
     const offVal = getHeroSkillValue(attHero, 'offense');
     const offFrac = offVal > 2 ? offVal / 100 : offVal;
-    bonusMod += offFrac;
+    const offSpecMult =
+      attHero?.specialty.kind === 'skill' && attHero.specialty.targetId === 'offense'
+        ? 1 + (attHero.specialty.perLevelBonus ?? 0.05) * attHero.level
+        : 1;
+    bonusMod += offFrac * offSpecMult;
 
     // Cavalier / Champion Jousting (+5% per hex traveled)
     const traveled = options?.hexesTraveled ?? 0;
@@ -1555,7 +1591,7 @@ export function computeDamagePreview(
   const armorFrac = armorVal > 2 ? armorVal / 100 : armorVal;
   const armorSpecMult =
     defHero?.specialty.kind === 'skill' && defHero.specialty.targetId === 'armorer'
-      ? 1 + 0.05 * defHero.level
+      ? 1 + (defHero.specialty.perLevelBonus ?? 0.05) * defHero.level
       : 1;
   defReduction *= Math.max(0.25, 1 - armorFrac * armorSpecMult);
 
@@ -1936,7 +1972,7 @@ function isUnitImmuneToSpell(
   const def = CREATURES[unit.creatureId];
   if (hasCreatureAbility(def, 'magic_immunity')) return true;
   const antiMagic = getStatus(unit, 'anti_magic');
-  if (antiMagic && spell.id !== 'dispel') {
+  if (antiMagic && (spell.mimicSpellId ?? spell.id) !== 'dispel') {
     const maxImmuneTier =
       antiMagic.mastery === 'expert' ? 5 : antiMagic.mastery === 'advanced' ? 4 : 3;
     if (spell.tier <= maxImmuneTier) return true;
@@ -2032,18 +2068,19 @@ export function getValidCombatSpellTargets(
     scale.aoeRadius ??
     (spell.targetType === 'hex_area_2' ? 2 : spell.targetType === 'hex_area_1' ? 1 : 0);
 
+  const behaviorId: SpellId = spell.mimicSpellId ?? spellId;
   const isGlobalSpell =
     Boolean(scale.massTarget) ||
     spell.targetType === 'all_enemies' ||
     spell.targetType === 'all_allies' ||
     spell.targetType === 'all_units' ||
     spell.targetType === 'self' ||
-    spellId === 'earthquake' ||
-    spellId === 'armageddon' ||
-    spellId === 'destroy_undead' ||
-    spellId === 'death_ripple' ||
-    spellId === 'land_mine' ||
-    spellId === 'quicksand';
+    behaviorId === 'earthquake' ||
+    behaviorId === 'armageddon' ||
+    behaviorId === 'destroy_undead' ||
+    behaviorId === 'death_ripple' ||
+    behaviorId === 'land_mine' ||
+    behaviorId === 'quicksand';
 
   const validUnitIds: string[] = [];
   const validHexes: HexCoord[] = [];
@@ -2057,13 +2094,13 @@ export function getValidCombatSpellTargets(
   };
 
   if (
-    spellId === 'resurrection' ||
-    spellId === 'animate_dead' ||
+    behaviorId === 'resurrection' ||
+    behaviorId === 'animate_dead' ||
     spell.resurrectLiving ||
     spell.resurrectUndead ||
     spell.targetType === 'dead_ally'
   ) {
-    const isUndeadSpell = spellId === 'animate_dead' || Boolean(spell.resurrectUndead);
+    const isUndeadSpell = behaviorId === 'animate_dead' || Boolean(spell.resurrectUndead);
     for (const u of combat.units) {
       if (u.side !== side || u.isClone || u.isSummoned) continue;
       if (u.count >= u.initialCount && u.currentHp >= u.maxHp) continue;
@@ -2077,7 +2114,7 @@ export function getValidCombatSpellTargets(
     return { isAutoCast: false, validUnitIds, validHexes, aoeRadius };
   }
 
-  if (spellId === 'earthquake') {
+  if (behaviorId === 'earthquake') {
     if (combat.siege) {
       for (const w of Object.values(combat.siege.walls)) {
         if (w.state !== 'destroyed') pushHex(w.hex);
@@ -2086,11 +2123,11 @@ export function getValidCombatSpellTargets(
     return { isAutoCast: true, validUnitIds: [], validHexes, aoeRadius: 0 };
   }
 
-  if (spellId === 'land_mine' || spellId === 'quicksand') {
+  if (behaviorId === 'land_mine' || behaviorId === 'quicksand') {
     return { isAutoCast: true, validUnitIds: [], validHexes: [], aoeRadius: 0 };
   }
 
-  if (spell.targetType === 'obstacle' || spellId === 'remove_obstacle') {
+  if (spell.targetType === 'obstacle' || behaviorId === 'remove_obstacle') {
     for (const obs of combat.obstacles) {
       for (const h of obs.hexes) pushHex(h);
     }
@@ -2111,7 +2148,7 @@ export function getValidCombatSpellTargets(
     return { isAutoCast: false, validUnitIds, validHexes, aoeRadius: Math.max(1, aoeRadius) };
   }
 
-  if (spell.targetType === 'empty_hex' || spellId === 'fire_wall' || spellId === 'force_field') {
+  if (spell.targetType === 'empty_hex' || behaviorId === 'fire_wall' || behaviorId === 'force_field') {
     const occupied = new Set<string>();
     for (const u of combat.units) {
       if (u.count <= 0) continue;
@@ -2130,13 +2167,13 @@ export function getValidCombatSpellTargets(
   for (const u of combat.units) {
     if (u.count <= 0) continue;
     if (isUnitImmuneToSpell(u, spell)) continue;
-    if (spellId === 'destroy_undead' && !hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+    if (behaviorId === 'destroy_undead' && !hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
       continue;
     }
-    if (spellId === 'death_ripple' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+    if (behaviorId === 'death_ripple' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
       continue;
     }
-    if (spellId === 'cure' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
+    if (behaviorId === 'cure' && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
       continue;
     }
 
@@ -2147,11 +2184,11 @@ export function getValidCombatSpellTargets(
     const wantsAlly =
       spell.targetType === 'single_ally' ||
       spell.targetType === 'all_allies' ||
-      spellId === 'cure' ||
-      spellId === 'clone' ||
+      behaviorId === 'cure' ||
+      behaviorId === 'clone' ||
       (spell.statusEffect !== undefined && isPositiveStatus(spell.statusEffect) && spell.targetType !== 'all_units');
 
-    if (spell.targetType === 'all_units' || spellId === 'armageddon' || spellId === 'destroy_undead' || spellId === 'death_ripple' || (spellId === 'dispel' && (scale.massTarget || mastery === 'advanced'))) {
+    if (spell.targetType === 'all_units' || behaviorId === 'armageddon' || behaviorId === 'destroy_undead' || behaviorId === 'death_ripple' || (behaviorId === 'dispel' && (scale.massTarget || mastery === 'advanced'))) {
       validUnitIds.push(u.id);
     } else if (wantsAlly && !wantsEnemy) {
       if (u.side === side) validUnitIds.push(u.id);
@@ -2218,7 +2255,12 @@ export function castCombatSpell(
   }
 
   const targetInfo = getValidCombatSpellTargets(state, combat, side, spellId);
-  const isResurrectLike = spellId === 'resurrection' || spellId === 'animate_dead';
+  const behaviorId: SpellId = spell.mimicSpellId ?? spellId;
+  const isResurrectLike =
+    behaviorId === 'resurrection' ||
+    behaviorId === 'animate_dead' ||
+    Boolean(spell.resurrectLiving) ||
+    Boolean(spell.resurrectUndead);
 
   const targetUnit = targetUnitId
     ? combat.units.find((u) => u.id === targetUnitId)
@@ -2234,7 +2276,7 @@ export function castCombatSpell(
 
   // Validate target BEFORE spending mana or consuming the round's cast!
   if (targetInfo.isAutoCast) {
-    if (spellId === 'earthquake') {
+    if (behaviorId === 'earthquake') {
       if (!combat.siege || targetInfo.validHexes.length === 0) {
         return {
           ok: false,
@@ -2243,7 +2285,7 @@ export function castCombatSpell(
           sfx: 'error',
         };
       }
-    } else if (spellId !== 'land_mine' && spellId !== 'quicksand' && targetInfo.validUnitIds.length === 0) {
+    } else if (behaviorId !== 'land_mine' && behaviorId !== 'quicksand' && targetInfo.validUnitIds.length === 0) {
       return {
         ok: false,
         message: `No valid targets on the battlefield for ${spell.name}.`,
@@ -2256,7 +2298,7 @@ export function castCombatSpell(
       if (!targetInfo.validUnitIds.includes(targetUnit.id)) {
         return {
           ok: false,
-          message: `${spell.name} requires a fallen ${spellId === 'animate_dead' ? 'undead' : 'living'} allied stack.`,
+          message: `${spell.name} requires a fallen ${behaviorId === 'animate_dead' || spell.resurrectUndead ? 'undead' : 'living'} allied stack.`,
           ended: false,
           sfx: 'error',
         };
@@ -2264,12 +2306,12 @@ export function castCombatSpell(
     } else if (targetInfo.validUnitIds.length === 0) {
       return {
         ok: false,
-        message: `No fallen ${spellId === 'animate_dead' ? 'undead' : 'living'} allies to restore with ${spell.name}.`,
+        message: `No fallen ${behaviorId === 'animate_dead' || spell.resurrectUndead ? 'undead' : 'living'} allies to restore with ${spell.name}.`,
         ended: false,
         sfx: 'error',
       };
     }
-  } else if (spell.targetType === 'obstacle' || spellId === 'remove_obstacle') {
+  } else if (spell.targetType === 'obstacle' || behaviorId === 'remove_obstacle') {
     if (combat.obstacles.length === 0) {
       return {
         ok: false,
@@ -2278,7 +2320,7 @@ export function castCombatSpell(
         sfx: 'error',
       };
     }
-  } else if (spellId === 'teleport') {
+  } else if (behaviorId === 'teleport') {
     if (!targetUnit || targetUnit.side !== side || targetUnit.count <= 0) {
       return { ok: false, message: 'Select an allied unit to teleport.', ended: false, sfx: 'error' };
     }
@@ -2289,7 +2331,7 @@ export function castCombatSpell(
     if (!canUnitStandAt(combat, targetUnit, targetHex, blocked)) {
       return { ok: false, message: 'Destination hex is blocked for Teleport.', ended: false, sfx: 'error' };
     }
-  } else if (spell.targetType === 'empty_hex' || spellId === 'fire_wall' || spellId === 'force_field') {
+  } else if (spell.targetType === 'empty_hex' || behaviorId === 'fire_wall' || behaviorId === 'force_field') {
     if (!targetHex || !isValidHex(targetHex)) {
       return { ok: false, message: `Select a valid empty hex for ${spell.name}.`, ended: false, sfx: 'error' };
     }
@@ -2311,7 +2353,7 @@ export function castCombatSpell(
       };
     }
   } else if (spell.targetType === 'single_ally') {
-    const canTargetAnySide = spellId === 'dispel' && mastery === 'advanced';
+    const canTargetAnySide = behaviorId === 'dispel' && mastery === 'advanced';
     if (!targetUnit || targetUnit.count <= 0 || (!canTargetAnySide && targetUnit.side !== side)) {
       return {
         ok: false,
@@ -2322,7 +2364,7 @@ export function castCombatSpell(
         sfx: 'error',
       };
     }
-    if (isUnitImmuneToSpell(targetUnit, spell) || (spellId === 'cure' && hasCreatureAbility(CREATURES[targetUnit.creatureId], 'undead'))) {
+    if (isUnitImmuneToSpell(targetUnit, spell) || (behaviorId === 'cure' && hasCreatureAbility(CREATURES[targetUnit.creatureId], 'undead'))) {
       return {
         ok: false,
         message: `${CREATURES[targetUnit.creatureId].pluralName} cannot be affected by ${spell.name}!`,
@@ -2330,7 +2372,7 @@ export function castCombatSpell(
         sfx: 'error',
       };
     }
-    if (spellId === 'clone') {
+    if (behaviorId === 'clone') {
       const targetDef = CREATURES[targetUnit.creatureId];
       if (targetDef && targetDef.tier > scale.baseValue) {
         return {
@@ -2376,15 +2418,21 @@ export function castCombatSpell(
   const sorcBase = sorcVal > 2 ? sorcVal / 100 : sorcVal;
   const sorcSpecMult =
     hero.specialty.kind === 'skill' && hero.specialty.targetId === 'sorcery'
-      ? 1 + 0.05 * hero.level
+      ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
       : 1;
   const sorcFrac = sorcBase * sorcSpecMult;
   const artSp = sumArtifactEffect(hero, 'spell_power_pct');
   const artSpFrac = artSp > 2 ? artSp / 100 : artSp;
-  const specBonus =
-    hero.specialty.kind === 'spell' && hero.specialty.targetId === spellId
-      ? 0.05 * hero.level
-      : 0;
+  const isSpellSpecialty =
+    hero.specialty.kind === 'spell' &&
+    (hero.specialty.targetId === spellId ||
+      (Boolean(spell.mimicSpellId) && hero.specialty.targetId === spell.mimicSpellId));
+  const specPerLvl = hero.specialty.perLevelBonus ?? 0.05;
+  const specBonus = isSpellSpecialty ? specPerLvl * hero.level : 0;
+  const statusSpecBonus = isSpellSpecialty
+    ? Math.max(1, Math.ceil(hero.level * specPerLvl * 4))
+    : 0;
+  const specDurationBonus = isSpellSpecialty ? Math.max(1, Math.floor(hero.level / 3)) : 0;
   const damageMultiplier = 1 + sorcFrac + artSpFrac + specBonus;
 
   const centerHex = targetHex ?? targetUnit?.hex ?? { col: 7, row: 5 };
@@ -2395,7 +2443,12 @@ export function castCombatSpell(
   const dealMagicDamage = (u: CombatUnit, baseDmg: number): number => {
     if (u.count <= 0 || isUnitImmuneToSpell(u, spell)) return 0;
     const uHero = getSideHero(state, combat, u.side);
-    const resSkill = getHeroSkillValue(uHero, 'resistance');
+    const resBase = getHeroSkillValue(uHero, 'resistance');
+    const resSpecMult =
+      uHero?.specialty.kind === 'skill' && uHero.specialty.targetId === 'resistance'
+        ? 1 + (uHero.specialty.perLevelBonus ?? 0.05) * uHero.level
+        : 1;
+    const resSkill = resBase * resSpecMult;
     const resArt = sumArtifactEffect(uHero, 'magic_resistance_pct');
     const totalRes = (resSkill > 1 ? resSkill / 100 : resSkill) + (resArt > 1 ? resArt / 100 : resArt);
     if (totalRes > 0 && nextRandom(state) < totalRes) {
@@ -2413,13 +2466,8 @@ export function castCombatSpell(
   };
 
   // --- Special Utility & Summoning Spells ---
-  if (
-    spellId === 'resurrection' ||
-    spellId === 'animate_dead' ||
-    spell.resurrectLiving ||
-    spell.resurrectUndead
-  ) {
-    const isUndeadSpell = spellId === 'animate_dead' || Boolean(spell.resurrectUndead);
+  if (isResurrectLike) {
+    const isUndeadSpell = behaviorId === 'animate_dead' || Boolean(spell.resurrectUndead);
     const candidate =
       targetUnit && targetUnit.side === side
         ? targetUnit
@@ -2432,7 +2480,7 @@ export function castCombatSpell(
     if (candidate) {
       const cDef = CREATURES[candidate.creatureId];
       if (hasCreatureAbility(cDef, 'undead') === isUndeadSpell) {
-        const healHp = Math.round(rawValue);
+        const healHp = Math.round(rawValue * (1 + specBonus));
         const maxTotal = candidate.initialCount * candidate.maxHp;
         const currTotal =
           candidate.count > 0
@@ -2444,7 +2492,7 @@ export function castCombatSpell(
         const rem = nextTotal % candidate.maxHp;
         candidate.currentHp = candidate.count > 0 ? (rem === 0 ? candidate.maxHp : rem) : 0;
         const raisedCount = Math.max(0, candidate.count - beforeCount);
-        if (spellId === 'resurrection' && mastery === 'none' && raisedCount > 0) {
+        if (behaviorId === 'resurrection' && mastery === 'none' && raisedCount > 0) {
           candidate.tempResurrectedCount = (candidate.tempResurrectedCount ?? 0) + raisedCount;
         }
         addCombatLog(
@@ -2454,22 +2502,23 @@ export function castCombatSpell(
         );
       }
     }
-  } else if (spellId === 'cure' || spell.healAmount) {
+  } else if (behaviorId === 'cure' || spell.healAmount) {
     const targets =
       scale.massTarget || spell.targetType === 'all_allies'
         ? combat.units.filter((u) => u.side === side && u.count > 0)
         : targetUnit
           ? [targetUnit]
           : [];
+    const healHp = Math.round(rawValue * (1 + specBonus));
     for (const u of targets) {
       if (hasCreatureAbility(CREATURES[u.creatureId], 'undead')) continue;
-      if (spellId === 'cure' || mastery === 'advanced' || mastery === 'expert') {
+      if (behaviorId === 'cure' || mastery === 'advanced' || mastery === 'expert') {
         u.statusEffects = u.statusEffects.filter((s) => isPositiveStatus(s.type));
       }
-      u.currentHp = Math.min(u.maxHp, u.currentHp + Math.round(rawValue));
+      u.currentHp = Math.min(u.maxHp, u.currentHp + healHp);
     }
     addCombatLog(combat, `${hero.name} casts ${spell.name}.`, 'spell');
-  } else if (spellId === 'dispel') {
+  } else if (behaviorId === 'dispel') {
     const targets = scale.massTarget
       ? combat.units.filter((u) => u.count > 0)
       : targetUnit
@@ -2478,14 +2527,14 @@ export function castCombatSpell(
     for (const u of targets) {
       u.statusEffects = [];
     }
-    addCombatLog(combat, `${hero.name} casts Dispel!`, 'spell');
-  } else if (spellId === 'teleport' && targetUnit && targetHex && isValidHex(targetHex)) {
+    addCombatLog(combat, `${hero.name} casts ${spell.name}!`, 'spell');
+  } else if (behaviorId === 'teleport' && targetUnit && targetHex && isValidHex(targetHex)) {
     const blocked = buildBlockedHexMap(combat, targetUnit);
     if (targetUnit.side === side && canUnitStandAt(combat, targetUnit, targetHex, blocked)) {
       moveUnitToHex(combat, targetUnit, targetHex);
       addCombatLog(combat, `${hero.name} teleports ${CREATURES[targetUnit.creatureId].pluralName}!`, 'spell');
     }
-  } else if (spellId === 'clone' && targetUnit && targetUnit.side === side && targetUnit.count > 0) {
+  } else if (behaviorId === 'clone' && targetUnit && targetUnit.side === side && targetUnit.count > 0) {
     const blocked = buildBlockedHexMap(combat, targetUnit);
     const spawnHex = getHexNeighbors(targetUnit.hex).find((h) =>
       canUnitStandAt(combat, targetUnit, h, blocked),
@@ -2504,7 +2553,7 @@ export function castCombatSpell(
       combat.units.push(clone);
       addCombatLog(combat, `${hero.name} creates a Clone of ${CREATURES[targetUnit.creatureId].pluralName}!`, 'spell');
     }
-  } else if (spellId === 'earthquake' && combat.siege) {
+  } else if (behaviorId === 'earthquake' && combat.siege) {
     const hits = mastery === 'expert' ? 4 : mastery === 'advanced' ? 3 : 2;
     const wallDmg = mastery === 'expert' ? 2 : 1;
     const intact = Object.values(combat.siege.walls).filter((w) => w.state !== 'destroyed');
@@ -2512,8 +2561,8 @@ export function castCombatSpell(
       intact[i].hp = Math.max(0, intact[i].hp - wallDmg);
       intact[i].state = intact[i].hp === 0 ? 'destroyed' : 'damaged';
     }
-    addCombatLog(combat, `${hero.name} shakes the fortress with Earthquake!`, 'spell');
-  } else if (spellId === 'fire_wall') {
+    addCombatLog(combat, `${hero.name} shakes the fortress with ${spell.name}!`, 'spell');
+  } else if (behaviorId === 'fire_wall') {
     const extraHexes = mastery === 'advanced' || mastery === 'expert' ? 2 : 1;
     const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, extraHexes)];
     combat.obstacles.push({
@@ -2525,8 +2574,8 @@ export function castCombatSpell(
       remainingRounds: 2,
       damage: Math.round(rawValue * damageMultiplier),
     });
-    addCombatLog(combat, `${hero.name} conjures a Fire Wall!`, 'spell');
-  } else if (spellId === 'force_field') {
+    addCombatLog(combat, `${hero.name} conjures ${spell.name}!`, 'spell');
+  } else if (behaviorId === 'force_field') {
     const extraHexes = mastery === 'advanced' || mastery === 'expert' ? 2 : 1;
     const hexes = [centerHex, ...getHexNeighbors(centerHex).slice(0, extraHexes)];
     combat.obstacles.push({
@@ -2537,23 +2586,23 @@ export function castCombatSpell(
       ownerSide: side,
       remainingRounds: 2,
     });
-    addCombatLog(combat, `${hero.name} erects a Force Field!`, 'spell');
-  } else if (spellId === 'land_mine' || spellId === 'quicksand') {
+    addCombatLog(combat, `${hero.name} erects ${spell.name}!`, 'spell');
+  } else if (behaviorId === 'land_mine' || behaviorId === 'quicksand') {
     const count = mastery === 'expert' ? 8 : mastery === 'advanced' ? 6 : 4;
     const hexes: HexCoord[] = [];
     for (let i = 0; i < count; i++) {
       hexes.push({ col: nextInt(state, 3, 11), row: nextInt(state, 0, 10) });
     }
     combat.obstacles.push({
-      id: `${spellId}_${combat.round}_${combatLogSeq++}`,
-      kind: spellId,
+      id: `${behaviorId}_${combat.round}_${combatLogSeq++}`,
+      kind: behaviorId,
       hexes,
-      blocksMovement: spellId === 'quicksand',
+      blocksMovement: behaviorId === 'quicksand',
       ownerSide: side,
-      damage: spellId === 'land_mine' ? Math.round(rawValue * damageMultiplier) : undefined,
+      damage: behaviorId === 'land_mine' ? Math.round(rawValue * damageMultiplier) : undefined,
     });
     addCombatLog(combat, `${hero.name} casts ${spell.name}!`, 'spell');
-  } else if (spellId === 'remove_obstacle') {
+  } else if (behaviorId === 'remove_obstacle') {
     const idx = combat.obstacles.findIndex((o) =>
       o.hexes.some((h) => hexesEqual(h, centerHex)),
     );
@@ -2568,9 +2617,9 @@ export function castCombatSpell(
       if (dealMagicDamage(u, dmg) > 0) hitUnits.push(u);
     };
 
-    if (spellId === 'chain_lightning' || (spell.chainBounces && spell.chainBounces > 1)) {
+    if (behaviorId === 'chain_lightning' || (spell.chainBounces && spell.chainBounces > 1)) {
       const maxTargets =
-        spellId === 'chain_lightning'
+        behaviorId === 'chain_lightning'
           ? mastery === 'advanced' || mastery === 'expert'
             ? 5
             : 4
@@ -2585,7 +2634,7 @@ export function castCombatSpell(
         // Find nearest unvisited living stack (core chain_lightning can jump to allies; custom chains prefer enemies first)
         const unvisited = combat.units.filter((u) => u.count > 0 && !visited.has(u.id));
         const pool =
-          spellId === 'chain_lightning'
+          behaviorId === 'chain_lightning'
             ? unvisited
             : unvisited.some((u) => u.side !== side)
               ? unvisited.filter((u) => u.side !== side)
@@ -2595,7 +2644,7 @@ export function castCombatSpell(
         );
         curr = nextCandidates[0];
       }
-    } else if (spellId === 'frost_ring' || spell.ringAoe) {
+    } else if (behaviorId === 'frost_ring' || spell.ringAoe) {
       // Ring of 6 adjacent hexes around centerHex (excludes centerHex itself)
       const ring = getHexNeighbors(centerHex);
       for (const u of combat.units) {
@@ -2604,7 +2653,7 @@ export function castCombatSpell(
           hitAndTrack(u, rawValue);
         }
       }
-    } else if (spellId === 'armageddon' || spell.targetType === 'all_units') {
+    } else if (behaviorId === 'armageddon' || spell.targetType === 'all_units') {
       for (const u of combat.units) {
         if (u.count > 0) hitAndTrack(u, rawValue);
       }
@@ -2612,13 +2661,13 @@ export function castCombatSpell(
       for (const u of combat.units) {
         if (u.count > 0 && u.side !== side) hitAndTrack(u, rawValue);
       }
-    } else if (spellId === 'destroy_undead') {
+    } else if (behaviorId === 'destroy_undead') {
       for (const u of combat.units) {
         if (u.count > 0 && hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
           hitAndTrack(u, rawValue);
         }
       }
-    } else if (spellId === 'death_ripple') {
+    } else if (behaviorId === 'death_ripple') {
       for (const u of combat.units) {
         if (u.count > 0 && !hasCreatureAbility(CREATURES[u.creatureId], 'undead')) {
           hitAndTrack(u, rawValue);
@@ -2642,10 +2691,11 @@ export function castCombatSpell(
         if (u.count <= 0 || isUnitImmuneToSpell(u, spell)) continue;
         applyStatus(u, {
           type: spell.statusEffect,
-          remainingRounds: Math.max(1, duration),
+          remainingRounds: Math.max(1, duration + specDurationBonus),
           power: Math.max(1, Math.round(scale.durationRounds ?? 2)),
           mastery,
           sourceSpellId: spellId,
+          specialtyBonus: statusSpecBonus || undefined,
         });
       }
     }
@@ -2660,7 +2710,7 @@ export function castCombatSpell(
         : 'attacker';
 
     const targets =
-      spellId === 'berserk' && (scale.aoeRadius ?? 0) > 0
+      behaviorId === 'berserk' && (scale.aoeRadius ?? 0) > 0
         ? combat.units.filter(
             (u) =>
               u.count > 0 &&
@@ -2680,7 +2730,9 @@ export function castCombatSpell(
       if (isUnitImmuneToSpell(u, spell)) continue;
       if (spell.statusEffect === 'disrupting_ray') {
         const existing = getStatus(u, 'disrupting_ray');
-        const rayPen = mastery === 'expert' ? 5 : mastery === 'advanced' ? 4 : 3;
+        const rayPen =
+          (mastery === 'expert' ? 5 : mastery === 'advanced' ? 4 : 3) +
+          (isSpellSpecialty ? Math.max(1, Math.floor(statusSpecBonus / 2)) : 0);
         applyStatus(u, {
           type: 'disrupting_ray',
           remainingRounds: 99,
@@ -2704,10 +2756,11 @@ export function castCombatSpell(
 
         applyStatus(u, {
           type: spell.statusEffect,
-          remainingRounds: Math.max(1, duration),
+          remainingRounds: Math.max(1, duration + specDurationBonus),
           power: Math.round(rawValue),
           mastery,
           sourceSpellId: spellId,
+          specialtyBonus: statusSpecBonus || undefined,
         });
       }
     }

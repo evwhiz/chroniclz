@@ -41,6 +41,7 @@ import {
   type ArtifactSlotType,
   type BuildingId,
   type CoreFactionId,
+  type CoreSpellId,
   type CreatureAbilityId,
   type CreatureDefinition,
   type CreatureId,
@@ -50,8 +51,11 @@ import {
   type CustomGrailBonusKind,
   type FactionId,
   type HeroClassId,
+  type HeroTemplate,
   type PrimaryStats,
   type ResourceType,
+  type SecondarySkillId,
+  type SpellDefinition,
   type SpellId,
   type SpellSchool,
   type SpellTargetType,
@@ -100,7 +104,14 @@ import {
   type SimpleSpellMode,
   type StageProgressEvent,
 } from '../factionBuilder';
-import { getFactionCreatures, getFactionHeroes } from '../data';
+import {
+  CREATURES,
+  HEROES,
+  SECONDARY_SKILLS,
+  SPELLS,
+  getFactionCreatures,
+  getFactionHeroes,
+} from '../data';
 import { exportCustomFactionJson, importCustomFactionJson } from '../engine/storage';
 import { customArtToDataUrl } from '../renderer/customArtRenderer';
 import { getFactionCrestUrl, spriteFactory } from '../renderer/spriteFactory';
@@ -121,8 +132,17 @@ const TERRAIN_OPTIONS: TerrainType[] = ['grass', 'dirt', 'sand', 'snow', 'swamp'
 const GRAIL_OPTIONS: CustomGrailBonusKind[] = ['morale', 'luck', 'spell_power', 'attack', 'necromancy', 'defense', 'speed'];
 const HERO_CLASSES: HeroClassId[] = ['knight', 'cleric', 'death_knight', 'necromancer', 'ranger', 'druid', 'alchemist', 'wizard', 'demoniac', 'heretic'];
 const PRIMARY_STATS_KEYS: Array<keyof PrimaryStats> = ['attack', 'defense', 'power', 'knowledge'];
-const SPELL_TARGET_OPTIONS: SpellTargetType[] = ['single_enemy', 'all_enemies', 'single_ally', 'all_allies', 'hex_area_1'];
-const SPELL_STATUS_OPTIONS: StatusEffectType[] = ['haste', 'bless', 'shield', 'prayer', 'bloodlust', 'precision', 'slow', 'curse', 'weakness', 'blind', 'misfortune'];
+const SPELL_TARGET_OPTIONS: SpellTargetType[] = [
+  'single_enemy', 'all_enemies', 'single_ally', 'all_allies', 'all_units',
+  'hex_area_1', 'hex_area_2', 'empty_hex', 'dead_ally', 'obstacle', 'self',
+  'map_tile', 'town',
+];
+const SPELL_STATUS_OPTIONS: StatusEffectType[] = [
+  'haste', 'slow', 'bless', 'curse', 'shield', 'air_shield', 'stone_skin',
+  'bloodlust', 'precision', 'prayer', 'mirth', 'fortune', 'misfortune',
+  'sorrow', 'weakness', 'blind', 'berserk', 'frenzy', 'counterstrike',
+  'anti_magic', 'forgetfulness', 'fire_shield', 'disrupting_ray', 'slayer',
+];
 const ARTIFACT_SLOTS: ArtifactSlotType[] = ['weapon', 'shield', 'helm', 'torso', 'cape', 'neck', 'ring', 'feet', 'misc'];
 const ARTIFACT_RARITIES: ArtifactRarity[] = ['treasure', 'minor', 'major', 'relic'];
 const ARTIFACT_EFFECT_KINDS: Array<{ kind: ArtifactEffect['kind']; label: string }> = [
@@ -133,14 +153,62 @@ const ARTIFACT_EFFECT_KINDS: Array<{ kind: ArtifactEffect['kind']; label: string
   { kind: 'movement', label: 'Adventure Move' },
   { kind: 'mana_regen', label: 'Mana Regen' },
 ];
-const COMMON_CORE_SPELLS: Array<{ id: string; name: string }> = [
-  { id: 'magic_arrow', name: 'Magic Arrow' },
-  { id: 'haste', name: 'Haste' },
-  { id: 'bless', name: 'Bless' },
-  { id: 'cure', name: 'Cure' },
-  { id: 'slow', name: 'Slow' },
-  { id: 'shield', name: 'Shield' },
+const ENFORCEABLE_SKILL_IDS: SecondarySkillId[] = [
+  'archery', 'armorer', 'artillery', 'estates', 'first_aid', 'intelligence',
+  'logistics', 'navigation', 'necromancy', 'offense', 'resistance', 'scouting', 'sorcery',
 ];
+const STAT_SPECIALTY_TARGETS: Array<{ id: string; label: string }> = [
+  { id: 'attack', label: 'Attack' },
+  { id: 'defense', label: 'Defense' },
+  { id: 'power', label: 'Spell Power' },
+  { id: 'knowledge', label: 'Knowledge' },
+  { id: 'all', label: 'All Primary Stats' },
+  { id: 'ballista', label: 'Ballista (Atk/Def)' },
+];
+
+function describeSpecialtyEffect(hero: HeroTemplate, bundle: CustomFactionBundle): string {
+  const sp = hero.specialty;
+  const flat = sp.flatBonus ?? 1;
+  const pct = Math.round((sp.perLevelBonus ?? 0.05) * 100);
+  if (sp.kind === 'creature') {
+    const targetName =
+      bundle.creatures.find((c) => c.id === sp.targetId)?.pluralName ??
+      (sp.targetId ? CREATURES[sp.targetId]?.pluralName : undefined) ??
+      sp.label;
+    return `Enforced: +${flat} Atk/Def (+${pct}%/lvl scaling) to ${targetName} in combat.`;
+  }
+  if (sp.kind === 'spell') {
+    const spellName =
+      bundle.spells.find((s) => s.id === sp.targetId)?.name ??
+      (sp.targetId ? SPELLS[sp.targetId]?.name : undefined) ??
+      sp.label;
+    return `Enforced: +${pct}%/lvl ${spellName} damage/healing (or bonus potency & duration on buffs/debuffs).`;
+  }
+  if (sp.kind === 'skill') {
+    const skId = sp.targetId as SecondarySkillId | undefined;
+    const skName = skId ? SECONDARY_SKILLS[skId]?.name ?? humanizeId(skId) : sp.label;
+    const wm = hero.startingWarMachines
+      ? ` Starts with ${[
+          hero.startingWarMachines.ballista ? 'Ballista' : '',
+          hero.startingWarMachines.firstAidTent ? 'First Aid Tent' : '',
+          hero.startingWarMachines.ammoCart ? 'Ammo Cart' : '',
+        ].filter(Boolean).join(', ')}.`
+      : '';
+    return `Enforced: +${pct}%/lvl bonus to ${skName} effect${sp.flatBonus ? ` (+${flat} flat)` : ''}.${wm}`;
+  }
+  if (sp.kind === 'resource') {
+    const resName = sp.targetId ? humanizeId(sp.targetId) : 'Gold';
+    return `Enforced: +${flat} ${resName} per day.`;
+  }
+  if (sp.kind === 'speed') {
+    return `Enforced: +${sp.flatBonus ?? 2} Speed to all units in ${hero.name}'s army.`;
+  }
+  if (!sp.targetId || sp.targetId === 'ballista') {
+    return `Enforced: +${flat} Ballista Atk/Def (+${pct}%/lvl) during combat.`;
+  }
+  const statLabel = sp.targetId === 'all' ? 'all primary stats' : humanizeId(sp.targetId);
+  return `Enforced: +${flat} ${statLabel}${sp.perLevelBonus ? ` (+${sp.perLevelBonus}/lvl)` : ''} on hero stats.`;
+}
 const EDITABLE_ABILITIES: CreatureAbilityId[] = [
   'flying',
   'shooter',
@@ -363,6 +431,41 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const balance = useMemo(() => analyzeFactionBalance(bundle), [bundle]);
   const bundleJson = useMemo(() => exportCustomFactionJson(bundle), [bundle]);
   const bundleKb = useMemo(() => (bundleJson.length / 1024).toFixed(1), [bundleJson]);
+  const allCoreSpells = useMemo(() => {
+    const grouped: Record<SpellSchool, SpellDefinition[]> = {
+      air: [],
+      earth: [],
+      fire: [],
+      water: [],
+    };
+    for (const sp of Object.values(SPELLS)) {
+      if (sp.id.startsWith('custom_spell_')) continue;
+      grouped[sp.school].push(sp);
+    }
+    for (const sc of SPELL_SCHOOLS) {
+      grouped[sc].sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+    }
+    return grouped;
+  }, []);
+  const allCoreHeroes = useMemo(() => {
+    const grouped: Record<CoreFactionId, HeroTemplate[]> = {
+      castle: [],
+      necropolis: [],
+      rampart: [],
+      tower: [],
+      inferno: [],
+    };
+    for (const h of Object.values(HEROES)) {
+      if (h.id.startsWith('custom_')) continue;
+      if (h.faction in grouped) {
+        grouped[h.faction as CoreFactionId].push(h);
+      }
+    }
+    for (const f of CORE_FACTIONS) {
+      grouped[f].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return grouped;
+  }, []);
   const selectedCreature = bundle.creatures.find((c) => c.id === selectedCreatureId) ?? bundle.creatures[0];
   const selectedHero = bundle.heroes.find((h) => h.id === selectedHeroId) ?? bundle.heroes[0];
   const aiReady = isAiTokenReady(tokenConfig);
@@ -1848,11 +1951,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                           }));
                         }}
                       >
-                        {bundle.spells.map((s) => (
-                          <option key={s.id} value={s.id}>Faction Spell: {s.name}</option>
-                        ))}
-                        {COMMON_CORE_SPELLS.map((s) => (
-                          <option key={s.id} value={s.id}>Core Spell: {s.name}</option>
+                        {bundle.spells.length > 0 && (
+                          <optgroup label="Faction Spells">
+                            {bundle.spells.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name} (T{s.tier})</option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {SPELL_SCHOOLS.map((sc) => (
+                          <optgroup key={sc} label={`${humanizeId(sc)} Magic`}>
+                            {allCoreSpells[sc].map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} (T{s.tier}{s.context === 'adventure' ? ' • Adv' : ''})
+                              </option>
+                            ))}
+                          </optgroup>
                         ))}
                       </select>
                     </label>
@@ -1936,6 +2049,79 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
                   {/* Specialty Editor */}
                   <div className="fb-form-grid" style={{ marginTop: 14 }}>
+                    <label className="fb-field fb-field-full">
+                      <span>Mimic Core Hero Ability (All 41 Core Heroes)</span>
+                      <select
+                        className="homm-select"
+                        value=""
+                        onChange={(e) => {
+                          const src = HEROES[e.target.value];
+                          if (!src) return;
+                          const nextSpec = { ...src.specialty };
+                          let nextSkills = [...selectedHero.startingSkills];
+                          let nextSpells = [...selectedHero.startingSpells];
+                          let nextMachines = selectedHero.startingWarMachines
+                            ? { ...selectedHero.startingWarMachines }
+                            : undefined;
+
+                          if (src.specialty.kind === 'creature') {
+                            const srcTier = src.specialty.targetId
+                              ? CREATURES[src.specialty.targetId]?.tier ?? 1
+                              : 1;
+                            const match =
+                              bundle.creatures.find((c) => !c.upgraded && c.tier === srcTier) ??
+                              bundle.creatures.find((c) => c.tier === srcTier) ??
+                              bundle.creatures[0];
+                            if (match) {
+                              nextSpec.targetId = match.id;
+                              nextSpec.label = match.name;
+                              nextSpec.description = `Boosts ${match.pluralName} Attack, Defense, and Speed as ${selectedHero.name} levels up.`;
+                            }
+                          } else if (src.specialty.kind === 'skill' && src.specialty.targetId) {
+                            const skId = src.specialty.targetId as SecondarySkillId;
+                            if (!nextSkills.some((sk) => sk.skillId === skId)) {
+                              nextSkills =
+                                nextSkills.length < 2
+                                  ? [...nextSkills, { skillId: skId, level: 'basic' }]
+                                  : [nextSkills[0], { skillId: skId, level: 'basic' }];
+                            }
+                          } else if (src.specialty.kind === 'spell' && src.specialty.targetId) {
+                            const spId = src.specialty.targetId as SpellId;
+                            if (!nextSpells.includes(spId)) {
+                              nextSpells = [...nextSpells.slice(0, 2), spId];
+                            }
+                          }
+                          if (src.startingWarMachines) {
+                            nextMachines = { ...nextMachines, ...src.startingWarMachines };
+                          }
+
+                          commitBundle(applyFactionPatch(bundle, {
+                            heroes: bundle.heroes.map((h) =>
+                              h.id === selectedHero.id
+                                ? {
+                                    ...h,
+                                    specialty: nextSpec,
+                                    startingSkills: nextSkills,
+                                    startingSpells: nextSpells,
+                                    ...(nextMachines ? { startingWarMachines: nextMachines } : {}),
+                                  }
+                                : h,
+                            ),
+                          }));
+                        }}
+                      >
+                        <option value="">Choose a core hero ability to copy...</option>
+                        {CORE_FACTIONS.map((fac) => (
+                          <optgroup key={fac} label={humanizeId(fac)}>
+                            {allCoreHeroes[fac].map((h) => (
+                              <option key={h.id} value={h.id}>
+                                {h.name} — {h.specialty.label} ({h.specialty.kind})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
                     <label className="fb-field">
                       <span>Specialty Kind</span>
                       <select
@@ -1943,6 +2129,20 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         value={selectedHero.specialty.kind}
                         onChange={(e) => {
                           const kind = e.target.value as typeof selectedHero.specialty.kind;
+                          const defaultTargetId =
+                            kind === 'creature'
+                              ? bundle.creatures[0]?.id
+                              : kind === 'spell'
+                                ? bundle.spells[0]?.id ?? 'magic_arrow'
+                                : kind === 'skill'
+                                  ? 'archery'
+                                  : kind === 'resource'
+                                    ? 'gold'
+                                    : kind === 'stats'
+                                      ? 'attack'
+                                      : undefined;
+                          const defaultFlat =
+                            kind === 'resource' ? 350 : kind === 'speed' ? 2 : kind === 'skill' ? 0 : 1;
                           commitBundle(applyFactionPatch(bundle, {
                             heroes: bundle.heroes.map((h) =>
                               h.id === selectedHero.id
@@ -1951,7 +2151,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                                     specialty: {
                                       ...h.specialty,
                                       kind,
-                                      targetId: kind === 'creature' ? bundle.creatures[0]?.id : kind === 'spell' ? bundle.spells[0]?.id : undefined,
+                                      targetId: defaultTargetId,
+                                      flatBonus: defaultFlat,
                                     },
                                   }
                                 : h,
@@ -1961,9 +2162,108 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                       >
                         <option value="creature">Creature</option>
                         <option value="spell">Spell</option>
+                        <option value="skill">Secondary Skill</option>
+                        <option value="resource">Daily Resource</option>
                         <option value="speed">Army Speed</option>
-                        <option value="stats">Stats</option>
+                        <option value="stats">Stats / Ballista</option>
                       </select>
+                    </label>
+                    {selectedHero.specialty.kind !== 'speed' && (
+                      <label className="fb-field">
+                        <span>Specialty Target</span>
+                        <select
+                          className="homm-select"
+                          value={selectedHero.specialty.targetId ?? ''}
+                          onChange={(e) => {
+                            const targetId = e.target.value || undefined;
+                            commitBundle(applyFactionPatch(bundle, {
+                              heroes: bundle.heroes.map((h) =>
+                                h.id === selectedHero.id
+                                  ? { ...h, specialty: { ...h.specialty, targetId } }
+                                  : h,
+                              ),
+                            }));
+                          }}
+                        >
+                          {selectedHero.specialty.kind === 'creature' &&
+                            bundle.creatures.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                T{c.tier}{c.upgraded ? '+' : ''} {c.name}
+                              </option>
+                            ))}
+                          {selectedHero.specialty.kind === 'spell' && (
+                            <>
+                              {bundle.spells.length > 0 && (
+                                <optgroup label="Faction Spells">
+                                  {bundle.spells.map((s) => (
+                                    <option key={s.id} value={s.id}>{s.name} (T{s.tier})</option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {SPELL_SCHOOLS.map((sc) => (
+                                <optgroup key={sc} label={`${humanizeId(sc)} Magic`}>
+                                  {allCoreSpells[sc].map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} (T{s.tier}{s.context === 'adventure' ? ' • Adv' : ''})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </>
+                          )}
+                          {selectedHero.specialty.kind === 'skill' &&
+                            ENFORCEABLE_SKILL_IDS.map((sk) => (
+                              <option key={sk} value={sk}>
+                                {SECONDARY_SKILLS[sk]?.name ?? humanizeId(sk)}
+                              </option>
+                            ))}
+                          {selectedHero.specialty.kind === 'resource' &&
+                            RESOURCE_TYPES.map((r) => (
+                              <option key={r} value={r}>{humanizeId(r)}</option>
+                            ))}
+                          {selectedHero.specialty.kind === 'stats' &&
+                            STAT_SPECIALTY_TARGETS.map((st) => (
+                              <option key={st.id} value={st.id}>{st.label}</option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="fb-field">
+                      <span>Flat Bonus</span>
+                      <input
+                        className="homm-input"
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={selectedHero.specialty.flatBonus ?? (selectedHero.specialty.kind === 'speed' ? 2 : 1)}
+                        onChange={(e) => {
+                          const flatBonus = Math.max(0, Math.min(1000, Number(e.target.value) || 0));
+                          commitBundle(applyFactionPatch(bundle, {
+                            heroes: bundle.heroes.map((h) =>
+                              h.id === selectedHero.id ? { ...h, specialty: { ...h.specialty, flatBonus } } : h,
+                            ),
+                          }));
+                        }}
+                      />
+                    </label>
+                    <label className="fb-field">
+                      <span>Per-Level Bonus (%)</span>
+                      <input
+                        className="homm-input"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round((selectedHero.specialty.perLevelBonus ?? 0.05) * 100)}
+                        onChange={(e) => {
+                          const perLevelBonus = Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100;
+                          commitBundle(applyFactionPatch(bundle, {
+                            heroes: bundle.heroes.map((h) =>
+                              h.id === selectedHero.id ? { ...h, specialty: { ...h.specialty, perLevelBonus } } : h,
+                            ),
+                          }));
+                        }}
+                      />
                     </label>
                     <label className="fb-field">
                       <span>Specialty Label</span>
@@ -1985,6 +2285,19 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         }))}
                       />
                     </label>
+                    <div
+                      style={{
+                        gridColumn: '1 / -1',
+                        background: 'rgba(22, 101, 52, 0.25)',
+                        border: '1px solid rgba(74, 222, 128, 0.4)',
+                        borderRadius: 6,
+                        padding: '6px 10px',
+                        fontSize: '0.75rem',
+                        color: '#bbf7d0',
+                      }}
+                    >
+                      {describeSpecialtyEffect(selectedHero, bundle)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2057,6 +2370,29 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         spells: bundle.spells.map((x) => (x.id === sp.id ? { ...x, ...patch } : x)),
                       }));
                     };
+                    const patchScalingField = (
+                      field: 'manaCost' | 'baseValue' | 'powerMultiplier',
+                      nextVal: number,
+                    ) => {
+                      const clampVal = (v: number) =>
+                        field === 'manaCost'
+                          ? Math.max(1, Math.min(50, Math.round(v)))
+                          : field === 'baseValue'
+                            ? Math.max(0, Math.min(500, Math.round(v)))
+                            : Math.max(0, Math.min(120, Math.round(v * 100) / 100));
+                      const delta = nextVal - sp.scaling.none[field];
+                      const nextLevel = (base: number) =>
+                        clampVal(field === 'manaCost' ? Math.max(1, base + delta) : Math.max(0, base + delta));
+                      updateSpell({
+                        scaling: {
+                          none: { ...sp.scaling.none, [field]: clampVal(nextVal) },
+                          basic: { ...sp.scaling.basic, [field]: nextLevel(sp.scaling.basic[field]) },
+                          advanced: { ...sp.scaling.advanced, [field]: nextLevel(sp.scaling.advanced[field]) },
+                          expert: { ...sp.scaling.expert, [field]: nextLevel(sp.scaling.expert[field]) },
+                        },
+                      });
+                    };
+                    const mimicCoreDef = sp.mimicSpellId ? SPELLS[sp.mimicSpellId] : undefined;
                     return (
                       <div key={sp.id} className="fb-entity-card fb-entity-editor">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2086,6 +2422,66 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                           onChange={(e) => updateSpell({ description: e.target.value })}
                         />
                         <div className="fb-form-grid">
+                          <label className="fb-field fb-field-full">
+                            <span>Mimic Core Spell (All 58 Spells)</span>
+                            <select
+                              className="homm-select"
+                              value={sp.mimicSpellId ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) {
+                                  updateSpell({ mimicSpellId: undefined });
+                                  return;
+                                }
+                                const core = SPELLS[val];
+                                if (!core) return;
+                                updateSpell({
+                                  mimicSpellId: core.id as CoreSpellId,
+                                  school: core.school,
+                                  tier: core.tier,
+                                  context: core.context,
+                                  targetType: core.targetType,
+                                  isDamageSpell: core.isDamageSpell,
+                                  healAmount: core.healAmount,
+                                  statusEffect: core.statusEffect,
+                                  isMindSpell: core.isMindSpell,
+                                  affectsUndead: core.affectsUndead,
+                                  onlyUndead: core.onlyUndead,
+                                  resurrectLiving: core.resurrectLiving,
+                                  resurrectUndead: core.resurrectUndead,
+                                  chainBounces: core.chainBounces,
+                                  ringAoe: core.ringAoe,
+                                  scaling: JSON.parse(JSON.stringify(core.scaling)),
+                                });
+                              }}
+                            >
+                              <option value="">Custom Basic Spell (No Core Mimic)</option>
+                              {SPELL_SCHOOLS.map((sc) => (
+                                <optgroup key={sc} label={`${humanizeId(sc)} Magic`}>
+                                  {allCoreSpells[sc].map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} (T{c.tier}{c.context === 'adventure' ? ' • Adventure' : ''})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </label>
+                          {mimicCoreDef && (
+                            <div
+                              style={{
+                                gridColumn: '1 / -1',
+                                background: 'rgba(30, 64, 175, 0.25)',
+                                border: '1px solid rgba(96, 165, 250, 0.45)',
+                                borderRadius: 6,
+                                padding: '5px 10px',
+                                fontSize: '0.73rem',
+                                color: '#bfdbfe',
+                              }}
+                            >
+                              Mimics: <strong>{mimicCoreDef.name}</strong> ({sp.context === 'adventure' ? 'Adventure Map' : 'Combat'} • {humanizeId(sp.targetType)})
+                            </div>
+                          )}
                           <label className="fb-field">
                             <span>School</span>
                             <select className="homm-select" value={sp.school} onChange={(e) => updateSpell({ school: e.target.value as SpellSchool })}>
@@ -2101,7 +2497,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                                 const tier = Number(e.target.value) as SpellTier;
                                 updateSpell({
                                   tier,
-                                  scaling: buildSpellScaling(spellMode, tier, { mass: isMass, statusEffect: sp.statusEffect }),
+                                  scaling: sp.mimicSpellId
+                                    ? sp.scaling
+                                    : buildSpellScaling(spellMode, tier, { mass: isMass, statusEffect: sp.statusEffect }),
                                 });
                               }}
                             >
@@ -2118,6 +2516,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                                 const nextTarget: SpellTargetType = m === 'damage' || m === 'debuff' ? (isMass ? 'all_enemies' : 'single_enemy') : (isMass ? 'all_allies' : 'single_ally');
                                 const nextStatus: StatusEffectType | undefined = m === 'buff' ? 'haste' : m === 'debuff' ? 'weakness' : undefined;
                                 updateSpell({
+                                  mimicSpellId: undefined,
                                   isDamageSpell: m === 'damage',
                                   healAmount: m === 'heal',
                                   targetType: nextTarget,
@@ -2139,15 +2538,23 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                               value={sp.targetType}
                               onChange={(e) => {
                                 const targetType = e.target.value as SpellTargetType;
+                                const massFlag = targetType === 'all_enemies' || targetType === 'all_allies';
                                 updateSpell({
                                   targetType,
-                                  scaling: buildSpellScaling(spellMode, sp.tier, {
-                                    baseMana: sp.scaling.none.manaCost,
-                                    baseValue: sp.scaling.none.baseValue,
-                                    powerMultiplier: sp.scaling.none.powerMultiplier,
-                                    mass: targetType === 'all_enemies' || targetType === 'all_allies',
-                                    statusEffect: sp.statusEffect,
-                                  }),
+                                  scaling: sp.mimicSpellId
+                                    ? {
+                                        none: { ...sp.scaling.none, massTarget: massFlag },
+                                        basic: { ...sp.scaling.basic, massTarget: massFlag },
+                                        advanced: { ...sp.scaling.advanced, massTarget: massFlag },
+                                        expert: { ...sp.scaling.expert, massTarget: massFlag },
+                                      }
+                                    : buildSpellScaling(spellMode, sp.tier, {
+                                        baseMana: sp.scaling.none.manaCost,
+                                        baseValue: sp.scaling.none.baseValue,
+                                        powerMultiplier: sp.scaling.none.powerMultiplier,
+                                        mass: massFlag,
+                                        statusEffect: sp.statusEffect,
+                                      }),
                                 });
                               }}
                             >
@@ -2164,13 +2571,15 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                                   const statusEffect = e.target.value as StatusEffectType;
                                   updateSpell({
                                     statusEffect,
-                                    scaling: buildSpellScaling(spellMode, sp.tier, {
-                                      baseMana: sp.scaling.none.manaCost,
-                                      baseValue: sp.scaling.none.baseValue,
-                                      powerMultiplier: sp.scaling.none.powerMultiplier,
-                                      mass: isMass,
-                                      statusEffect,
-                                    }),
+                                    scaling: sp.mimicSpellId
+                                      ? sp.scaling
+                                      : buildSpellScaling(spellMode, sp.tier, {
+                                          baseMana: sp.scaling.none.manaCost,
+                                          baseValue: sp.scaling.none.baseValue,
+                                          powerMultiplier: sp.scaling.none.powerMultiplier,
+                                          mass: isMass,
+                                          statusEffect,
+                                        }),
                                   });
                                 }}
                               >
@@ -2184,17 +2593,11 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                               className="homm-input"
                               type="number"
                               min={1}
-                              max={40}
+                              max={50}
                               value={sp.scaling.none.manaCost}
-                              onChange={(e) => updateSpell({
-                                scaling: buildSpellScaling(spellMode, sp.tier, {
-                                  baseMana: Math.max(1, Math.min(40, Number(e.target.value) || 1)),
-                                  baseValue: sp.scaling.none.baseValue,
-                                  powerMultiplier: sp.scaling.none.powerMultiplier,
-                                  mass: isMass,
-                                  statusEffect: sp.statusEffect,
-                                }),
-                              })}
+                              onChange={(e) =>
+                                patchScalingField('manaCost', Math.max(1, Math.min(50, Number(e.target.value) || 1)))
+                              }
                             />
                           </label>
                           <label className="fb-field">
@@ -2203,17 +2606,11 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                               className="homm-input"
                               type="number"
                               min={0}
-                              max={300}
+                              max={500}
                               value={sp.scaling.none.baseValue}
-                              onChange={(e) => updateSpell({
-                                scaling: buildSpellScaling(spellMode, sp.tier, {
-                                  baseMana: sp.scaling.none.manaCost,
-                                  baseValue: Math.max(0, Math.min(300, Number(e.target.value) || 0)),
-                                  powerMultiplier: sp.scaling.none.powerMultiplier,
-                                  mass: isMass,
-                                  statusEffect: sp.statusEffect,
-                                }),
-                              })}
+                              onChange={(e) =>
+                                patchScalingField('baseValue', Math.max(0, Math.min(500, Number(e.target.value) || 0)))
+                              }
                             />
                           </label>
                           <label className="fb-field">
@@ -2222,17 +2619,11 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                               className="homm-input"
                               type="number"
                               min={0}
-                              max={80}
+                              max={120}
                               value={sp.scaling.none.powerMultiplier}
-                              onChange={(e) => updateSpell({
-                                scaling: buildSpellScaling(spellMode, sp.tier, {
-                                  baseMana: sp.scaling.none.manaCost,
-                                  baseValue: sp.scaling.none.baseValue,
-                                  powerMultiplier: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
-                                  mass: isMass,
-                                  statusEffect: sp.statusEffect,
-                                }),
-                              })}
+                              onChange={(e) =>
+                                patchScalingField('powerMultiplier', Math.max(0, Math.min(120, Number(e.target.value) || 0)))
+                              }
                             />
                           </label>
                         </div>
