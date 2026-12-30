@@ -918,7 +918,7 @@ export function buildFactionCohesionBrief(
   customArtDirection?: string,
 ): string {
   const dir = (customArtDirection ?? bundle.designNotes ?? '').trim();
-  const base = `Faction visual identity: "${bundle.meta.name}" (${bundle.meta.subtitle}), ${bundle.meta.alignment} alignment, homeland ${bundle.meta.nativeTerrain}, primary color ${bundle.meta.accentHex}, secondary color ${bundle.meta.secondaryHex}. Theme: ${bundle.meta.description.slice(0, 180)}`;
+  const base = `Faction visual identity: "${bundle.meta.name}" (${bundle.meta.subtitle}), ${bundle.meta.alignment} alignment, homeland ${bundle.meta.nativeTerrain}, primary color ${bundle.meta.accentHex}, secondary color ${bundle.meta.secondaryHex}. Theme: ${(bundle.meta.description ?? '').slice(0, 180)}`;
   return dir ? `${base} Art direction: ${dir}` : base;
 }
 
