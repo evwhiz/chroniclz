@@ -11,15 +11,19 @@ import {
 } from '../data';
 import { createNewGame } from '../engine';
 import {
+  ALL_BULK_ART_GROUP_IDS,
   DEFAULT_AI_TOKEN_CONFIG,
   type AiTokenConfig,
   analyzeFactionBalance,
   applyFactionPatch,
+  buildBulkArtGenerationPlan,
   buildFactionCohesionBrief,
   createBlankCustomFaction,
   getArtSheetPreviewSpec,
+  getBulkArtGroupSummaries,
   getDefaultArtPrompt,
   normalizeAiPatch,
+  pruneDisconnectedSheetArtifacts,
   runFactionAdvisorTurn,
   runFullFactionForge,
   splitMultiSheetPrompt,
@@ -552,5 +556,100 @@ describe('Iteration 14 — Faction Forge Usability & Prompt Synthesis', () => {
       'Unified green woodland stadium buildings',
       'Unified green woodland stadium buildings',
     ]);
+  });
+
+  it('adds Creature Portraits & Spells/Relics bulk sheets and carries theme once without cell prompt bloat', () => {
+    const bundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const portraitsSpec = getArtSheetPreviewSpec(bundle, ['creature_portraits_t1_t4', 'creature_portraits_t5_t7']);
+    expect(portraitsSpec.apiCalls).toBe(2);
+    expect(portraitsSpec.affectedItems).toHaveLength(14);
+    expect(portraitsSpec.title).toBe('All 14 Creature Portraits (2 Sheets)');
+    expect(portraitsSpec.scopeLabel).toBe('Updates 14 Assets · 2 API Calls');
+
+    // Theme header appears ONCE at the top instead of repeated on all 14 cells
+    const themeOccurrences = portraitsSpec.defaultPrompt.match(/modern athletic family/gi) ?? [];
+    expect(themeOccurrences).toHaveLength(1);
+
+    const parts = splitMultiSheetPrompt(portraitsSpec.defaultPrompt, ['creature_portraits_t1_t4', 'creature_portraits_t5_t7']);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toContain('Theme (Sportagen):');
+    expect(parts[1]).toContain('Theme (Sportagen):');
+    expect(parts[0]).toContain(bundle.creatures[0].name);
+    expect(parts[1]).toContain(bundle.creatures[13].name);
+
+    const spellsRelicsSpec = getArtSheetPreviewSpec(bundle, ['spells_relics']);
+    expect(spellsRelicsSpec.apiCalls).toBe(1);
+    expect(spellsRelicsSpec.affectedItems).toHaveLength(bundle.spells.length + bundle.artifacts.length);
+  });
+
+  it('prunes detached edge fragments from sliced sprite cells while preserving the main sprite', () => {
+    const w = 60;
+    const h = 40;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    const paintRect = (x0: number, y0: number, x1: number, y1: number) => {
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const o = (y * w + x) * 4;
+          rgba[o] = 120;
+          rgba[o + 1] = 180;
+          rgba[o + 2] = 90;
+          rgba[o + 3] = 255;
+        }
+      }
+    };
+
+    // Main centered sprite (20x24 = 480 px)
+    paintRect(24, 8, 44, 32);
+    // Detached neighbor-cell staff/sliver on far left (6x14 = 84 px, gap >= 18px)
+    paintRect(1, 10, 7, 24);
+
+    pruneDisconnectedSheetArtifacts(rgba, w, h);
+
+    // Every detached edge sliver pixel must be cleared
+    for (let y = 10; y < 24; y++) {
+      for (let x = 1; x < 7; x++) {
+        expect(rgba[(y * w + x) * 4 + 3]).toBe(0);
+      }
+    }
+    // Every main sprite pixel must remain intact
+    for (let y = 8; y < 32; y++) {
+      for (let x = 24; x < 44; x++) {
+        expect(rgba[(y * w + x) * 4 + 3]).toBe(255);
+      }
+    }
+  });
+
+  it('builds ordered Bulk All-Assets approval plans and skips already-customized assets when requested', () => {
+    const bundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const fullPlan = buildBulkArtGenerationPlan(bundle, ALL_BULK_ART_GROUP_IDS, { skipExisting: false });
+    expect(fullPlan.totalCalls).toBe(12);
+    expect(fullPlan.steps[0].groupId).toBe('crest');
+    expect(fullPlan.steps[1].groupId).toBe('townPanorama');
+    expect(fullPlan.totalAssets).toBe(
+      4 + bundle.creatures.length * 2 + bundle.heroes.length + bundle.spells.length + bundle.artifacts.length + bundle.buildings.length,
+    );
+
+    const summaries = getBulkArtGroupSummaries(bundle);
+    expect(summaries).toHaveLength(9);
+    expect(summaries.every((s) => s.existingCustomCount === 0)).toBe(true);
+
+    // Populate crest + all hero portraits and confirm skipExisting omits those 2 API calls
+    const withCustom = {
+      ...bundle,
+      assets: {
+        ...bundle.assets,
+        crest: { format: 'image_data_url' as const, dataUrl: 'data:image/png;base64,AA==', width: 256, height: 256 },
+        heroPortraits: Object.fromEntries(
+          bundle.heroes.map((h) => [
+            h.id,
+            { format: 'image_data_url' as const, dataUrl: 'data:image/webp;base64,AA==', width: 256, height: 256 },
+          ]),
+        ),
+      },
+    };
+    const skippedPlan = buildBulkArtGenerationPlan(withCustom, ALL_BULK_ART_GROUP_IDS, { skipExisting: true });
+    expect(skippedPlan.totalCalls).toBe(10);
+    expect(skippedPlan.steps.some((s) => s.groupId === 'crest')).toBe(false);
+    expect(skippedPlan.steps.some((s) => s.groupId === 'heroPortraits')).toBe(false);
   });
 });

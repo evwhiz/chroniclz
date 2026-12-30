@@ -60,6 +60,7 @@ import {
   type TerrainType,
 } from '../core';
 import {
+  ALL_BULK_ART_GROUP_IDS,
   DEFAULT_AI_TOKEN_CONFIG,
   GEMINI_IMAGE_MODEL_PRESETS,
   GEMINI_TEXT_MODEL_PRESETS,
@@ -67,6 +68,7 @@ import {
   analyzeFactionBalance,
   applyArtAssetToBundle,
   applyFactionPatch,
+  buildBulkArtGenerationPlan,
   buildFactionCohesionBrief,
   buildSpellScaling,
   clearAiTokenConfig,
@@ -75,6 +77,7 @@ import {
   generateFactionArtSheet,
   generateSvgArtBatch,
   getArtSheetPreviewSpec,
+  getBulkArtGroupSummaries,
   getDefaultArtPrompt,
   getStarterFactionBlueprints,
   isAiTokenReady,
@@ -93,6 +96,7 @@ import {
   type ArtSheetKind,
   type BuilderArtTarget,
   type BuilderChatMessage,
+  type BulkArtGroupId,
   type SimpleSpellMode,
   type StageProgressEvent,
 } from '../factionBuilder';
@@ -339,8 +343,12 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const [artStudio, setArtStudio] = useState<
     | { mode: 'single'; target: BuilderArtTarget }
     | { mode: 'sheet'; kinds: ArtSheetKind[] }
+    | { mode: 'bulk' }
     | null
   >(null);
+  const [bulkSelectedGroups, setBulkSelectedGroups] = useState<BulkArtGroupId[]>(ALL_BULK_ART_GROUP_IDS);
+  const [bulkSkipExisting, setBulkSkipExisting] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ current: number; total: number; label: string } | null>(null);
   const [artPromptDraft, setArtPromptDraft] = useState('');
   const [artDirectionDraft, setArtDirectionDraft] = useState('');
   const [artAdvancedSvgOpen, setArtAdvancedSvgOpen] = useState(false);
@@ -350,6 +358,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const stageBodyRef = useRef<HTMLDivElement>(null);
+  const bulkCancelRef = useRef(false);
 
   const balance = useMemo(() => analyzeFactionBalance(bundle), [bundle]);
   const bundleJson = useMemo(() => exportCustomFactionJson(bundle), [bundle]);
@@ -547,11 +556,14 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const handleOpenSingleArt = (target: BuilderArtTarget) => {
     const asset = getAssetForTarget(bundle, target);
     const preview = getDefaultArtPrompt(bundle, target);
+    const savedPrompt = asset?.artPrompt?.trim() ?? '';
+    const isLegacySheetPrompt = /Cell\s+1\s*\(row|===\s*Sheet\s+\d+/i.test(savedPrompt);
     setArtStudio({ mode: 'single', target });
-    setArtPromptDraft(asset?.artPrompt?.trim() || preview.defaultPrompt);
+    setArtPromptDraft(savedPrompt && !isLegacySheetPrompt ? savedPrompt : preview.defaultPrompt);
     setArtDirectionDraft(getInitialArtDirection());
     setArtAdvancedSvgOpen(false);
     setArtStudioFeedback(null);
+    setBulkProgress(null);
     setArtEditorSvg(asset?.svg ?? '');
     setArtEditorError(null);
   };
@@ -563,6 +575,21 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     setArtDirectionDraft(getInitialArtDirection());
     setArtAdvancedSvgOpen(false);
     setArtStudioFeedback(null);
+    setBulkProgress(null);
+    setArtEditorSvg('');
+    setArtEditorError(null);
+  };
+
+  const handleOpenBulkArt = () => {
+    const hasAnyCustom = getBulkArtGroupSummaries(bundle).some((g) => g.existingCustomCount > 0);
+    setArtStudio({ mode: 'bulk' });
+    setBulkSelectedGroups(ALL_BULK_ART_GROUP_IDS);
+    setBulkSkipExisting(hasAnyCustom);
+    setArtDirectionDraft(getInitialArtDirection());
+    setArtPromptDraft('');
+    setArtAdvancedSvgOpen(false);
+    setArtStudioFeedback(null);
+    setBulkProgress(null);
     setArtEditorSvg('');
     setArtEditorError(null);
   };
@@ -583,6 +610,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
     setBusy(true);
     setArtStudioFeedback(null);
+    bulkCancelRef.current = false;
     try {
       if (artStudio.mode === 'single') {
         const next = await upgradeAssetWithGeminiImage(
@@ -596,6 +624,61 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
         setArtStudioFeedback(`Updated ${label} with cohesive HD art.`);
         setLastUpdateBanner({ title: 'AI Art Updated', items: [`Art: ${label}`] });
         pushToast(`Updated ${label} to HD art!`);
+      } else if (artStudio.mode === 'bulk') {
+        const plan = buildBulkArtGenerationPlan(baseBundle, bulkSelectedGroups, {
+          skipExisting: bulkSkipExisting,
+        });
+        if (plan.steps.length === 0) {
+          setArtStudioFeedback(
+            "All selected assets already have custom AI art (uncheck 'Skip assets that already have custom AI art' to regenerate them).",
+          );
+          return;
+        }
+        const extraNote = artPromptDraft.trim();
+        let next = baseBundle;
+        let totalUpdated = 0;
+        let completedSteps = 0;
+        const completedLabels: string[] = [];
+
+        for (let i = 0; i < plan.steps.length; i++) {
+          if (bulkCancelRef.current) break;
+          const step = plan.steps[i];
+          setBulkProgress({ current: i + 1, total: plan.steps.length, label: step.label });
+          if (step.mode === 'single') {
+            const singlePrompt = extraNote
+              ? `${getDefaultArtPrompt(next, step.target).defaultPrompt} Extra direction: ${extraNote}`
+              : undefined;
+            next = await upgradeAssetWithGeminiImage(tokenConfig, next, step.target, {
+              customPrompt: singlePrompt,
+              artDirection: trimmedDir,
+            });
+            totalUpdated += 1;
+          } else {
+            const sheetPrompt = extraNote
+              ? `${getArtSheetPreviewSpec(next, [step.sheetKind]).defaultPrompt}\nExtra direction: ${extraNote}`
+              : undefined;
+            const res = await generateFactionArtSheet(tokenConfig, next, step.sheetKind, {
+              customPrompt: sheetPrompt,
+              artDirection: trimmedDir,
+            });
+            next = res.bundle;
+            totalUpdated += res.updatedCount;
+          }
+          completedSteps += 1;
+          completedLabels.push(step.label);
+          commitBundle(next);
+        }
+
+        const cancelled = bulkCancelRef.current;
+        const msg = cancelled
+          ? `Stopped after ${completedSteps}/${plan.steps.length} calls (${totalUpdated} assets saved).`
+          : `Bulk complete: updated ${totalUpdated} assets across ${completedSteps} API calls.`;
+        setArtStudioFeedback(msg);
+        setLastUpdateBanner({
+          title: cancelled ? `Bulk AI Art Stopped (${totalUpdated} assets)` : `All Faction AI Art Updated (${totalUpdated} assets)`,
+          items: completedLabels.slice(0, 6),
+        });
+        pushToast(msg);
       } else {
         const calls = artStudio.kinds.length;
         const perSheetPrompts = splitMultiSheetPrompt(artPromptDraft, artStudio.kinds);
@@ -627,6 +710,8 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       pushToast(msg);
     } finally {
       setBusy(false);
+      setBulkProgress(null);
+      bulkCancelRef.current = false;
     }
   };
 
@@ -1304,7 +1389,10 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     </div>
                   </div>
                   <div className="fb-inline-actions" style={{ marginTop: 10 }}>
-                    <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['icons'])}>
+                    <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={handleOpenBulkArt}>
+                      <Sparkles size={13} /> Generate All Faction Art (Bulk)
+                    </button>
+                    <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSheetArt(['icons'])}>
                       <Sparkles size={13} /> AI Sheet: Icons (4 items · 1 call)
                     </button>
                     <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'townPanorama' })}>
@@ -1538,6 +1626,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                         <button type="button" className="hud-icon-btn" onClick={() => setSpriteFlipped((v) => !v)}>Flip Facing</button>
                         <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['creatures_t1_t4', 'creatures_t5_t7'])}>
                           <Sparkles size={13} /> AI Sheet: All 14 Sprites (2 calls)
+                        </button>
+                        <button type="button" className="hud-icon-btn fb-accent-btn" disabled={busy} onClick={() => handleOpenSheetArt(['creature_portraits_t1_t4', 'creature_portraits_t5_t7'])}>
+                          <Sparkles size={13} /> AI Sheet: All 14 Portraits (2 calls)
                         </button>
                         <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => handleOpenSingleArt({ kind: 'creatureSprite', id: selectedCreature.id, label: selectedCreature.name })}>
                           <Sparkles size={13} /> AI Art: This Sprite
@@ -1901,7 +1992,26 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
             {/* SPELLS & RELICS TAB */}
             {activeTab === 'spells' && (
-              <div className="fb-overview-grid">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="fb-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h3 className="fb-card-title" style={{ margin: 0 }}>Spells &amp; Relics Art Studio</h3>
+                    <div className="fb-muted" style={{ fontSize: '0.75rem', marginTop: 2 }}>
+                      Paint cohesive icons for all spells and relics in one batch — or customize each icon individually below.
+                    </div>
+                  </div>
+                  <div className="fb-inline-actions">
+                    <button
+                      type="button"
+                      className="hud-icon-btn fb-accent-btn"
+                      disabled={busy || (bundle.spells.length === 0 && bundle.artifacts.length === 0)}
+                      onClick={() => handleOpenSheetArt(['spells_relics'])}
+                    >
+                      <Sparkles size={13} /> AI Sheet: All Spells &amp; Relics (1 call)
+                    </button>
+                  </div>
+                </div>
+                <div className="fb-overview-grid">
                 <div className="fb-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <h3 className="fb-card-title" style={{ margin: 0 }}>Custom Faction Spells ({bundle.spells.length}/8)</h3>
@@ -2258,6 +2368,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   )}
                 </div>
               </div>
+              </div>
             )}
 
             {/* TOWN & BUILDINGS TAB */}
@@ -2491,21 +2602,33 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       {artStudio && (() => {
         const singlePreview = artStudio.mode === 'single' ? getDefaultArtPrompt(bundle, artStudio.target) : null;
         const sheetSpec = artStudio.mode === 'sheet' ? getArtSheetPreviewSpec(bundle, artStudio.kinds) : null;
-        const studioTitle = singlePreview ? singlePreview.title : sheetSpec!.title;
-        const scopeLabel = singlePreview ? singlePreview.scopeLabel : sheetSpec!.scopeLabel;
-        const defaultPrompt = singlePreview ? singlePreview.defaultPrompt : sheetSpec!.defaultPrompt;
+        const bulkSummaries = artStudio.mode === 'bulk' ? getBulkArtGroupSummaries(bundle) : null;
+        const bulkPlan = artStudio.mode === 'bulk'
+          ? buildBulkArtGenerationPlan(bundle, bulkSelectedGroups, { skipExisting: bulkSkipExisting })
+          : null;
+        const studioTitle = singlePreview
+          ? singlePreview.title
+          : sheetSpec
+            ? sheetSpec.title
+            : 'Generate All Faction Art (Bulk Approval)';
+        const scopeLabel = singlePreview
+          ? singlePreview.scopeLabel
+          : sheetSpec
+            ? sheetSpec.scopeLabel
+            : `Updates ${bulkPlan!.totalAssets} Asset${bulkPlan!.totalAssets === 1 ? '' : 's'} · ${bulkPlan!.totalCalls} API Call${bulkPlan!.totalCalls === 1 ? '' : 's'}`;
+        const defaultPrompt = singlePreview ? singlePreview.defaultPrompt : sheetSpec ? sheetSpec.defaultPrompt : '';
         const currentAsset = artStudio.mode === 'single' ? getAssetForTarget(bundle, artStudio.target) : undefined;
         const geminiReady = aiReady && tokenConfig.provider === 'gemini';
 
         return (
-          <div className="fb-art-modal-backdrop" onClick={() => setArtStudio(null)} role="dialog" aria-modal="true" aria-label={`AI Art Studio — ${studioTitle}`}>
+          <div className="fb-art-modal-backdrop" onClick={() => { if (!busy) setArtStudio(null); }} role="dialog" aria-modal="true" aria-label={`AI Art Studio — ${studioTitle}`}>
             <div className="fb-art-modal hud-glass-strong" onClick={(e) => e.stopPropagation()}>
               <div className="fb-popover-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
                   <strong className="font-display">AI Art Studio — {studioTitle}</strong>
                   <span className="fb-badge">{scopeLabel}</span>
                 </div>
-                <button type="button" className="hud-icon-btn" onClick={() => setArtStudio(null)} aria-label="Close AI Art Studio">
+                <button type="button" className="hud-icon-btn" disabled={busy} onClick={() => setArtStudio(null)} aria-label="Close AI Art Studio">
                   <X size={15} />
                 </button>
               </div>
@@ -2529,6 +2652,69 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     >
                       <RefreshCw size={13} /> Reset to Template HD
                     </button>
+                  </div>
+                ) : artStudio.mode === 'bulk' ? (
+                  <div className="fb-art-scope-panel">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ fontSize: '0.78rem', color: '#f7dc84' }}>
+                        Asset Groups ({bulkSelectedGroups.length}/{bulkSummaries!.length})
+                      </strong>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="fb-link-btn"
+                          disabled={busy}
+                          onClick={() => setBulkSelectedGroups(ALL_BULK_ART_GROUP_IDS)}
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          className="fb-link-btn"
+                          disabled={busy}
+                          onClick={() => setBulkSelectedGroups([])}
+                        >
+                          None
+                        </button>
+                      </div>
+                    </div>
+                    <label className="fb-bulk-skip-toggle">
+                      <input
+                        type="checkbox"
+                        checked={bulkSkipExisting}
+                        disabled={busy}
+                        onChange={(e) => setBulkSkipExisting(e.target.checked)}
+                      />
+                      <span>Skip assets that already have custom AI art</span>
+                    </label>
+                    <div className="fb-bulk-checklist">
+                      {bulkSummaries!.map((grp) => {
+                        const checked = bulkSelectedGroups.includes(grp.id);
+                        return (
+                          <label key={grp.id} className="fb-bulk-row">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={busy}
+                              onChange={() => {
+                                setBulkSelectedGroups((prev) =>
+                                  prev.includes(grp.id)
+                                    ? prev.filter((id) => id !== grp.id)
+                                    : [...prev, grp.id],
+                                );
+                              }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontWeight: 600 }}>{grp.label}</div>
+                              <div className="fb-bulk-row-meta">
+                                <span>{grp.existingCustomCount}/{grp.totalAssets} custom</span>
+                                <span>{grp.callCount} {grp.callCount === 1 ? 'call' : 'calls'}</span>
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : (
                   <div className="fb-art-scope-panel">
@@ -2555,34 +2741,63 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     <span>Shared Faction Art Direction (kept cohesive across all assets)</span>
                     <textarea
                       className="homm-input fb-art-studio-prompt"
-                      rows={2}
+                      rows={artStudio.mode === 'bulk' ? 3 : 2}
                       value={artDirectionDraft}
+                      disabled={busy}
                       onChange={(e) => setArtDirectionDraft(e.target.value)}
                       placeholder={buildFactionCohesionBrief(bundle)}
                     />
                     <span className="fb-muted">
-                      Existing custom assets (e.g. sprite/crest) are automatically sent as visual anchors so generated art matches your faction theme.
+                      {artStudio.mode === 'bulk'
+                        ? 'Faction Crest & Town Panorama run first so all creatures, heroes, icons, and buildings reuse them as visual anchors.'
+                        : 'Existing custom assets (e.g. sprite/crest) are automatically sent as visual anchors so generated art matches your faction theme.'}
                     </span>
                   </label>
 
-                  <label className="fb-field">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span>Prompt for {studioTitle}</span>
-                      <button
-                        type="button"
-                        className="hud-icon-btn"
-                        onClick={() => setArtPromptDraft(defaultPrompt)}
-                      >
-                        <RefreshCw size={12} /> Reset Default Prompt
-                      </button>
+                  {artStudio.mode === 'bulk' ? (
+                    <label className="fb-field">
+                      <span>Optional Extra Instructions for All Selected Assets</span>
+                      <textarea
+                        className="homm-input fb-art-studio-prompt"
+                        rows={3}
+                        disabled={busy}
+                        value={artPromptDraft}
+                        onChange={(e) => setArtPromptDraft(e.target.value)}
+                        placeholder="e.g. bright stadium dusk lighting, bold emerald & gold heraldic trim, crisp dark-fantasy oil-paint finish"
+                      />
+                    </label>
+                  ) : (
+                    <label className="fb-field">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span>Prompt for {studioTitle}</span>
+                        <button
+                          type="button"
+                          className="hud-icon-btn"
+                          onClick={() => setArtPromptDraft(defaultPrompt)}
+                        >
+                          <RefreshCw size={12} /> Reset Default Prompt
+                        </button>
+                      </div>
+                      <textarea
+                        className="homm-input fb-art-studio-prompt"
+                        rows={artStudio.mode === 'sheet' ? 6 : 4}
+                        value={artPromptDraft}
+                        onChange={(e) => setArtPromptDraft(e.target.value)}
+                      />
+                    </label>
+                  )}
+
+                  {artStudio.mode === 'bulk' && bulkProgress && (
+                    <div className="fb-bulk-progress" role="status">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>Step {bulkProgress.current}/{bulkProgress.total}: {bulkProgress.label}</span>
+                        <span>{Math.round((bulkProgress.current / bulkProgress.total) * 100)}%</span>
+                      </div>
+                      <div className="fb-bulk-progress-bar">
+                        <div style={{ width: `${Math.round((bulkProgress.current / bulkProgress.total) * 100)}%` }} />
+                      </div>
                     </div>
-                    <textarea
-                      className="homm-input fb-art-studio-prompt"
-                      rows={artStudio.mode === 'sheet' ? 6 : 4}
-                      value={artPromptDraft}
-                      onChange={(e) => setArtPromptDraft(e.target.value)}
-                    />
-                  </label>
+                  )}
 
                   {artStudioFeedback && (
                     <div className={`fb-art-feedback ${artStudioFeedback.startsWith('Error:') ? 'is-error' : 'is-success'}`}>
@@ -2591,11 +2806,26 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                   )}
 
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="homm-btn" onClick={() => setArtStudio(null)}>Close</button>
+                    {artStudio.mode === 'bulk' && busy ? (
+                      <button
+                        type="button"
+                        className="homm-btn fb-danger-btn"
+                        onClick={() => {
+                          bulkCancelRef.current = true;
+                          pushToast('Stopping after current API call finishes…');
+                        }}
+                      >
+                        Stop After Current Step
+                      </button>
+                    ) : (
+                      <button type="button" className="homm-btn" disabled={busy} onClick={() => setArtStudio(null)}>
+                        Close
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="homm-btn fb-accent-btn"
-                      disabled={busy}
+                      disabled={busy || (geminiReady && artStudio.mode === 'bulk' && bulkPlan!.totalCalls === 0)}
                       onClick={() => void handleRunArtStudio()}
                     >
                       {!geminiReady ? (
@@ -2603,10 +2833,16 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                           <Sparkles size={14} /> Connect Gemini API Key
                         </>
                       ) : busy ? (
-                        'Generating HD Art…'
+                        artStudio.mode === 'bulk' && bulkProgress
+                          ? `Generating (${bulkProgress.current}/${bulkProgress.total})…`
+                          : 'Generating HD Art…'
                       ) : artStudio.mode === 'single' ? (
                         <>
                           <Sparkles size={14} /> Generate HD Art (1 Call)
+                        </>
+                      ) : artStudio.mode === 'bulk' ? (
+                        <>
+                          <Sparkles size={14} /> Approve &amp; Generate ({bulkPlan!.totalAssets} Assets · {bulkPlan!.totalCalls} {bulkPlan!.totalCalls === 1 ? 'Call' : 'Calls'})
                         </>
                       ) : (
                         <>

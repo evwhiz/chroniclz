@@ -53,6 +53,9 @@ export type ArtSheetKind =
   | 'heroes'
   | 'creatures_t1_t4'
   | 'creatures_t5_t7'
+  | 'creature_portraits_t1_t4'
+  | 'creature_portraits_t5_t7'
+  | 'spells_relics'
   | 'icons'
   | 'buildings_t1_t4'
   | 'buildings_t5_special';
@@ -1056,7 +1059,7 @@ function getEntriesForSheetKind(
       anchorCategory: 'portrait',
       entries: bundle.heroes.slice(0, 4).map((h) => ({
         target: { kind: 'heroPortrait', id: h.id, label: h.name },
-        label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, specialty: ${h.specialty.label}, ${mood}; ${bundle.meta.name} theme: ${shortTheme})`,
+        label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, specialty: ${h.specialty.label}, ${mood})`,
       })),
     };
   }
@@ -1072,7 +1075,7 @@ function getEntriesForSheetKind(
         .slice(0, 8)
         .map((c) => ({
           target: { kind: 'creatureSprite', id: c.id, label: c.name },
-          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'}, ${bundle.meta.name} theme: ${shortTheme})`,
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'})`,
         })),
     };
   }
@@ -1080,7 +1083,7 @@ function getEntriesForSheetKind(
     return {
       cols: 3,
       rows: 2,
-      aspectRatio: '16:9',
+      aspectRatio: '3:2',
       preserveAlpha: true,
       anchorCategory: 'creature',
       entries: bundle.creatures
@@ -1088,8 +1091,63 @@ function getEntriesForSheetKind(
         .slice(0, 6)
         .map((c) => ({
           target: { kind: 'creatureSprite', id: c.id, label: c.name },
-          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'}, ${bundle.meta.name} theme: ${shortTheme})`,
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'})`,
         })),
+    };
+  }
+  if (kind === 'creature_portraits_t1_t4') {
+    return {
+      cols: 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'portrait',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 1 && c.tier <= 4)
+        .slice(0, 8)
+        .map((c) => ({
+          target: { kind: 'creaturePortrait', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} bust portrait (${mood}, ${bundle.meta.accentHex} frame)`,
+        })),
+    };
+  }
+  if (kind === 'creature_portraits_t5_t7') {
+    return {
+      cols: 3,
+      rows: 2,
+      aspectRatio: '3:2',
+      preserveAlpha: false,
+      anchorCategory: 'portrait',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 5 && c.tier <= 7)
+        .slice(0, 6)
+        .map((c) => ({
+          target: { kind: 'creaturePortrait', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} bust portrait (${mood}, ${bundle.meta.accentHex} frame)`,
+        })),
+    };
+  }
+  if (kind === 'spells_relics') {
+    const entries = [
+      ...bundle.spells.map((s) => ({
+        target: { kind: 'spellIcon' as const, id: s.id, label: s.name },
+        label: `Spell icon: ${s.name} (${s.school} magic — ${s.description.slice(0, 72)})`,
+      })),
+      ...bundle.artifacts.map((a) => ({
+        target: { kind: 'artifactIcon' as const, id: a.id, label: a.name },
+        label: `Relic icon: ${a.name} (${a.slotType} — ${a.description.slice(0, 72)})`,
+      })),
+    ].slice(0, 10);
+    const rows = entries.length <= 2 ? 1 : 2;
+    const cols = Math.max(2, Math.ceil(entries.length / rows));
+    const aspectRatio = cols / rows >= 1.5 ? '16:9' : cols / rows >= 1.3 ? '3:2' : '1:1';
+    return {
+      cols,
+      rows,
+      aspectRatio,
+      preserveAlpha: false,
+      anchorCategory: 'icon',
+      entries,
     };
   }
   if (kind === 'buildings_t1_t4') {
@@ -1098,7 +1156,7 @@ function getEntriesForSheetKind(
       .slice(0, 8)
       .map((b) => ({
         target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
-        label: `Building icon: ${b.name} (${b.description}; ${bundle.meta.name} ${bundle.meta.nativeTerrain} architecture reflecting ${shortTheme})`,
+        label: `Building icon: ${b.name} (${b.description.slice(0, 72)})`,
       }));
     return {
       cols: 4,
@@ -1117,7 +1175,7 @@ function getEntriesForSheetKind(
       .slice(0, 10)
       .map((b) => ({
         target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
-        label: `Building icon: ${b.name} (${b.description}; ${bundle.meta.name} ${bundle.meta.nativeTerrain} architecture reflecting ${shortTheme})`,
+        label: `Building icon: ${b.name} (${b.description.slice(0, 72)})`,
       }));
     return {
       cols: entries.length > 8 ? 5 : 4,
@@ -1137,22 +1195,22 @@ function getEntriesForSheetKind(
     entries: [
       {
         target: { kind: 'crest' },
-        label: `Heraldic shield crest for ${bundle.meta.name} featuring ${shortTheme} motifs (colors ${bundle.meta.accentHex}/${bundle.meta.secondaryHex})`,
+        label: `Heraldic shield crest for ${bundle.meta.name} (${bundle.meta.accentHex}/${bundle.meta.secondaryHex})`,
       },
       {
         target: { kind: 'townMapIcon' },
-        label: `3/4 isometric town map icon for ${bundle.meta.name} on ${bundle.meta.nativeTerrain} reflecting ${shortTheme} architecture & banners`,
+        label: `3/4 isometric town map icon for ${bundle.meta.name} on ${bundle.meta.nativeTerrain}`,
       },
       ...(bundle.spells[0]
         ? [{
             target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name },
-            label: `Spell emblem: ${bundle.spells[0].name} (${bundle.spells[0].description}; ${bundle.meta.name} theme: ${shortTheme})`,
+            label: `Spell emblem: ${bundle.spells[0].name} (${bundle.spells[0].description.slice(0, 72)})`,
           }]
         : []),
       ...(bundle.artifacts[0]
         ? [{
             target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name },
-            label: `Relic icon: ${bundle.artifacts[0].name} (${bundle.artifacts[0].description}; ${bundle.meta.name} theme: ${shortTheme})`,
+            label: `Relic icon: ${bundle.artifacts[0].name} (${bundle.artifacts[0].description.slice(0, 72)})`,
           }]
         : []),
     ],
@@ -1169,6 +1227,12 @@ function sheetTitleForKind(kind: ArtSheetKind): string {
       return 'Creatures T1–T4 Sprite Sheet';
     case 'creatures_t5_t7':
       return 'Creatures T5–T7 Sprite Sheet';
+    case 'creature_portraits_t1_t4':
+      return 'Creature Portraits T1–T4 Sheet';
+    case 'creature_portraits_t5_t7':
+      return 'Creature Portraits T5–T7 Sheet';
+    case 'spells_relics':
+      return 'All Spells & Relics Icons Sheet';
     case 'buildings_t1_t4':
       return 'Town Dwellings T1–T4 Sheet';
     case 'buildings_t5_special':
@@ -1183,10 +1247,13 @@ export function splitMultiSheetPrompt(customPrompt: string, kinds: ArtSheetKind[
   if (matches.length !== kinds.length) {
     return kinds.map(() => customPrompt);
   }
+  const leadingHeader = customPrompt.slice(0, matches[0].index ?? 0).trim();
   return matches.map((m, idx) => {
     const start = (m.index ?? 0) + m[0].length;
     const end = idx + 1 < matches.length ? (matches[idx + 1].index ?? customPrompt.length) : customPrompt.length;
-    return customPrompt.slice(start, end).trim() || customPrompt;
+    const body = customPrompt.slice(start, end).trim();
+    if (!body) return customPrompt;
+    return leadingHeader ? `${leadingHeader}\n${body}` : body;
   });
 }
 
@@ -1195,7 +1262,8 @@ export function getArtSheetPreviewSpec(
   kinds: ArtSheetKind[],
 ): ArtSheetPreviewSpec {
   const affectedItems: Array<{ target: BuilderArtTarget; label: string; kind: ArtSheetKind }> = [];
-  const promptLines: string[] = [];
+  const shortTheme = extractVisualThemeSnippet(bundle);
+  const promptLines: string[] = [`Theme (${bundle.meta.name}): ${shortTheme}`];
   for (let sIdx = 0; sIdx < kinds.length; sIdx++) {
     const k = kinds[sIdx];
     const { cols, entries } = getEntriesForSheetKind(bundle, k);
@@ -1219,7 +1287,9 @@ export function getArtSheetPreviewSpec(
       ? sheetTitleForKind(kinds[0])
       : kinds.includes('buildings_t1_t4') && kinds.includes('buildings_t5_special')
         ? 'All Town Buildings (2 Sheets)'
-        : 'All 14 Creature Sprites (2 Sheets)';
+        : kinds.includes('creature_portraits_t1_t4') && kinds.includes('creature_portraits_t5_t7')
+          ? 'All 14 Creature Portraits (2 Sheets)'
+          : 'All 14 Creature Sprites (2 Sheets)';
 
   return {
     title,
@@ -1228,6 +1298,163 @@ export function getArtSheetPreviewSpec(
     affectedItems,
     defaultPrompt: promptLines.join('\n'),
   };
+}
+
+export type BulkArtGroupId =
+  | 'crest'
+  | 'townPanorama'
+  | 'townMapIcon'
+  | 'combatArena'
+  | 'creatureSprites'
+  | 'creaturePortraits'
+  | 'heroPortraits'
+  | 'spellsRelics'
+  | 'townBuildings';
+
+export interface BulkArtGroupSummary {
+  id: BulkArtGroupId;
+  label: string;
+  totalAssets: number;
+  existingCustomCount: number;
+  callCount: number;
+}
+
+export type BulkArtStep =
+  | { groupId: BulkArtGroupId; label: string; mode: 'single'; target: BuilderArtTarget; assetCount: 1 }
+  | { groupId: BulkArtGroupId; label: string; mode: 'sheet'; sheetKind: ArtSheetKind; assetCount: number };
+
+export const ALL_BULK_ART_GROUP_IDS: BulkArtGroupId[] = [
+  'crest',
+  'townPanorama',
+  'townMapIcon',
+  'combatArena',
+  'creatureSprites',
+  'creaturePortraits',
+  'heroPortraits',
+  'spellsRelics',
+  'townBuildings',
+];
+
+function hasCustomArtForTarget(bundle: CustomFactionBundle, target: BuilderArtTarget): boolean {
+  switch (target.kind) {
+    case 'crest':
+      return Boolean(bundle.assets.crest);
+    case 'townPanorama':
+      return Boolean(bundle.assets.townPanorama);
+    case 'townMapIcon':
+      return Boolean(bundle.assets.townMapIcon);
+    case 'combatArena':
+      return Boolean(bundle.assets.combatArena);
+    case 'creatureSprite':
+      return Boolean(bundle.assets.creatureSprites[target.id]);
+    case 'creaturePortrait':
+      return Boolean(bundle.assets.creaturePortraits[target.id]);
+    case 'heroPortrait':
+      return Boolean(bundle.assets.heroPortraits[target.id]);
+    case 'spellIcon':
+      return Boolean(bundle.assets.spellIcons[target.id]);
+    case 'buildingIcon':
+      return Boolean(bundle.assets.buildingIcons[target.id]);
+    case 'artifactIcon':
+      return Boolean(bundle.assets.artifactIcons[target.id]);
+  }
+}
+
+function getBulkStepsForGroup(bundle: CustomFactionBundle, groupId: BulkArtGroupId): BulkArtStep[] {
+  const sheetStep = (label: string, sheetKind: ArtSheetKind): BulkArtStep[] => {
+    const count = getEntriesForSheetKind(bundle, sheetKind).entries.length;
+    return count > 0 ? [{ groupId, label, mode: 'sheet', sheetKind, assetCount: count }] : [];
+  };
+  switch (groupId) {
+    case 'crest':
+      return [{ groupId, label: 'Faction Crest', mode: 'single', target: { kind: 'crest' }, assetCount: 1 }];
+    case 'townPanorama':
+      return [{ groupId, label: 'Town Panorama', mode: 'single', target: { kind: 'townPanorama' }, assetCount: 1 }];
+    case 'townMapIcon':
+      return [{ groupId, label: 'Town Map Icon', mode: 'single', target: { kind: 'townMapIcon' }, assetCount: 1 }];
+    case 'combatArena':
+      return [{ groupId, label: 'Combat Arena', mode: 'single', target: { kind: 'combatArena' }, assetCount: 1 }];
+    case 'creatureSprites':
+      return [
+        ...sheetStep('Creature Sprites T1–T4', 'creatures_t1_t4'),
+        ...sheetStep('Creature Sprites T5–T7', 'creatures_t5_t7'),
+      ];
+    case 'creaturePortraits':
+      return [
+        ...sheetStep('Creature Portraits T1–T4', 'creature_portraits_t1_t4'),
+        ...sheetStep('Creature Portraits T5–T7', 'creature_portraits_t5_t7'),
+      ];
+    case 'heroPortraits':
+      return sheetStep('Hero Portraits', 'heroes');
+    case 'spellsRelics':
+      return sheetStep('Spells & Relics Icons', 'spells_relics');
+    case 'townBuildings':
+      return [
+        ...sheetStep('Town Dwellings T1–T4', 'buildings_t1_t4'),
+        ...sheetStep('Town Dwellings T5–T7 & Specials', 'buildings_t5_special'),
+      ];
+  }
+}
+
+export function getBulkArtGroupSummaries(bundle: CustomFactionBundle): BulkArtGroupSummary[] {
+  const labelMap: Record<BulkArtGroupId, string> = {
+    crest: 'Faction Crest (Anchor)',
+    townPanorama: 'Town Panorama (Anchor)',
+    townMapIcon: 'Town Map Icon',
+    combatArena: 'Combat Arena',
+    creatureSprites: 'All 14 Creature Sprites',
+    creaturePortraits: 'All 14 Creature Portraits',
+    heroPortraits: 'Hero Portraits',
+    spellsRelics: 'Spells & Relics Icons',
+    townBuildings: 'All Town Buildings',
+  };
+  return ALL_BULK_ART_GROUP_IDS.map((id) => {
+    const steps = getBulkStepsForGroup(bundle, id);
+    let totalAssets = 0;
+    let existingCustomCount = 0;
+    for (const s of steps) {
+      if (s.mode === 'single') {
+        totalAssets += 1;
+        if (hasCustomArtForTarget(bundle, s.target)) existingCustomCount += 1;
+      } else {
+        const entries = getEntriesForSheetKind(bundle, s.sheetKind).entries;
+        totalAssets += entries.length;
+        existingCustomCount += entries.filter((e) => hasCustomArtForTarget(bundle, e.target)).length;
+      }
+    }
+    return { id, label: labelMap[id], totalAssets, existingCustomCount, callCount: steps.length };
+  });
+}
+
+export function buildBulkArtGenerationPlan(
+  bundle: CustomFactionBundle,
+  selectedGroupIds: BulkArtGroupId[],
+  opts?: { skipExisting?: boolean },
+): { steps: BulkArtStep[]; totalAssets: number; totalCalls: number } {
+  const selected = new Set(selectedGroupIds);
+  // Always run crest and townPanorama first so later calls inherit them as visual anchors
+  const orderedGroups = ALL_BULK_ART_GROUP_IDS.filter((id) => selected.has(id));
+  const steps: BulkArtStep[] = [];
+  let totalAssets = 0;
+
+  for (const gId of orderedGroups) {
+    for (const step of getBulkStepsForGroup(bundle, gId)) {
+      if (opts?.skipExisting) {
+        if (step.mode === 'single') {
+          if (hasCustomArtForTarget(bundle, step.target)) continue;
+        } else {
+          const entries = getEntriesForSheetKind(bundle, step.sheetKind).entries;
+          if (entries.length > 0 && entries.every((e) => hasCustomArtForTarget(bundle, e.target))) {
+            continue;
+          }
+        }
+      }
+      steps.push(step);
+      totalAssets += step.assetCount;
+    }
+  }
+
+  return { steps, totalAssets, totalCalls: steps.length };
 }
 
 export async function generateSvgArtBatch(
@@ -1543,11 +1770,98 @@ export async function loadStyleAnchorInlineData(
   return loaded.filter((x): x is GeminiContentPart => x !== null);
 }
 
+/**
+ * Removes small detached foreground fragments (e.g., clipped staffs or limbs bleeding
+ * across from an adjacent grid cell in a sprite sheet) while keeping the main sprite intact.
+ */
+export function pruneDisconnectedSheetArtifacts(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+): void {
+  const total = w * h;
+  const labels = new Int32Array(total);
+  const queue = new Int32Array(total);
+  const comps: Array<{ id: number; count: number; minX: number; maxX: number }> = [];
+  let nextId = 1;
+
+  for (let start = 0; start < total; start++) {
+    if (labels[start] !== 0 || rgba[start * 4 + 3] <= 24) continue;
+    const id = nextId++;
+    let head = 0;
+    let tail = 0;
+    let minX = w;
+    let maxX = 0;
+    labels[start] = id;
+    queue[tail++] = start;
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (x > 0 && labels[idx - 1] === 0 && rgba[(idx - 1) * 4 + 3] > 24) {
+        labels[idx - 1] = id;
+        queue[tail++] = idx - 1;
+      }
+      if (x + 1 < w && labels[idx + 1] === 0 && rgba[(idx + 1) * 4 + 3] > 24) {
+        labels[idx + 1] = id;
+        queue[tail++] = idx + 1;
+      }
+      if (y > 0 && labels[idx - w] === 0 && rgba[(idx - w) * 4 + 3] > 24) {
+        labels[idx - w] = id;
+        queue[tail++] = idx - w;
+      }
+      if (y + 1 < h && labels[idx + w] === 0 && rgba[(idx + w) * 4 + 3] > 24) {
+        labels[idx + w] = id;
+        queue[tail++] = idx + w;
+      }
+    }
+
+    comps.push({ id, count: tail, minX, maxX });
+  }
+
+  if (comps.length <= 1) return;
+
+  let main = comps[0];
+  for (let i = 1; i < comps.length; i++) {
+    if (comps[i].count > main.count) main = comps[i];
+  }
+
+  const minGap = Math.max(8, Math.round(w * 0.06));
+  const edgeBand = Math.max(3, Math.round(w * 0.04));
+  const dropIds = new Set<number>();
+
+  for (const comp of comps) {
+    if (comp.id === main.id) continue;
+    if (comp.count >= main.count * 0.35) continue;
+    const horizGap =
+      comp.maxX < main.minX
+        ? main.minX - comp.maxX
+        : comp.minX > main.maxX
+          ? comp.minX - main.maxX
+          : 0;
+    const touchesSideEdge = comp.minX <= edgeBand || comp.maxX >= w - 1 - edgeBand;
+    if (horizGap >= minGap || (touchesSideEdge && horizGap >= 4)) {
+      dropIds.add(comp.id);
+    }
+  }
+
+  if (dropIds.size === 0) return;
+  for (let i = 0; i < total; i++) {
+    if (dropIds.has(labels[i])) {
+      rgba[i * 4 + 3] = 0;
+    }
+  }
+}
+
 function chromaKeyAndFitCanvas(
   sourceCanvas: HTMLCanvasElement,
   outW: number,
   outH: number,
   preserveAlpha: boolean,
+  isSheetCell = false,
 ): string {
   const sCtx = sourceCanvas.getContext('2d');
   if (!sCtx) return sourceCanvas.toDataURL('image/png');
@@ -1612,6 +1926,9 @@ function chromaKeyAndFitCanvas(
       d[o] = Math.min(d[o], cap);
       d[o + 2] = Math.min(d[o + 2], cap);
     }
+  }
+  if (isSheetCell) {
+    pruneDisconnectedSheetArtifacts(d, w, h);
   }
   sCtx.putImageData(imgData, 0, 0);
 
@@ -1845,9 +2162,11 @@ export async function generateFactionArtSheet(
   const model = await discoverGeminiImageModel(config);
   const anchors = await loadStyleAnchorInlineData(bundle.visualTemplate, anchorCategory);
   const cohesionRefs = kind === 'icons' ? [] : getCohesionAnchorParts(bundle);
-  const defaultCellPrompt = entries
-    .map((e, idx) => `Cell ${idx + 1} (row ${Math.floor(idx / cols) + 1}, col ${(idx % cols) + 1}): ${e.label}`)
-    .join('\n');
+  const shortTheme = extractVisualThemeSnippet(bundle);
+  const defaultCellPrompt = [
+    `Theme (${bundle.meta.name}): ${shortTheme}`,
+    ...entries.map((e, idx) => `Cell ${idx + 1} (row ${Math.floor(idx / cols) + 1}, col ${(idx % cols) + 1}): ${e.label}`),
+  ].join('\n');
   const cellPrompt = opts?.customPrompt?.trim() || defaultCellPrompt;
 
   const prompt = [
@@ -1856,8 +2175,8 @@ export async function generateFactionArtSheet(
     buildFactionCohesionBrief(bundle, opts?.artDirection),
     'Keep lighting, proportions, materials, and faction heraldry cohesive across EVERY cell in this sheet.',
     preserveAlpha
-      ? 'Background MUST be completely solid flat pure magenta #FF00FF everywhere outside the subjects.'
-      : 'Each cell is a richly framed square bust portrait filling its cell evenly.',
+      ? 'Background MUST be completely solid flat pure magenta #FF00FF everywhere outside the subjects. CRITICAL LAYOUT: Keep every character, weapon, staff, wing, and prop strictly centered inside the inner 76% of its assigned grid cell with generous solid magenta #FF00FF margin on all 4 sides. NEVER let limbs, staffs, or effects touch or cross cell boundaries.'
+      : 'Each cell is a richly framed square bust portrait or icon filling its cell evenly with zero overlap between adjacent cells.',
     cellPrompt,
   ].join('\n');
 
@@ -1868,7 +2187,13 @@ export async function generateFactionArtSheet(
     aspectRatio,
   );
   const sheetImg = await decodeBase64ToImage(foundImg.data, foundImg.mime);
-  const rects = computeSheetGridRects(sheetImg.width, sheetImg.height, cols, rows, 0.025);
+  const rects = computeSheetGridRects(
+    sheetImg.width,
+    sheetImg.height,
+    cols,
+    rows,
+    preserveAlpha ? 0.035 : 0.025,
+  );
 
   let next = bundle;
   let updatedCount = 0;
@@ -1887,13 +2212,13 @@ export async function generateFactionArtSheet(
       kindName === 'spellIcon' || kindName === 'artifactIcon' || kindName === 'buildingIcon'
         ? 128
         : 256;
-    const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha);
+    const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha, true);
     next = applyArtAssetToBundle(next, entries[i].target, {
       format: 'image_data_url',
       dataUrl,
       width: outSize,
       height: outSize,
-      artPrompt: opts?.customPrompt?.trim() ? `${entries[i].label}\n(${opts.customPrompt.trim()})` : entries[i].label,
+      artPrompt: targetSpecForArt(bundle, entries[i].target).desc,
       generatorNote: `HD Sheet (${cols}x${rows}) via ${model}`,
     });
     updatedCount++;
