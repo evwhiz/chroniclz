@@ -465,8 +465,23 @@ function cleanStopwordName(raw: string): string {
 }
 
 function extractCustomName(prompt: string, fallback: string): string {
-  const explicit = prompt.match(/(?:called|named|titled)\s+["']?([A-Za-z][A-Za-z0-9\s'-]{1,28})["']?/i);
-  if (explicit) return titleCase(cleanStopwordName(explicit[1]));
+  // 1) "faction name is X" / "name of the faction is X" always wins and ends at punctuation.
+  const declared = prompt.match(
+    /\b(?:faction(?:'s)?\s+name|name\s+of\s+(?:the|this|my)\s+faction)\s*(?:is|are|=|:|-)?\s*[“"']?([A-Za-z][A-Za-z0-9'-]*(?:[ \t]+[A-Za-z0-9'-]+){0,3})/i,
+  );
+  if (declared) {
+    const cut = declared[1].split(/\s+(?:and|but|who|which|that|they|their|from|with|is|are|a|an|the)\b/i)[0];
+    return titleCase(cleanStopwordName(cut));
+  }
+
+  // 2) "called/named X" — but ignore ones naming a spell, hero, relic, unit or building.
+  const calledRe = /(?:called|named|titled)\s+[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,28})[”"']?/gi;
+  let cm: RegExpExecArray | null;
+  while ((cm = calledRe.exec(prompt)) !== null) {
+    const before = prompt.slice(Math.max(0, cm.index - 50), cm.index);
+    if (/\b(?:spell|hero|heroes|artifact|relic|monster|creature|unit|building|town|dwelling|champion|specialty)\b/i.test(before)) continue;
+    return titleCase(cleanStopwordName(cm[1]));
+  }
 
   const kv = prompt.match(/\bfaction\s*(?:name)?\s*[:=-]\s*["']?([A-Za-z][A-Za-z0-9\s'-]{1,28})["']?/i);
   if (kv) return titleCase(cleanStopwordName(kv[1]));

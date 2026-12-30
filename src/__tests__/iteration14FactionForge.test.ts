@@ -1091,3 +1091,14 @@ describe('Iteration 14 — Faction Forge Usability & Prompt Synthesis', () => {
     );
   });
 });
+
+describe('faction name extraction', () => {
+  it('uses "faction name is X" and ignores spell "called" names', async () => {
+    const { parseFactionPrompt } = await import('../factionBuilder/offlineSynthesizer');
+    const p = parseFactionPrompt(
+      'Forge full faction: they faction name is Putrid.From a long line of thugs. Another spell is called Cheeto fingers which slows enemies and hastens putrid monsters.',
+    );
+    expect(p.name).toBe('Putrid');
+    expect(p.hasExplicitName).toBe(true);
+  });
+});
