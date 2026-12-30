@@ -2154,15 +2154,18 @@ export function digForGrail(
 export function getDimensionDoorValidTiles(
   state: GameState,
   heroId: string,
+  spellId: SpellId = 'dimension_door',
 ): MapCoord[] {
   const hero = state.heroes[heroId];
   if (!hero || !hero.alive) return [];
 
-  const spell = SPELLS['dimension_door'];
+  const spell = SPELLS[spellId] ?? SPELLS['dimension_door'];
   const mastery = spell
     ? getHeroSkillMastery(hero, SPELL_SCHOOL_META[spell.school].skillId)
     : 'none';
-  const maxRange = mastery === 'expert' ? 8 : mastery === 'advanced' ? 7 : 6;
+  const maxRange =
+    spell?.scaling[mastery]?.aoeRadius ??
+    (mastery === 'expert' ? 8 : mastery === 'advanced' ? 7 : 6);
   const player = getPlayerById(state, hero.ownerId);
 
   const layer = hero.coord.layer;
@@ -2229,7 +2232,8 @@ export function castAdventureSpell(
     return { ok: false, message: `Not enough mana (need ${scale.manaCost}).`, stepsMoved: 0, sfx: 'error' };
   }
 
-  switch (spellId) {
+  const behaviorId: SpellId = spell.mimicSpellId ?? spellId;
+  switch (behaviorId) {
     case 'dimension_door': {
       const dest = options?.targetCoord;
       if (!dest || dest.layer !== hero.coord.layer) {
@@ -2238,7 +2242,7 @@ export function castAdventureSpell(
       const maxRange = scale.aoeRadius ?? 8;
       const dist = Math.hypot(dest.x - hero.coord.x, dest.y - hero.coord.y);
       if (dist > maxRange) {
-        return { ok: false, message: `Destination exceeds Dimension Door range (${maxRange} tiles).`, stepsMoved: 0, sfx: 'error' };
+        return { ok: false, message: `Destination exceeds ${spell.name} range (${maxRange} tiles).`, stepsMoved: 0, sfx: 'error' };
       }
       const tile = state.map.layers[dest.layer]?.[dest.y]?.[dest.x];
       if (!tile || !tile.passable || tile.terrain === 'water' || tile.terrain === 'rock') {
@@ -2252,14 +2256,14 @@ export function castAdventureSpell(
       if (castsSoFar >= maxCastsPerDay) {
         return {
           ok: false,
-          message: `${hero.name} has already used Dimension Door ${maxCastsPerDay} time(s) today.`,
+          message: `${hero.name} has already used ${spell.name} ${maxCastsPerDay} time(s) today.`,
           stepsMoved: 0,
           sfx: 'error',
         };
       }
       const moveCost = mastery === 'expert' ? 200 : 300;
       if (hero.movement < moveCost) {
-        return { ok: false, message: `Need ${moveCost} movement points to cast Dimension Door.`, stepsMoved: 0, sfx: 'error' };
+        return { ok: false, message: `Need ${moveCost} movement points to cast ${spell.name}.`, stepsMoved: 0, sfx: 'error' };
       }
       hero.mana -= scale.manaCost;
       hero.movement -= moveCost;
@@ -2268,13 +2272,13 @@ export function castAdventureSpell(
       hero.coord = { ...dest };
       appendHeroTrail(hero, hero.coord);
       updateFogOfWar(state, hero.ownerId);
-      addLogEntry(state, `${hero.name} cast Dimension Door!`, 'hero', hero.ownerId);
+      addLogEntry(state, `${hero.name} cast ${spell.name}!`, 'hero', hero.ownerId);
       const landedObj = getObjectAtCoord(state, dest);
       if (landedObj && landedObj.type !== 'neutral_stack' && landedObj.type !== 'border_guard') {
         const res = interactWithObject(state, hero, landedObj);
         return { ...res, stepsMoved: 1, sfx: 'portal' };
       }
-      return { ok: true, message: 'Teleported via Dimension Door!', stepsMoved: 1, sfx: 'portal' };
+      return { ok: true, message: `Teleported via ${spell.name}!`, stepsMoved: 1, sfx: 'portal' };
     }
 
     case 'town_portal': {
@@ -2297,7 +2301,7 @@ export function castAdventureSpell(
       }
       const moveCost = mastery === 'expert' ? 200 : 300;
       if (hero.movement < moveCost) {
-        return { ok: false, message: `Need ${moveCost} movement points for Town Portal.`, stepsMoved: 0, sfx: 'error' };
+        return { ok: false, message: `Need ${moveCost} movement points for ${spell.name}.`, stepsMoved: 0, sfx: 'error' };
       }
       hero.mana -= scale.manaCost;
       hero.movement -= moveCost;
@@ -2309,7 +2313,7 @@ export function castAdventureSpell(
       teachTownSpellsToHero(state, targetTown, hero);
       applyTownSpecialVisitBonuses(state, targetTown, hero);
       updateFogOfWar(state, hero.ownerId);
-      addLogEntry(state, `${hero.name} cast Town Portal to ${targetTown.name}!`, 'hero', hero.ownerId);
+      addLogEntry(state, `${hero.name} cast ${spell.name} to ${targetTown.name}!`, 'hero', hero.ownerId);
       return {
         ok: true,
         message: `Teleported to ${targetTown.name}!`,
@@ -2322,11 +2326,11 @@ export function castAdventureSpell(
     case 'fly':
     case 'water_walk': {
       hero.mana -= scale.manaCost;
-      grantDailyAdventureBuff(state, hero.id, spellId);
+      grantDailyAdventureBuff(state, hero.id, behaviorId);
       const bonus = mastery === 'expert' ? 600 : mastery === 'advanced' ? 450 : 300;
       hero.movement += bonus;
       const desc =
-        spellId === 'fly'
+        behaviorId === 'fly'
           ? `${hero.name} can now fly over terrain obstacles today (+${bonus} movement).`
           : `${hero.name} can now walk across water today (+${bonus} movement).`;
       addLogEntry(state, desc, 'hero', hero.ownerId);

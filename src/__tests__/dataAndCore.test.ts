@@ -112,11 +112,23 @@ describe('Core Constants & Static Data Integrity', () => {
     }
   });
 
-  it('defines 40 heroes (8 per faction across Castle, Necropolis, Rampart, Tower, Inferno)', () => {
-    expect(HERO_LIST).toHaveLength(40);
+  it('defines 41 heroes (9 in Rampart, 8 in Castle, Necropolis, Tower, Inferno)', () => {
+    expect(HERO_LIST).toHaveLength(41);
     for (const faction of FACTIONS) {
-      expect(getFactionHeroes(faction)).toHaveLength(8);
+      expect(getFactionHeroes(faction)).toHaveLength(faction === 'rampart' ? 9 : 8);
     }
+
+    const ryland = getHeroTemplate('ryland');
+    expect(ryland).toBeDefined();
+    expect(ryland!.faction).toBe('rampart');
+    expect(ryland!.heroClass).toBe('ranger');
+    expect(ryland!.startingSkills).toEqual([
+      { skillId: 'leadership', level: 'basic' },
+      { skillId: 'diplomacy', level: 'basic' },
+    ]);
+    expect(ryland!.startingSpells).toEqual([]);
+    expect(ryland!.specialty.kind).toBe('creature');
+    expect(ryland!.specialty.targetId).toBe('dendroid_guard');
 
     for (const hero of HERO_LIST) {
       expect(getHeroTemplate(hero.id)).toEqual(hero);

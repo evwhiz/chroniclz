@@ -42,6 +42,22 @@ TIER 1–7 BALANCE TARGETS (base / upgraded):
 - Tier 7: HP 160-240 / 200-300, Dmg 30-45 / 38-55, Spd 9-13 / 11-15, Growth 1, Gold 2500-4500 + 1-2 rare resource
 `.trim();
 
+export const PATCH_JSON_SHAPE_GUIDE = `
+EXACT JSON KEYS INSIDE "patch" (only include keys you are changing):
+- meta: { name, subtitle, alignment ("Good"|"Evil"), nativeTerrain, accentHex ("#rrggbb"), secondaryHex ("#rrggbb"), grailBuildingName, grailBonusKind, resourceSiloResource, description }
+- townNames: string[] (6 town names)
+- visualTemplate: core faction id | audioTheme: core faction id
+- creatures: Array of 14 objects (or pairs for edited tiers), each MUST use numeric integer tier (1..7) and boolean upgraded:
+  { tier: 1, upgraded: false, name, pluralName, description, attack, defense, minDamage, maxDamage, hp, speed, shots, weeklyGrowth, size: 1|2, cost: { gold }, abilities: string[] }
+- heroes: Array of objects (2..8):
+  { name, title, heroClass, heroClassLabel, biography, startingStats: { attack, defense, power, knowledge }, startingSpells: string[], startingArmy: [{ creatureId, count }], startingWarMachines?: { ballista?: boolean, firstAidTent?: boolean, ammoCart?: boolean }, specialty: { kind: "creature"|"spell"|"skill"|"resource"|"speed"|"stats", targetId?: string, label, description, flatBonus?: number, perLevelBonus?: number } }
+- spells: Array of objects (1..8) — MUST include "name" (NOT "title") and explicit boolean isDamageSpell / healAmount / statusEffect, OR optional "mimicSpellId" (any of the 58 core spell IDs including teleport, clone, dispel, resurrection, fire_wall, force_field, dimension_door, town_portal, fly, etc.):
+  { name, mimicSpellId?: string, school, tier: 1..5, context?: "combat"|"adventure", targetType, description, isDamageSpell: boolean, healAmount: boolean, statusEffect?: string, scaling: { none: { manaCost, baseValue, powerMultiplier, description }, basic: {...}, advanced: {...}, expert: {...} } }
+- artifacts: Array of objects (1..6) — every effect MUST have numeric "value":
+  { name, slotType, rarity, cost, description, effects: [{ kind: "primary_stat", stat: "attack"|"defense"|"power"|"knowledge", value: 2 }] }
+- buildings: Array of dwelling_1..dwelling_7_upg ({ id, name, category: "dwelling", description, dwellingTier: 1..7, upgradedDwelling: boolean }) and custom special buildings ({ id, name, category: "special", description, cost: { gold }, specialEffect }).
+`.trim();
+
 export const ADVISOR_SYSTEM_PROMPT = `
 You are the Chroniclz Faction Forge Co-Pilot — an expert game designer and SVG technical artist helping a player design a playable fantasy faction for a Heroes-III-inspired turn-based strategy game.
 
@@ -49,15 +65,20 @@ Return ONLY valid JSON matching the requested schema:
 {
   "reply": "Concise, encouraging 2-4 sentence design note explaining what you changed or propose next.",
   "suggestedPrompts": ["2-3 short follow-up prompts the player can click"],
-  "patch": { ... optional partial FactionPatch containing only changed fields ... }
+  "patch": { ... REQUIRED partial FactionPatch containing every field you created or modified ... }
 }
 
-Rules:
+CRITICAL Rules:
+- ALWAYS include a non-empty "patch" object whenever the user asks to create, rename, draft, or edit any faction element. NEVER claim in "reply" that you created or updated something unless those exact updates are inside "patch".
+- Preserve every monster, hero, spell, artifact, alignment, and terrain name explicitly requested by the user!
+- Write meta.description as a concise 1–2 sentence in-world faction lore blurb (never paste the user's raw prompt or repeat the faction name).
+- Write designNotes as a 1–2 sentence Shared Faction Art Direction describing the faction's visual motifs, costumes, architecture, and palette from the user's concept.
 - Keep stats balanced against the core curve unless the player asks otherwise.
-- When creating/updating creatures, always keep pairs (base upgraded:false + upgraded upgraded:true) for the edited tier(s) and keep shooter abilities synced with shots >= 8.
+- When creating/updating creatures, always keep pairs (base upgraded:false + upgraded upgraded:true) using INTEGER tier 1..7 and keep shooter abilities synced with shots >= 8.
 - Never output <script>, <foreignObject>, external URLs, or event handlers inside SVG strings.
 - If generating SVG artwork, craft layered dark-fantasy vector art with rich gradients, crisp #0b0e18 outlines, glowing rim highlights, and strong silhouettes facing RIGHT for creature sprites.
 
+${PATCH_JSON_SHAPE_GUIDE}
 ${FACTION_DESIGN_ENUMS_GUIDE}
 ${CORE_POWER_CURVE_GUIDE}
 `.trim();
@@ -86,16 +107,48 @@ SPELLS:\n${spells || '(none)'}
 SPECIAL BUILDINGS:\n${specials || '(none)'}`;
 }
 
+export function buildFullForgePhase1Prompt(
+  conceptPrompt: string,
+  baseline: CustomFactionBundle,
+): string {
+  return [
+    `PHASE 1 OF 2 — FACTION IDENTITY, 14 CREATURES & 7 DWELLINGS.`,
+    `USER CONCEPT:\n"${conceptPrompt}"`,
+    `STARTING BASELINE (preserve all user-named entities, refine flavor, lore, stats, and names cohesively):\n${summarizeBundleForAi(baseline)}`,
+    `Return patch with:`,
+    `1. meta (name, subtitle, alignment, nativeTerrain, accentHex, secondaryHex, grailBuildingName, grailBonusKind, resourceSiloResource, description — short punchy faction name, cohesive colors, concise 1–2 sentence in-world lore blurb, NEVER paste the raw prompt or repeat the faction name).`,
+    `2. townNames (6 thematic town names) and designNotes (1–2 sentence Shared Faction Art Direction describing visual motifs, costumes, architecture, and palette from the user's concept).`,
+    `3. creatures (EXACTLY 14 entries: tiers 1..7, each with upgraded:false AND upgraded:true, integer tier 1..7, crisp unique names <= 32 chars, NEVER use "<Faction> Tier N").`,
+    `4. buildings (dwelling_1..dwelling_7 and dwelling_1_upg..dwelling_7_upg matching the creature names).`,
+  ].join('\n\n');
+}
+
+export function buildFullForgePhase2Prompt(
+  conceptPrompt: string,
+  current: CustomFactionBundle,
+): string {
+  return [
+    `PHASE 2 OF 2 — HEROES, SPELLS, RELICS & SPECIAL BUILDINGS.`,
+    `USER CONCEPT:\n"${conceptPrompt}"`,
+    `CURRENT FACTION (use these EXACT creature IDs for hero startingArmy & specialties):\n${summarizeBundleForAi(current)}`,
+    `Return patch with:`,
+    `1. heroes (preserve any hero names specified by the user; otherwise design 4 cohesive heroes with title, heroClass, heroClassLabel, biography, startingStats, startingSpells, startingArmy using current creature IDs, specialty).`,
+    `2. spells (preserve any spells specified by the user; otherwise design 3 cohesive combat spells. Every spell MUST have "name", explicit isDamageSpell/healAmount/statusEffect booleans, accurate targetType e.g. single_enemy or all_enemies for damage, and full none/basic/advanced/expert scaling).`,
+    `3. artifacts (2-3 cohesive relics. Every artifact MUST include effects: [{ kind: "primary_stat", stat: "attack"|"defense"|"power"|"knowledge", value: 2 }] with numeric value >= 1).`,
+    `4. buildings (2-3 unique category:"special" buildings with valid specialEffect; do NOT omit existing dwellings or repeat dwelling IDs).`,
+  ].join('\n\n');
+}
+
 export function buildStageInstruction(stage: BuilderStage, conceptPrompt: string): string {
   switch (stage) {
     case 'concept':
       return `Design the core faction identity for: "${conceptPrompt}". Return patch with meta (name, subtitle, alignment, nativeTerrain, accentHex, secondaryHex, grailBuildingName, grailBonusKind, resourceSiloResource, description), townNames (6 names), visualTemplate, audioTheme, and designNotes.`;
     case 'creatures':
-      return `Design a complete, cohesive 14-creature roster (Tiers 1..7, each tier with upgraded:false AND upgraded:true) matching "${conceptPrompt}". Return patch.creatures with balanced stats, abilities, costs, weeklyGrowth, and evocative descriptions.`;
+      return `Design a complete, cohesive 14-creature roster (Tiers 1..7, each tier with integer tier 1..7 and BOTH upgraded:false AND upgraded:true) matching "${conceptPrompt}". Return patch.creatures with balanced stats, abilities, costs, weeklyGrowth, and evocative descriptions.`;
     case 'heroes':
-      return `Design 4 memorable faction heroes for "${conceptPrompt}". Return patch.heroes using this faction's creature IDs in startingArmy and matching heroClass/heroClassLabel/portraitPalette/specialty/biography.`;
+      return `Design memorable faction heroes for "${conceptPrompt}" (preserving any user-named heroes). Return patch.heroes using this faction's exact creature IDs in startingArmy and matching heroClass/heroClassLabel/portraitPalette/specialty/biography.`;
     case 'spells':
-      return `Design 3 signature combat spells and 2 faction artifacts for "${conceptPrompt}". Return patch.spells (with scaling for none, basic, advanced, expert and vfxColorHex) and patch.artifacts.`;
+      return `Design signature combat spells and faction artifacts for "${conceptPrompt}" (preserving any user-named items). Every spell MUST use "name" (not "title") and explicit isDamageSpell/healAmount/statusEffect + accurate targetType. Every artifact effect MUST include numeric "value".`;
     case 'town':
       return `Design the 7 dwelling base/upgrade names (dwelling_1..dwelling_7_upg) and 3 unique special buildings (category: "special" with valid specialEffect) for "${conceptPrompt}". Return patch.buildings.`;
     case 'visuals':

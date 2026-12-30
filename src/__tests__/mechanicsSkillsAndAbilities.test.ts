@@ -406,7 +406,7 @@ describe('Exhaustive Secondary Skills, Specialties, 5-Faction Abilities & Hero X
     const withoutSpec = getPlayerDailyIncome(s, h.ownerId).gold;
     expect(withSpec).toBeGreaterThan(withoutSpec);
 
-    // Torosar Ballista stats specialty & Resource/Spell/Creature/Skill specialty kinds covered across 40 heroes
+    // Torosar Ballista stats specialty & Resource/Spell/Creature/Skill specialty kinds covered across 41 heroes
     expect(HERO_LIST.some((t) => t.specialty.kind === 'stats')).toBe(true);
     expect(HERO_LIST.some((t) => t.specialty.kind === 'resource')).toBe(true);
     expect(HERO_LIST.some((t) => t.specialty.kind === 'spell')).toBe(true);

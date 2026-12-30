@@ -5,12 +5,25 @@
 // BYOK tokens are stored ONLY in localStorage (if persistToken) or sessionStorage
 // and are NEVER embedded into exported faction bundles or saved games.
 
-import type { CoreFactionId, CustomArtAsset, CustomFactionBundle } from '../core';
-import { synthesizeFactionFromPrompt } from './offlineSynthesizer';
+import type {
+  ArtifactDefinition,
+  BuildingDefinition,
+  CoreFactionId,
+  CreatureDefinition,
+  CreatureTier,
+  CustomArtAsset,
+  CustomFactionBundle,
+  HeroTemplate,
+  SpellDefinition,
+  TerrainType,
+} from '../core';
+import { applyOfflineEditTurn, parseFactionPrompt, synthesizeFactionFromPrompt } from './offlineSynthesizer';
 import { sanitizeSvgMarkup } from './proceduralArt';
 import {
   ADVISOR_SYSTEM_PROMPT,
   ART_SVG_SYSTEM_PROMPT,
+  buildFullForgePhase1Prompt,
+  buildFullForgePhase2Prompt,
   buildStageInstruction,
   summarizeBundleForAi,
 } from './prompts';
@@ -25,7 +38,7 @@ import {
   type FactionPatch,
   type StageProgressEvent,
 } from './types';
-import { applyFactionPatch } from './validator';
+import { applyFactionPatch, summarizeBundleChanges, validateAndNormalizeFactionBundle } from './validator';
 
 const LS_TOKEN_KEY = 'chroniclz_faction_ai_token_v1';
 const SS_TOKEN_KEY = 'chroniclz_faction_ai_token_session_v1';
@@ -36,7 +49,16 @@ export const GEMINI_IMAGE_MODEL_CANDIDATES = [
   'gemini-2.5-flash-image-preview',
 ] as const;
 
-export type ArtSheetKind = 'heroes' | 'creatures_t1_t4' | 'creatures_t5_t7' | 'icons';
+export type ArtSheetKind =
+  | 'heroes'
+  | 'creatures_t1_t4'
+  | 'creatures_t5_t7'
+  | 'creature_portraits_t1_t4'
+  | 'creature_portraits_t5_t7'
+  | 'spells_relics'
+  | 'icons'
+  | 'buildings_t1_t4'
+  | 'buildings_t5_special';
 
 export interface SheetRect {
   x: number;
@@ -369,7 +391,239 @@ export async function testAiConnection(
 interface RawAdvisorJson {
   reply?: string;
   suggestedPrompts?: string[];
-  patch?: FactionPatch;
+  patch?: unknown;
+  faction?: unknown;
+  meta?: unknown;
+  creatures?: unknown;
+  monsters?: unknown;
+  units?: unknown;
+  heroes?: unknown;
+  spells?: unknown;
+  artifacts?: unknown;
+  relics?: unknown;
+  items?: unknown;
+  buildings?: unknown;
+  townNames?: unknown;
+  designNotes?: unknown;
+}
+
+function parseTierNumber(rawTier: unknown): CreatureTier | undefined {
+  if (typeof rawTier === 'number' && Number.isFinite(rawTier)) {
+    const n = Math.round(rawTier);
+    if (n >= 1 && n <= 7) return n as CreatureTier;
+  }
+  if (typeof rawTier === 'string') {
+    const m = rawTier.match(/([1-7])/);
+    if (m) return Number(m[1]) as CreatureTier;
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes loosely structured LLM JSON patch payloads into a clean `FactionPatch`.
+ * Unwraps nested `{ patch: { faction: ... } }` or top-level keys, parses `"Tier 2"` strings,
+ * flattens `{ base, upgraded }` creature pairs, and merges partial rosters safely.
+ */
+export function normalizeAiPatch(
+  raw: unknown,
+  fallbackBundle?: CustomFactionBundle,
+): FactionPatch | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const root = raw as Record<string, unknown>;
+  let candidate: Record<string, unknown> = root;
+  if (root.patch && typeof root.patch === 'object') {
+    candidate = root.patch as Record<string, unknown>;
+  }
+  if (candidate.faction && typeof candidate.faction === 'object') {
+    candidate = { ...candidate, ...(candidate.faction as Record<string, unknown>) };
+  }
+
+  const patch: FactionPatch = {};
+
+  // Meta
+  const rawMeta = candidate.meta && typeof candidate.meta === 'object'
+    ? (candidate.meta as Record<string, unknown>)
+    : undefined;
+  const metaOut: Record<string, unknown> = rawMeta ? { ...rawMeta } : {};
+  if (typeof candidate.factionName === 'string' && !metaOut.name) metaOut.name = candidate.factionName;
+  if (typeof candidate.name === 'string' && !metaOut.name) metaOut.name = candidate.name;
+  if (typeof candidate.subtitle === 'string' && !metaOut.subtitle) metaOut.subtitle = candidate.subtitle;
+  if (typeof candidate.alignment === 'string' && !metaOut.alignment) {
+    metaOut.alignment = /evil/i.test(candidate.alignment) ? 'Evil' : 'Good';
+  }
+  if (typeof candidate.terrain === 'string' && !metaOut.nativeTerrain) {
+    metaOut.nativeTerrain = candidate.terrain.toLowerCase() as TerrainType;
+  }
+  if (typeof candidate.nativeTerrain === 'string' && !metaOut.nativeTerrain) {
+    metaOut.nativeTerrain = candidate.nativeTerrain.toLowerCase() as TerrainType;
+  }
+  if (typeof candidate.description === 'string' && !metaOut.description) {
+    metaOut.description = candidate.description;
+  }
+  if (Object.keys(metaOut).length > 0) {
+    patch.meta = metaOut as FactionPatch['meta'];
+  }
+
+  if (typeof candidate.designNotes === 'string') patch.designNotes = candidate.designNotes;
+  if (typeof candidate.visualTemplate === 'string') patch.visualTemplate = candidate.visualTemplate as CoreFactionId;
+  if (typeof candidate.audioTheme === 'string') patch.audioTheme = candidate.audioTheme as CoreFactionId;
+  if (Array.isArray(candidate.townNames) && candidate.townNames.length > 0) {
+    patch.townNames = candidate.townNames.map(String).filter(Boolean).slice(0, 12);
+  }
+
+  // Creatures / monsters / units
+  const rawCreatures = candidate.creatures ?? candidate.monsters ?? candidate.units;
+  if (Array.isArray(rawCreatures) && rawCreatures.length > 0) {
+    const flattened: Partial<CreatureDefinition>[] = [];
+    for (let i = 0; i < rawCreatures.length; i++) {
+      const entry = rawCreatures[i];
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      // Flatten { tier, base: {...}, upgraded: {...} } shape
+      if (rec.base && typeof rec.base === 'object') {
+        const pairTier = parseTierNumber(rec.tier ?? rec.level) ?? (Math.min(7, i + 1) as CreatureTier);
+        const baseObj = rec.base as Record<string, unknown>;
+        flattened.push({
+          ...baseObj,
+          tier: parseTierNumber(baseObj.tier ?? baseObj.level) ?? pairTier,
+          upgraded: false,
+        } as Partial<CreatureDefinition>);
+        if (rec.upgraded && typeof rec.upgraded === 'object') {
+          const upgObj = rec.upgraded as Record<string, unknown>;
+          flattened.push({
+            ...upgObj,
+            tier: parseTierNumber(upgObj.tier ?? upgObj.level) ?? pairTier,
+            upgraded: true,
+          } as Partial<CreatureDefinition>);
+        }
+        continue;
+      }
+
+      const explicitTier = parseTierNumber(rec.tier ?? rec.level);
+      const inferredTier =
+        explicitTier ??
+        (rawCreatures.length <= 7
+          ? (Math.min(7, i + 1) as CreatureTier)
+          : (Math.min(7, Math.floor(i / 2) + 1) as CreatureTier));
+      const inferredUpg =
+        typeof rec.upgraded === 'boolean'
+          ? rec.upgraded
+          : rawCreatures.length > 7
+            ? i % 2 === 1
+            : false;
+      const unitName = typeof rec.name === 'string' && rec.name.trim()
+        ? rec.name.trim()
+        : typeof rec.unitName === 'string' && rec.unitName.trim()
+          ? rec.unitName.trim()
+          : undefined;
+      if (!unitName) continue;
+      flattened.push({
+        ...(rec as Partial<CreatureDefinition>),
+        name: unitName,
+        tier: inferredTier,
+        upgraded: inferredUpg,
+      });
+    }
+
+    if (flattened.length > 0) {
+      if (fallbackBundle?.creatures?.length === 14 && flattened.length < 14) {
+        const merged = fallbackBundle.creatures.map((base) => {
+          const match = flattened.find(
+            (f) => f.tier === base.tier && Boolean(f.upgraded) === Boolean(base.upgraded),
+          );
+          if (!match) return base;
+          return {
+            ...base,
+            ...match,
+            id: base.id,
+            cost: match.cost ? { ...base.cost, ...match.cost } : base.cost,
+            abilities: Array.isArray(match.abilities) ? match.abilities : base.abilities,
+          };
+        });
+        patch.creatures = merged;
+      } else {
+        patch.creatures = flattened as CreatureDefinition[];
+      }
+    }
+  }
+
+  // Heroes
+  if (Array.isArray(candidate.heroes) && candidate.heroes.length > 0) {
+    const heroes = candidate.heroes
+      .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === 'object'))
+      .map((h) => ({
+        ...h,
+        name: typeof h.name === 'string' ? h.name.trim() : typeof h.heroName === 'string' ? h.heroName.trim() : undefined,
+      }))
+      .filter((h) => Boolean(h.name));
+    if (heroes.length > 0) {
+      patch.heroes = heroes as unknown as HeroTemplate[];
+    }
+  }
+
+  // Spells (accept title / spellName aliases)
+  if (Array.isArray(candidate.spells)) {
+    const spells = candidate.spells
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+      .map((s) => ({
+        ...s,
+        name:
+          typeof s.name === 'string' && s.name.trim()
+            ? s.name.trim()
+            : typeof s.title === 'string' && s.title.trim()
+              ? s.title.trim()
+              : typeof s.spellName === 'string' && s.spellName.trim()
+                ? s.spellName.trim()
+                : undefined,
+      }))
+      .filter((s) => Boolean(s.name));
+    if (spells.length > 0) {
+      patch.spells = spells as unknown as SpellDefinition[];
+    }
+  }
+
+  // Artifacts / relics / items
+  const rawArtifacts = candidate.artifacts ?? candidate.relics ?? candidate.items;
+  if (Array.isArray(rawArtifacts)) {
+    const artifacts = rawArtifacts
+      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+      .map((a) => ({
+        ...a,
+        name:
+          typeof a.name === 'string' && a.name.trim()
+            ? a.name.trim()
+            : typeof a.title === 'string' && a.title.trim()
+              ? a.title.trim()
+              : undefined,
+      }))
+      .filter((a) => Boolean(a.name));
+    if (artifacts.length > 0) {
+      patch.artifacts = artifacts as unknown as ArtifactDefinition[];
+    }
+  }
+
+  // Buildings
+  if (Array.isArray(candidate.buildings) && candidate.buildings.length > 0) {
+    patch.buildings = candidate.buildings.filter(
+      (b): b is BuildingDefinition => Boolean(b && typeof b === 'object'),
+    );
+  }
+
+  return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+function looksLikeNewFactionPrompt(message: string, currentFactionName: string): boolean {
+  const parsed = parseFactionPrompt(message);
+  if (!parsed.hasCustomElements) return false;
+  const differsInName =
+    parsed.hasExplicitName &&
+    parsed.name.trim().toLowerCase() !== currentFactionName.trim().toLowerCase();
+  const multiElementCount =
+    (parsed.extractedCreatures.length > 0 ? 1 : 0) +
+    (Object.keys(parsed.pinnedTierCreatures).length > 0 ? 1 : 0) +
+    (parsed.extractedHeroes.length > 0 ? 1 : 0) +
+    (parsed.extractedSpells.length > 0 ? 1 : 0);
+  return differsInName || multiElementCount >= 2;
 }
 
 export async function runFactionAdvisorTurn(
@@ -380,50 +634,89 @@ export async function runFactionAdvisorTurn(
   activeStage: BuilderStage,
 ): Promise<AdvisorTurnResult> {
   if (!isAiTokenReady(config)) {
-    const synthesized = synthesizeFactionFromPrompt(userMessage);
+    return applyOfflineEditTurn(bundle, userMessage, activeStage);
+  }
+
+  const creatingNewFaction = looksLikeNewFactionPrompt(userMessage, bundle.meta.name);
+  const recentTranscript = creatingNewFaction
+    ? ''
+    : history
+        .slice(-6)
+        .map((m) => `${m.role.toUpperCase()}: ${m.text}`)
+        .join('\n');
+
+  const prompt = creatingNewFaction
+    ? [
+        `USER IS CREATING A BRAND-NEW FACTION — ignore any previous faction and return a COMPLETE patch (meta, 14 creatures, heroes, spells, artifacts, buildings) for this new faction.`,
+        `USER REQUEST:\n${userMessage}`,
+      ].join('\n\n')
+    : [
+        `ACTIVE STAGE: ${activeStage}`,
+        summarizeBundleForAi(bundle),
+        recentTranscript ? `RECENT CONVERSATION:\n${recentTranscript}` : '',
+        `USER REQUEST:\n${userMessage}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+  const res = await runFactionAiJson<RawAdvisorJson>(config, ADVISOR_SYSTEM_PROMPT, prompt, 75000);
+  const baseForMerge = creatingNewFaction
+    ? synthesizeFactionFromPrompt(userMessage, userMessage.length)
+    : bundle;
+
+  const rawPatchCandidate =
+    res.data.patch && typeof res.data.patch === 'object' ? res.data.patch : res.data;
+  const aiPatch = normalizeAiPatch(rawPatchCandidate, baseForMerge);
+  const suggestedPrompts = Array.isArray(res.data.suggestedPrompts)
+    ? res.data.suggestedPrompts.slice(0, 3).map(String)
+    : [];
+
+  if (creatingNewFaction) {
+    const merged = aiPatch ? applyFactionPatch(baseForMerge, aiPatch) : baseForMerge;
+    const summary = summarizeBundleChanges(null, merged);
+    const fallbackNote = aiPatch
+      ? ''
+      : ' (Note: AI returned notes without JSON changes, so Local Forge built your requested faction directly.)';
     return {
-      reply: `Offline synthesizer drafted updates inspired by "${userMessage}". Connect a Gemini API token to co-design stats or generate batched HD dark-fantasy art sheets.`,
-      suggestedPrompts: [
-        'Make Tier 7 a flying dragon with dragon breath',
-        'Shift colors to emerald and antique gold',
-        'Give heroes stronger starting armies',
-      ],
-      patch: {
-        meta: synthesized.meta,
-        townNames: synthesized.townNames,
-        visualTemplate: synthesized.visualTemplate,
-        audioTheme: synthesized.audioTheme,
-        creatures: synthesized.creatures,
-        heroes: synthesized.heroes,
-        spells: synthesized.spells,
-        artifacts: synthesized.artifacts,
-        buildings: synthesized.buildings,
-      },
-      offlineFallback: true,
+      reply: `${res.data.reply || `Forged "${merged.meta.name}".`}${fallbackNote}`,
+      suggestedPrompts: suggestedPrompts.length
+        ? suggestedPrompts
+        : ['Make Tier 7 a flying dragon with dragon breath', 'Shift colors to emerald and antique gold', 'Give heroes stronger starting armies'],
+      patch: merged,
+      appliedSummary: summary,
+      replaceBundle: true,
+      usage: res.usage,
     };
   }
 
-  const recentTranscript = history
-    .slice(-6)
-    .map((m) => `${m.role.toUpperCase()}: ${m.text}`)
-    .join('\n');
+  if (aiPatch) {
+    const next = applyFactionPatch(bundle, aiPatch);
+    const summary = summarizeBundleChanges(bundle, next);
+    if (summary.length > 0) {
+      return {
+        reply: res.data.reply || 'Updated your faction design.',
+        suggestedPrompts,
+        patch: aiPatch,
+        appliedSummary: summary,
+        usage: res.usage,
+      };
+    }
+  }
 
-  const prompt = [
-    `ACTIVE STAGE: ${activeStage}`,
-    summarizeBundleForAi(bundle),
-    recentTranscript ? `RECENT CONVERSATION:\n${recentTranscript}` : '',
-    `USER REQUEST:\n${userMessage}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  // Empty-patch guard: ensure Showcase never silently ignores user input!
+  const offlineFallback = applyOfflineEditTurn(bundle, userMessage, activeStage);
+  if (offlineFallback.patch) {
+    return {
+      ...offlineFallback,
+      reply: `${res.data.reply ? `${res.data.reply} ` : ''}(Applied structured changes via Local Forge so the Showcase reflects your request.)`,
+      suggestedPrompts: suggestedPrompts.length ? suggestedPrompts : offlineFallback.suggestedPrompts,
+      usage: res.usage,
+    };
+  }
 
-  const res = await runFactionAiJson<RawAdvisorJson>(config, ADVISOR_SYSTEM_PROMPT, prompt, 75000);
   return {
-    reply: res.data.reply || 'Updated your faction design.',
-    suggestedPrompts: Array.isArray(res.data.suggestedPrompts)
-      ? res.data.suggestedPrompts.slice(0, 3).map(String)
-      : [],
-    patch: res.data.patch && typeof res.data.patch === 'object' ? res.data.patch : undefined,
+    reply: res.data.reply || 'No changes were applied. Try naming specific creatures, heroes, spells, or colors to update.',
+    suggestedPrompts: suggestedPrompts.length ? suggestedPrompts : offlineFallback.suggestedPrompts,
     usage: res.usage,
   };
 }
@@ -432,10 +725,61 @@ interface RawArtBatchJson {
   assets?: Array<{ key: string; width: number; height: number; svg: string; note?: string }>;
 }
 
+function extractVisualThemeSnippet(bundle: CustomFactionBundle): string {
+  const name = bundle.meta.name.trim();
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rawSource = (bundle.conceptPrompt ?? '').trim();
+  if (rawSource) {
+    const sentences = rawSource
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const kept: string[] = [];
+    for (const s of sentences) {
+      if (escaped && new RegExp(`^(?:the\\s+)?${escaped}\\s+faction\\.?$`, 'i').test(s)) continue;
+      if (/^faction\s*(?:name)?\s*[:=-]/i.test(s)) continue;
+      if (/^(?:monsters?|creatures?|units?|troops?|roster|army)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+      if (/^(?:final\s+tier|tier\s*[1-7])\s*(?:monster|creature|unit)?/i.test(s)) continue;
+      if (/^(?:(?:one|two|three|four|five|six|seven|eight|\d+)\s+)?heroes?\b/i.test(s)) continue;
+      if (/^(?:spells?|another\s+spell|also\s+(?:a\s+)?spell)\b/i.test(s)) continue;
+      if (/^(?:artifacts?|relics?|items?)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+      if (/^this\s+is\s+a\s+(?:good|evil)\s+faction\b/i.test(s)) continue;
+      if (/^normally\s+dwelling\s+in\b/i.test(s)) continue;
+      if (/^[A-Za-z][A-Za-z0-9'-]+(?:\s*(?:,|and)\s*[A-Za-z][A-Za-z0-9'-]+)*\.?$/i.test(s) && s.split(/\s+/).length <= 5) continue;
+      const cleaned = s
+        .replace(/^(?:the\s+)?[A-Za-z][A-Za-z0-9\s'-]{1,28}\s+faction\.\s*/i, '')
+        .replace(/^(?:this\s+faction\s+(?:represents|is(?:\s+about)?)|a\s+faction\s+(?:of|about))\s+/i, '')
+        .replace(/\s*\byou\s+name(?:\s+it)?\.?$/i, '')
+        .replace(/[.!?]+$/, '')
+        .trim();
+      if (cleaned.length >= 6) kept.push(cleaned);
+    }
+    const joined = kept.join('; ').replace(/\s+/g, ' ').trim();
+    if (joined) {
+      return joined.length > 140 ? `${joined.slice(0, 140).replace(/\s+\S*$/, '')}` : joined;
+    }
+  }
+  const fallbackDesc = (bundle.meta.description ?? '').trim();
+  if (fallbackDesc) {
+    return fallbackDesc.length > 140 ? fallbackDesc.slice(0, 140).replace(/\s+\S*$/, '') : fallbackDesc;
+  }
+  return bundle.meta.subtitle || `${bundle.meta.alignment} ${bundle.meta.nativeTerrain} faction`;
+}
+
+function isLegacySynthesizerNotes(notes: string | undefined): boolean {
+  return Boolean(notes && /^Synthesized locally directly from your prompt/i.test(notes.trim()));
+}
+
 function targetSpecForArt(
   bundle: CustomFactionBundle,
   target: BuilderArtTarget,
 ): { key: string; width: number; height: number; desc: string; aspectRatio: string } {
+  const theme = extractVisualThemeSnippet(bundle);
+  const mood =
+    bundle.meta.alignment === 'Evil'
+      ? 'brooding dark-fantasy'
+      : 'determined heroic painterly fantasy';
+  const factionTag = `"${bundle.meta.name}" (${bundle.meta.subtitle}; theme: ${theme})`;
   switch (target.kind) {
     case 'crest':
       return {
@@ -443,7 +787,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Heraldic shield crest emblem for "${bundle.meta.name}" (${bundle.meta.subtitle}), accent ${bundle.meta.accentHex}, secondary ${bundle.meta.secondaryHex}, alignment ${bundle.meta.alignment}.`,
+        desc: `Heraldic shield crest emblem for ${factionTag}. Incorporate distinctive visual motifs from "${theme}" (NOT a generic medieval shield). Palette: ${bundle.meta.accentHex} primary, ${bundle.meta.secondaryHex} secondary, ${bundle.meta.alignment} ${bundle.meta.nativeTerrain} tone.`,
       };
     case 'townPanorama':
       return {
@@ -451,7 +795,7 @@ function targetSpecForArt(
         width: 1536,
         height: 864,
         aspectRatio: '16:9',
-        desc: `Wide dark-fantasy town skyline panorama for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain} terrain, central citadel, spires, dramatic chiaroscuro lighting, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
+        desc: `Wide painterly town skyline panorama for ${factionTag} built on ${bundle.meta.nativeTerrain} terrain. Architecture, banners, and landmarks unmistakably reflect "${theme}". Dramatic lighting, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
       };
     case 'townMapIcon':
       return {
@@ -459,7 +803,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `3/4 isometric fortress map cutout for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain}, warm top-left key light, slate-violet shadows, no ground grass skirt.`,
+        desc: `3/4 isometric fortress/town map icon cutout for ${factionTag} on ${bundle.meta.nativeTerrain}. Architecture and emblems unmistakably reflect "${theme}". Palette ${bundle.meta.accentHex} / ${bundle.meta.secondaryHex}, warm top-left key light, slate shadows, no ground grass skirt.`,
       };
     case 'combatArena':
       return {
@@ -467,7 +811,7 @@ function targetSpecForArt(
         width: 1536,
         height: 864,
         aspectRatio: '16:9',
-        desc: `Atmospheric battlefield arena horizon & ground for "${bundle.meta.name}" (${bundle.meta.nativeTerrain} terrain, distant fortress spires, moody dark-fantasy sky).`,
+        desc: `Atmospheric battlefield arena horizon & ground for ${factionTag} on ${bundle.meta.nativeTerrain} terrain. Distant town landmarks and props reflect "${theme}", painted fantasy sky, palette ${bundle.meta.accentHex} / ${bundle.meta.secondaryHex}.`,
       };
     case 'creatureSprite': {
       const c = bundle.creatures.find((x) => x.id === target.id);
@@ -476,7 +820,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Full-body dark-fantasy creature battle sprite facing RIGHT: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''}`,
+        desc: `Full-body painted fantasy creature battle sprite facing RIGHT for ${factionTag}: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''} Gear, colors (${bundle.meta.accentHex}/${bundle.meta.secondaryHex}), and attire match "${theme}".`,
       };
     }
     case 'creaturePortrait': {
@@ -486,7 +830,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Ornate framed dark-fantasy creature bust portrait of "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}), painted chiaroscuro lighting, matching ${bundle.meta.accentHex} metallic frame.`,
+        desc: `Ornate framed ${mood} creature bust portrait of "${c?.name ?? target.label}" from ${factionTag} (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}). ${c?.description ?? ''} Styled with "${theme}" motifs inside a matching ${bundle.meta.accentHex} metallic frame.`,
       };
     }
     case 'heroPortrait': {
@@ -496,7 +840,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Grim, painterly dark-fantasy hero bust portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}). Serious stoic expression, weathered armor/robes, dramatic rim lighting. Palette: ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
+        desc: `Painterly ${mood} hero bust portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}) from ${factionTag}. ${h?.biography ?? ''} Specialty: ${h?.specialty.label ?? 'command'}. Outfit, emblems, and lighting evoke "${theme}" in palette ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
       };
     }
     case 'spellIcon': {
@@ -506,7 +850,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Square painted arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic). ${s?.description ?? ''}`,
+        desc: `Square painted arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic) of ${factionTag}. ${s?.description ?? ''} Iconography visually blends ${theme} motifs with ${bundle.meta.accentHex} energy.`,
       };
     }
     case 'buildingIcon': {
@@ -516,7 +860,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Painted architectural building icon for "${b?.name ?? target.label}" in "${bundle.meta.name}".`,
+        desc: `Painted architectural building icon for "${b?.name ?? target.label}" in ${factionTag} (${b?.description ?? ''}). ${bundle.meta.nativeTerrain} architecture, banners, and colors (${bundle.meta.accentHex}/${bundle.meta.secondaryHex}) reflect "${theme}".`,
       };
     }
     case 'artifactIcon': {
@@ -526,7 +870,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Glowing painted ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}).`,
+        desc: `Glowing painted ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}) of ${factionTag}. ${a?.description ?? ''} Craftsmanship and emblem reflect "${theme}" in ${bundle.meta.accentHex}/${bundle.meta.secondaryHex}.`,
       };
     }
   }
@@ -629,22 +973,509 @@ export function clearArtAssetFromBundle(
   return { ...bundle, assets, updatedAt: new Date().toISOString() };
 }
 
+export function buildFactionCohesionBrief(
+  bundle: CustomFactionBundle,
+  customArtDirection?: string,
+): string {
+  const rawDir = (customArtDirection ?? bundle.designNotes ?? '').trim();
+  const dir = isLegacySynthesizerNotes(rawDir) ? '' : rawDir;
+  const theme = extractVisualThemeSnippet(bundle);
+  const desc = (bundle.meta.description ?? '').trim();
+  const base = `Faction visual identity: "${bundle.meta.name}" (${bundle.meta.subtitle}), ${bundle.meta.alignment} alignment, homeland ${bundle.meta.nativeTerrain}, primary color ${bundle.meta.accentHex}, secondary color ${bundle.meta.secondaryHex}. Core theme: ${theme}.${desc ? ` Lore: ${desc.slice(0, 180)}` : ''}`;
+  return dir ? `${base} Art direction: ${dir}` : base;
+}
+
+export interface ArtPromptPreview {
+  title: string;
+  scopeLabel: string;
+  defaultPrompt: string;
+  aspectRatio: string;
+  preserveAlpha: boolean;
+  affectedItems: Array<{ target: BuilderArtTarget; label: string }>;
+}
+
+export function getDefaultArtPrompt(
+  bundle: CustomFactionBundle,
+  target: BuilderArtTarget,
+): ArtPromptPreview {
+  const spec = targetSpecForArt(bundle, target);
+  const preserveAlpha =
+    target.kind === 'creatureSprite' ||
+    target.kind === 'townMapIcon' ||
+    target.kind === 'crest';
+  const titleMap: Record<BuilderArtTarget['kind'], string> = {
+    crest: 'Faction Crest',
+    townPanorama: 'Town Panorama',
+    townMapIcon: 'Town Map Icon',
+    combatArena: 'Combat Arena',
+    creatureSprite: `${'label' in target ? target.label : 'Creature'} — Battle Sprite`,
+    creaturePortrait: `${'label' in target ? target.label : 'Creature'} — Portrait`,
+    heroPortrait: `${'label' in target ? target.label : 'Hero'} — Portrait`,
+    spellIcon: `${'label' in target ? target.label : 'Spell'} — Icon`,
+    buildingIcon: `${'label' in target ? target.label : 'Building'} — Icon`,
+    artifactIcon: `${'label' in target ? target.label : 'Relic'} — Icon`,
+  };
+  return {
+    title: titleMap[target.kind],
+    scopeLabel: 'Updates 1 Asset · 1 API Call',
+    defaultPrompt: spec.desc,
+    aspectRatio: spec.aspectRatio,
+    preserveAlpha,
+    affectedItems: [{ target, label: titleMap[target.kind] }],
+  };
+}
+
+export interface ArtSheetPreviewSpec {
+  title: string;
+  apiCalls: number;
+  scopeLabel: string;
+  affectedItems: Array<{ target: BuilderArtTarget; label: string; kind: ArtSheetKind }>;
+  defaultPrompt: string;
+}
+
+function getEntriesForSheetKind(
+  bundle: CustomFactionBundle,
+  kind: ArtSheetKind,
+): {
+  cols: number;
+  rows: number;
+  aspectRatio: string;
+  preserveAlpha: boolean;
+  anchorCategory: 'portrait' | 'creature' | 'town' | 'arena' | 'icon';
+  entries: Array<{ target: BuilderArtTarget; label: string }>;
+} {
+  const mood =
+    bundle.meta.alignment === 'Evil'
+      ? 'brooding dark-fantasy bust portrait, no smiling'
+      : 'determined heroic painterly fantasy bust portrait';
+
+  if (kind === 'heroes') {
+    return {
+      cols: 2,
+      rows: 2,
+      aspectRatio: '1:1',
+      preserveAlpha: false,
+      anchorCategory: 'portrait',
+      entries: bundle.heroes.slice(0, 4).map((h) => ({
+        target: { kind: 'heroPortrait', id: h.id, label: h.name },
+        label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, specialty: ${h.specialty.label}, ${mood})`,
+      })),
+    };
+  }
+  if (kind === 'creatures_t1_t4') {
+    return {
+      cols: 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: true,
+      anchorCategory: 'creature',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 1 && c.tier <= 4)
+        .slice(0, 8)
+        .map((c) => ({
+          target: { kind: 'creatureSprite', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'})`,
+        })),
+    };
+  }
+  if (kind === 'creatures_t5_t7') {
+    return {
+      cols: 3,
+      rows: 2,
+      aspectRatio: '3:2',
+      preserveAlpha: true,
+      anchorCategory: 'creature',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 5 && c.tier <= 7)
+        .slice(0, 6)
+        .map((c) => ({
+          target: { kind: 'creatureSprite', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'})`,
+        })),
+    };
+  }
+  if (kind === 'creature_portraits_t1_t4') {
+    return {
+      cols: 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'portrait',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 1 && c.tier <= 4)
+        .slice(0, 8)
+        .map((c) => ({
+          target: { kind: 'creaturePortrait', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} bust portrait (${mood}, ${bundle.meta.accentHex} frame)`,
+        })),
+    };
+  }
+  if (kind === 'creature_portraits_t5_t7') {
+    return {
+      cols: 3,
+      rows: 2,
+      aspectRatio: '3:2',
+      preserveAlpha: false,
+      anchorCategory: 'portrait',
+      entries: bundle.creatures
+        .filter((c) => c.tier >= 5 && c.tier <= 7)
+        .slice(0, 6)
+        .map((c) => ({
+          target: { kind: 'creaturePortrait', id: c.id, label: c.name },
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} bust portrait (${mood}, ${bundle.meta.accentHex} frame)`,
+        })),
+    };
+  }
+  if (kind === 'spells_relics') {
+    const entries = [
+      ...bundle.spells.map((s) => ({
+        target: { kind: 'spellIcon' as const, id: s.id, label: s.name },
+        label: `Spell icon: ${s.name} (${s.school} magic — ${s.description.slice(0, 72)})`,
+      })),
+      ...bundle.artifacts.map((a) => ({
+        target: { kind: 'artifactIcon' as const, id: a.id, label: a.name },
+        label: `Relic icon: ${a.name} (${a.slotType} — ${a.description.slice(0, 72)})`,
+      })),
+    ].slice(0, 10);
+    const rows = entries.length <= 2 ? 1 : 2;
+    const cols = Math.max(2, Math.ceil(entries.length / rows));
+    const aspectRatio = cols / rows >= 1.5 ? '16:9' : cols / rows >= 1.3 ? '3:2' : '1:1';
+    return {
+      cols,
+      rows,
+      aspectRatio,
+      preserveAlpha: false,
+      anchorCategory: 'icon',
+      entries,
+    };
+  }
+  if (kind === 'buildings_t1_t4') {
+    const entries = bundle.buildings
+      .filter((b) => b.category === 'dwelling' && (b.dwellingTier ?? 1) >= 1 && (b.dwellingTier ?? 1) <= 4)
+      .slice(0, 8)
+      .map((b) => ({
+        target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
+        label: `Building icon: ${b.name} (${b.description.slice(0, 72)})`,
+      }));
+    return {
+      cols: 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'town',
+      entries,
+    };
+  }
+  if (kind === 'buildings_t5_special') {
+    const entries = [
+      ...bundle.buildings.filter((b) => b.category === 'dwelling' && (b.dwellingTier ?? 1) >= 5),
+      ...bundle.buildings.filter((b) => b.category === 'special'),
+    ]
+      .slice(0, 10)
+      .map((b) => ({
+        target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
+        label: `Building icon: ${b.name} (${b.description.slice(0, 72)})`,
+      }));
+    return {
+      cols: entries.length > 8 ? 5 : 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'town',
+      entries,
+    };
+  }
+  return {
+    cols: 2,
+    rows: 2,
+    aspectRatio: '1:1',
+    preserveAlpha: true,
+    anchorCategory: 'icon',
+    entries: [
+      {
+        target: { kind: 'crest' },
+        label: `Heraldic shield crest for ${bundle.meta.name} (${bundle.meta.accentHex}/${bundle.meta.secondaryHex})`,
+      },
+      {
+        target: { kind: 'townMapIcon' },
+        label: `3/4 isometric town map icon for ${bundle.meta.name} on ${bundle.meta.nativeTerrain}`,
+      },
+      ...(bundle.spells[0]
+        ? [{
+            target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name },
+            label: `Spell emblem: ${bundle.spells[0].name} (${bundle.spells[0].description.slice(0, 72)})`,
+          }]
+        : []),
+      ...(bundle.artifacts[0]
+        ? [{
+            target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name },
+            label: `Relic icon: ${bundle.artifacts[0].name} (${bundle.artifacts[0].description.slice(0, 72)})`,
+          }]
+        : []),
+    ],
+  };
+}
+
+function sheetTitleForKind(kind: ArtSheetKind): string {
+  switch (kind) {
+    case 'heroes':
+      return 'Hero Portraits Sheet';
+    case 'icons':
+      return 'Icons Sheet (Crest, Map Icon, Spell #1, Relic #1)';
+    case 'creatures_t1_t4':
+      return 'Creatures T1–T4 Sprite Sheet';
+    case 'creatures_t5_t7':
+      return 'Creatures T5–T7 Sprite Sheet';
+    case 'creature_portraits_t1_t4':
+      return 'Creature Portraits T1–T4 Sheet';
+    case 'creature_portraits_t5_t7':
+      return 'Creature Portraits T5–T7 Sheet';
+    case 'spells_relics':
+      return 'All Spells & Relics Icons Sheet';
+    case 'buildings_t1_t4':
+      return 'Town Dwellings T1–T4 Sheet';
+    case 'buildings_t5_special':
+      return 'Town Dwellings T5–T7 & Specials Sheet';
+  }
+}
+
+export function splitMultiSheetPrompt(customPrompt: string, kinds: ArtSheetKind[]): string[] {
+  if (kinds.length <= 1) return [customPrompt];
+  const headerRe = /^===\s*Sheet\s+\d+[^\n]*===\s*$/gim;
+  const matches = [...customPrompt.matchAll(headerRe)];
+  if (matches.length !== kinds.length) {
+    return kinds.map(() => customPrompt);
+  }
+  const leadingHeader = customPrompt.slice(0, matches[0].index ?? 0).trim();
+  return matches.map((m, idx) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = idx + 1 < matches.length ? (matches[idx + 1].index ?? customPrompt.length) : customPrompt.length;
+    const body = customPrompt.slice(start, end).trim();
+    if (!body) return customPrompt;
+    return leadingHeader ? `${leadingHeader}\n${body}` : body;
+  });
+}
+
+export function getArtSheetPreviewSpec(
+  bundle: CustomFactionBundle,
+  kinds: ArtSheetKind[],
+): ArtSheetPreviewSpec {
+  const affectedItems: Array<{ target: BuilderArtTarget; label: string; kind: ArtSheetKind }> = [];
+  const shortTheme = extractVisualThemeSnippet(bundle);
+  const promptLines: string[] = [`Theme (${bundle.meta.name}): ${shortTheme}`];
+  for (let sIdx = 0; sIdx < kinds.length; sIdx++) {
+    const k = kinds[sIdx];
+    const { cols, entries } = getEntriesForSheetKind(bundle, k);
+    if (kinds.length > 1) {
+      promptLines.push(`=== Sheet ${sIdx + 1}: ${sheetTitleForKind(k)} ===`);
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const displayLabel = 'label' in e.target
+        ? e.target.label
+        : e.target.kind === 'crest'
+          ? 'Faction Crest'
+          : 'Town Map Icon';
+      affectedItems.push({ target: e.target, label: displayLabel, kind: k });
+      promptLines.push(`Cell ${i + 1} (row ${Math.floor(i / cols) + 1}, col ${(i % cols) + 1}): ${e.label}`);
+    }
+  }
+  const apiCalls = kinds.length;
+  const title =
+    kinds.length === 1
+      ? sheetTitleForKind(kinds[0])
+      : kinds.includes('buildings_t1_t4') && kinds.includes('buildings_t5_special')
+        ? 'All Town Buildings (2 Sheets)'
+        : kinds.includes('creature_portraits_t1_t4') && kinds.includes('creature_portraits_t5_t7')
+          ? 'All 14 Creature Portraits (2 Sheets)'
+          : 'All 14 Creature Sprites (2 Sheets)';
+
+  return {
+    title,
+    apiCalls,
+    scopeLabel: `Updates ${affectedItems.length} Asset${affectedItems.length === 1 ? '' : 's'} · ${apiCalls} API Call${apiCalls === 1 ? '' : 's'}`,
+    affectedItems,
+    defaultPrompt: promptLines.join('\n'),
+  };
+}
+
+export type BulkArtGroupId =
+  | 'crest'
+  | 'townPanorama'
+  | 'townMapIcon'
+  | 'combatArena'
+  | 'creatureSprites'
+  | 'creaturePortraits'
+  | 'heroPortraits'
+  | 'spellsRelics'
+  | 'townBuildings';
+
+export interface BulkArtGroupSummary {
+  id: BulkArtGroupId;
+  label: string;
+  totalAssets: number;
+  existingCustomCount: number;
+  callCount: number;
+}
+
+export type BulkArtStep =
+  | { groupId: BulkArtGroupId; label: string; mode: 'single'; target: BuilderArtTarget; assetCount: 1 }
+  | { groupId: BulkArtGroupId; label: string; mode: 'sheet'; sheetKind: ArtSheetKind; assetCount: number };
+
+export const ALL_BULK_ART_GROUP_IDS: BulkArtGroupId[] = [
+  'crest',
+  'townPanorama',
+  'townMapIcon',
+  'combatArena',
+  'creatureSprites',
+  'creaturePortraits',
+  'heroPortraits',
+  'spellsRelics',
+  'townBuildings',
+];
+
+function hasCustomArtForTarget(bundle: CustomFactionBundle, target: BuilderArtTarget): boolean {
+  switch (target.kind) {
+    case 'crest':
+      return Boolean(bundle.assets.crest);
+    case 'townPanorama':
+      return Boolean(bundle.assets.townPanorama);
+    case 'townMapIcon':
+      return Boolean(bundle.assets.townMapIcon);
+    case 'combatArena':
+      return Boolean(bundle.assets.combatArena);
+    case 'creatureSprite':
+      return Boolean(bundle.assets.creatureSprites[target.id]);
+    case 'creaturePortrait':
+      return Boolean(bundle.assets.creaturePortraits[target.id]);
+    case 'heroPortrait':
+      return Boolean(bundle.assets.heroPortraits[target.id]);
+    case 'spellIcon':
+      return Boolean(bundle.assets.spellIcons[target.id]);
+    case 'buildingIcon':
+      return Boolean(bundle.assets.buildingIcons[target.id]);
+    case 'artifactIcon':
+      return Boolean(bundle.assets.artifactIcons[target.id]);
+  }
+}
+
+function getBulkStepsForGroup(bundle: CustomFactionBundle, groupId: BulkArtGroupId): BulkArtStep[] {
+  const sheetStep = (label: string, sheetKind: ArtSheetKind): BulkArtStep[] => {
+    const count = getEntriesForSheetKind(bundle, sheetKind).entries.length;
+    return count > 0 ? [{ groupId, label, mode: 'sheet', sheetKind, assetCount: count }] : [];
+  };
+  switch (groupId) {
+    case 'crest':
+      return [{ groupId, label: 'Faction Crest', mode: 'single', target: { kind: 'crest' }, assetCount: 1 }];
+    case 'townPanorama':
+      return [{ groupId, label: 'Town Panorama', mode: 'single', target: { kind: 'townPanorama' }, assetCount: 1 }];
+    case 'townMapIcon':
+      return [{ groupId, label: 'Town Map Icon', mode: 'single', target: { kind: 'townMapIcon' }, assetCount: 1 }];
+    case 'combatArena':
+      return [{ groupId, label: 'Combat Arena', mode: 'single', target: { kind: 'combatArena' }, assetCount: 1 }];
+    case 'creatureSprites':
+      return [
+        ...sheetStep('Creature Sprites T1–T4', 'creatures_t1_t4'),
+        ...sheetStep('Creature Sprites T5–T7', 'creatures_t5_t7'),
+      ];
+    case 'creaturePortraits':
+      return [
+        ...sheetStep('Creature Portraits T1–T4', 'creature_portraits_t1_t4'),
+        ...sheetStep('Creature Portraits T5–T7', 'creature_portraits_t5_t7'),
+      ];
+    case 'heroPortraits':
+      return sheetStep('Hero Portraits', 'heroes');
+    case 'spellsRelics':
+      return sheetStep('Spells & Relics Icons', 'spells_relics');
+    case 'townBuildings':
+      return [
+        ...sheetStep('Town Dwellings T1–T4', 'buildings_t1_t4'),
+        ...sheetStep('Town Dwellings T5–T7 & Specials', 'buildings_t5_special'),
+      ];
+  }
+}
+
+export function getBulkArtGroupSummaries(bundle: CustomFactionBundle): BulkArtGroupSummary[] {
+  const labelMap: Record<BulkArtGroupId, string> = {
+    crest: 'Faction Crest (Anchor)',
+    townPanorama: 'Town Panorama (Anchor)',
+    townMapIcon: 'Town Map Icon',
+    combatArena: 'Combat Arena',
+    creatureSprites: 'All 14 Creature Sprites',
+    creaturePortraits: 'All 14 Creature Portraits',
+    heroPortraits: 'Hero Portraits',
+    spellsRelics: 'Spells & Relics Icons',
+    townBuildings: 'All Town Buildings',
+  };
+  return ALL_BULK_ART_GROUP_IDS.map((id) => {
+    const steps = getBulkStepsForGroup(bundle, id);
+    let totalAssets = 0;
+    let existingCustomCount = 0;
+    for (const s of steps) {
+      if (s.mode === 'single') {
+        totalAssets += 1;
+        if (hasCustomArtForTarget(bundle, s.target)) existingCustomCount += 1;
+      } else {
+        const entries = getEntriesForSheetKind(bundle, s.sheetKind).entries;
+        totalAssets += entries.length;
+        existingCustomCount += entries.filter((e) => hasCustomArtForTarget(bundle, e.target)).length;
+      }
+    }
+    return { id, label: labelMap[id], totalAssets, existingCustomCount, callCount: steps.length };
+  });
+}
+
+export function buildBulkArtGenerationPlan(
+  bundle: CustomFactionBundle,
+  selectedGroupIds: BulkArtGroupId[],
+  opts?: { skipExisting?: boolean },
+): { steps: BulkArtStep[]; totalAssets: number; totalCalls: number } {
+  const selected = new Set(selectedGroupIds);
+  // Always run crest and townPanorama first so later calls inherit them as visual anchors
+  const orderedGroups = ALL_BULK_ART_GROUP_IDS.filter((id) => selected.has(id));
+  const steps: BulkArtStep[] = [];
+  let totalAssets = 0;
+
+  for (const gId of orderedGroups) {
+    for (const step of getBulkStepsForGroup(bundle, gId)) {
+      if (opts?.skipExisting) {
+        if (step.mode === 'single') {
+          if (hasCustomArtForTarget(bundle, step.target)) continue;
+        } else {
+          const entries = getEntriesForSheetKind(bundle, step.sheetKind).entries;
+          if (entries.length > 0 && entries.every((e) => hasCustomArtForTarget(bundle, e.target))) {
+            continue;
+          }
+        }
+      }
+      steps.push(step);
+      totalAssets += step.assetCount;
+    }
+  }
+
+  return { steps, totalAssets, totalCalls: steps.length };
+}
+
 export async function generateSvgArtBatch(
   config: AiTokenConfig,
   bundle: CustomFactionBundle,
   targets: BuilderArtTarget[],
+  opts?: { customPrompt?: string; artDirection?: string },
 ): Promise<{ bundle: CustomFactionBundle; updatedCount: number; usage?: AiTokenUsage }> {
   if (!isAiTokenReady(config) || targets.length === 0) {
     return { bundle, updatedCount: 0 };
   }
   const specs = targets.map((t) => ({ target: t, spec: targetSpecForArt(bundle, t) }));
   const prompt = [
-    `Faction: ${bundle.meta.name} (${bundle.meta.subtitle}), Alignment: ${bundle.meta.alignment}, Terrain: ${bundle.meta.nativeTerrain}, Accent: ${bundle.meta.accentHex}, Secondary: ${bundle.meta.secondaryHex}.`,
+    buildFactionCohesionBrief(bundle, opts?.artDirection),
+    opts?.customPrompt?.trim() ? `User direction: ${opts.customPrompt.trim()}` : '',
     `Generate rich, clean dark-fantasy SVG markup for each requested key:`,
     ...specs.map(
       (s) => `- key="${s.spec.key}" (${s.spec.width}x${s.spec.height}): ${s.spec.desc}`,
     ),
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const res = await runFactionAiJson<RawArtBatchJson>(config, ART_SVG_SYSTEM_PROMPT, prompt, 90000);
   const incoming = Array.isArray(res.data.assets) ? res.data.assets : [];
@@ -661,7 +1492,7 @@ export async function generateSvgArtBatch(
       svg: cleanSvg,
       width: match.spec.width,
       height: match.spec.height,
-      artPrompt: match.spec.desc,
+      artPrompt: opts?.customPrompt?.trim() || match.spec.desc,
       generatorNote: entry.note || `Authored by ${res.usage.model ?? config.provider}`,
     });
     updatedCount++;
@@ -684,6 +1515,32 @@ export async function runStageGeneration(
     };
   }
 
+  if (!isAiTokenReady(config)) {
+    const synth = synthesizeFactionFromPrompt(conceptPrompt || bundle.conceptPrompt || bundle.meta.name);
+    const stagePatch: FactionPatch =
+      stage === 'concept'
+        ? {
+            meta: synth.meta,
+            townNames: synth.townNames,
+            visualTemplate: synth.visualTemplate,
+            audioTheme: synth.audioTheme,
+          }
+        : stage === 'creatures'
+          ? { creatures: synth.creatures }
+          : stage === 'heroes'
+            ? { heroes: synth.heroes }
+            : stage === 'spells'
+              ? { spells: synth.spells, artifacts: synth.artifacts }
+              : stage === 'town'
+                ? { buildings: synth.buildings }
+                : {};
+    const updated = applyFactionPatch(bundle, stagePatch);
+    return {
+      bundle: updated,
+      reply: `Updated the ${stage} section locally using "${conceptPrompt || bundle.meta.name}".`,
+    };
+  }
+
   const instruction = buildStageInstruction(stage, conceptPrompt);
   const turn = await runFactionAdvisorTurn(config, bundle, [], instruction, stage);
   const updated = turn.patch ? applyFactionPatch(bundle, turn.patch) : bundle;
@@ -698,41 +1555,103 @@ export async function runFullFactionForge(
   config: AiTokenConfig,
   conceptPrompt: string,
   onProgress?: (ev: StageProgressEvent) => void,
-): Promise<{ bundle: CustomFactionBundle; summary: string; totalTokens: number }> {
+): Promise<{ bundle: CustomFactionBundle; summary: string; appliedSummary: string[]; totalTokens: number }> {
   if (!isAiTokenReady(config)) {
-    onProgress?.({ stage: 'concept', message: 'Synthesizing full faction offline...', progressPct: 50 });
+    onProgress?.({ stage: 'concept', message: 'Synthesizing full faction locally...', progressPct: 50 });
     const bundle = synthesizeFactionFromPrompt(conceptPrompt, conceptPrompt.length);
     onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
+    const appliedSummary = summarizeBundleChanges(null, bundle);
     return {
       bundle,
-      summary: `Forged "${bundle.meta.name}" offline with 14 creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, and ${bundle.artifacts.length} artifacts using ${bundle.visualTemplate} HD template art.`,
+      appliedSummary,
+      summary: `Forged "${bundle.meta.name}" locally with ${bundle.creatures.length} creatures, ${bundle.heroes.length} heroes, ${bundle.spells.length} spells, and ${bundle.artifacts.length} relics (${bundle.meta.alignment} · ${bundle.meta.nativeTerrain}).`,
       totalTokens: 0,
     };
   }
 
   let current = synthesizeFactionFromPrompt(conceptPrompt, conceptPrompt.length);
   current.conceptPrompt = conceptPrompt;
+  const parsed = parseFactionPrompt(conceptPrompt);
   let totalTokens = 0;
 
-  const stages: Array<{ stage: BuilderStage; label: string; pct: number }> = [
-    { stage: 'concept', label: 'Designing faction lore, colors & realm...', pct: 18 },
-    { stage: 'creatures', label: 'Forging 14 creatures (Tiers 1–7)...', pct: 40 },
-    { stage: 'heroes', label: 'Recruiting 4 signature heroes...', pct: 60 },
-    { stage: 'spells', label: 'Inscribing custom spells & relics...', pct: 78 },
-    { stage: 'town', label: 'Blueprinting dwellings & special buildings...', pct: 92 },
-  ];
+  // Phase 1/2: Identity, 14 creatures & dwellings
+  onProgress?.({ stage: 'creatures', message: 'Phase 1/2: Forging identity, 14 creatures & dwellings...', progressPct: 35 });
+  const phase1 = await runFactionAiJson<RawAdvisorJson>(
+    config,
+    ADVISOR_SYSTEM_PROMPT,
+    buildFullForgePhase1Prompt(conceptPrompt, current),
+    75000,
+  );
+  totalTokens += phase1.usage.totalTokens ?? 0;
+  const p1Patch = normalizeAiPatch(
+    phase1.data.patch && typeof phase1.data.patch === 'object' ? phase1.data.patch : phase1.data,
+    current,
+  );
+  if (p1Patch) {
+    // Preserve explicit user-requested faction name, alignment, terrain & Tier 7 pin if AI drifted
+    if (parsed.hasExplicitName && p1Patch.meta) {
+      p1Patch.meta.name = parsed.name;
+    }
+    if (parsed.hasExplicitAlignment && p1Patch.meta) {
+      p1Patch.meta.alignment = parsed.alignment;
+    }
+    current = applyFactionPatch(current, p1Patch);
+    current = validateAndNormalizeFactionBundle({
+      ...current,
+      conceptPrompt,
+    }).value;
+  }
 
-  for (const s of stages) {
-    onProgress?.({ stage: s.stage, message: s.label, progressPct: s.pct });
-    const res = await runStageGeneration(config, current, s.stage, conceptPrompt);
-    current = res.bundle;
-    totalTokens += res.usage?.totalTokens ?? 0;
+  // Phase 2/2: Heroes, spells, relics & special buildings
+  onProgress?.({ stage: 'spells', message: 'Phase 2/2: Crafting heroes, spells, relics & specials...', progressPct: 78 });
+  const phase2 = await runFactionAiJson<RawAdvisorJson>(
+    config,
+    ADVISOR_SYSTEM_PROMPT,
+    buildFullForgePhase2Prompt(conceptPrompt, current),
+    75000,
+  );
+  totalTokens += phase2.usage.totalTokens ?? 0;
+  const p2Patch = normalizeAiPatch(
+    phase2.data.patch && typeof phase2.data.patch === 'object' ? phase2.data.patch : phase2.data,
+    current,
+  );
+  if (p2Patch) {
+    // Preserve existing dwellings when AI returns only special buildings
+    if (p2Patch.buildings?.length) {
+      const existingDwellings = current.buildings.filter((b) => b.category === 'dwelling');
+      const incomingSpecials = p2Patch.buildings.filter((b) => b.category === 'special');
+      const incomingDwellings = p2Patch.buildings.filter((b) => b.category === 'dwelling');
+      if (incomingDwellings.length === 0 && incomingSpecials.length > 0) {
+        p2Patch.buildings = [...existingDwellings, ...incomingSpecials];
+      }
+    }
+    // Preserve explicit user-named heroes if AI dropped them
+    if (parsed.extractedHeroes.length > 0 && p2Patch.heroes?.length) {
+      const missingHeroes = current.heroes.filter(
+        (h) => !p2Patch.heroes!.some((ph) => ph.name.toLowerCase() === h.name.toLowerCase()),
+      );
+      if (missingHeroes.length > 0) {
+        p2Patch.heroes = [...missingHeroes, ...p2Patch.heroes].slice(0, 8);
+      }
+    }
+    // Preserve explicit user-named spells if AI dropped them
+    if (parsed.extractedSpells.length > 0 && p2Patch.spells?.length) {
+      const missingSpells = current.spells.filter(
+        (s) => !p2Patch.spells!.some((ps) => ps.name.toLowerCase() === s.name.toLowerCase()),
+      );
+      if (missingSpells.length > 0) {
+        p2Patch.spells = [...missingSpells, ...p2Patch.spells].slice(0, 8);
+      }
+    }
+    current = applyFactionPatch(current, p2Patch);
   }
 
   onProgress?.({ stage: 'review', message: 'Faction forged and validated!', progressPct: 100 });
+  const appliedSummary = summarizeBundleChanges(null, current);
   return {
     bundle: current,
-    summary: `AI forged "${current.meta.name}" using ${config.model} (${totalTokens ? `${totalTokens} tokens` : 'complete'}). Previewing with ${current.visualTemplate} HD template art — use batched HD Art Sheets when ready to generate custom painted rasters.`,
+    appliedSummary,
+    summary: `AI forged "${current.meta.name}" in 2 cohesive calls using ${config.model}${totalTokens ? ` (${totalTokens} tokens)` : ''}. Click any pill below to inspect or open AI Art Studio to paint cohesive assets.`,
     totalTokens,
   };
 }
@@ -850,11 +1769,98 @@ export async function loadStyleAnchorInlineData(
   return loaded.filter((x): x is GeminiContentPart => x !== null);
 }
 
+/**
+ * Removes small detached foreground fragments (e.g., clipped staffs or limbs bleeding
+ * across from an adjacent grid cell in a sprite sheet) while keeping the main sprite intact.
+ */
+export function pruneDisconnectedSheetArtifacts(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+): void {
+  const total = w * h;
+  const labels = new Int32Array(total);
+  const queue = new Int32Array(total);
+  const comps: Array<{ id: number; count: number; minX: number; maxX: number }> = [];
+  let nextId = 1;
+
+  for (let start = 0; start < total; start++) {
+    if (labels[start] !== 0 || rgba[start * 4 + 3] <= 24) continue;
+    const id = nextId++;
+    let head = 0;
+    let tail = 0;
+    let minX = w;
+    let maxX = 0;
+    labels[start] = id;
+    queue[tail++] = start;
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (x > 0 && labels[idx - 1] === 0 && rgba[(idx - 1) * 4 + 3] > 24) {
+        labels[idx - 1] = id;
+        queue[tail++] = idx - 1;
+      }
+      if (x + 1 < w && labels[idx + 1] === 0 && rgba[(idx + 1) * 4 + 3] > 24) {
+        labels[idx + 1] = id;
+        queue[tail++] = idx + 1;
+      }
+      if (y > 0 && labels[idx - w] === 0 && rgba[(idx - w) * 4 + 3] > 24) {
+        labels[idx - w] = id;
+        queue[tail++] = idx - w;
+      }
+      if (y + 1 < h && labels[idx + w] === 0 && rgba[(idx + w) * 4 + 3] > 24) {
+        labels[idx + w] = id;
+        queue[tail++] = idx + w;
+      }
+    }
+
+    comps.push({ id, count: tail, minX, maxX });
+  }
+
+  if (comps.length <= 1) return;
+
+  let main = comps[0];
+  for (let i = 1; i < comps.length; i++) {
+    if (comps[i].count > main.count) main = comps[i];
+  }
+
+  const minGap = Math.max(8, Math.round(w * 0.06));
+  const edgeBand = Math.max(3, Math.round(w * 0.04));
+  const dropIds = new Set<number>();
+
+  for (const comp of comps) {
+    if (comp.id === main.id) continue;
+    if (comp.count >= main.count * 0.35) continue;
+    const horizGap =
+      comp.maxX < main.minX
+        ? main.minX - comp.maxX
+        : comp.minX > main.maxX
+          ? comp.minX - main.maxX
+          : 0;
+    const touchesSideEdge = comp.minX <= edgeBand || comp.maxX >= w - 1 - edgeBand;
+    if (horizGap >= minGap || (touchesSideEdge && horizGap >= 4)) {
+      dropIds.add(comp.id);
+    }
+  }
+
+  if (dropIds.size === 0) return;
+  for (let i = 0; i < total; i++) {
+    if (dropIds.has(labels[i])) {
+      rgba[i * 4 + 3] = 0;
+    }
+  }
+}
+
 function chromaKeyAndFitCanvas(
   sourceCanvas: HTMLCanvasElement,
   outW: number,
   outH: number,
   preserveAlpha: boolean,
+  isSheetCell = false,
 ): string {
   const sCtx = sourceCanvas.getContext('2d');
   if (!sCtx) return sourceCanvas.toDataURL('image/png');
@@ -919,6 +1925,9 @@ function chromaKeyAndFitCanvas(
       d[o] = Math.min(d[o], cap);
       d[o + 2] = Math.min(d[o + 2], cap);
     }
+  }
+  if (isSheetCell) {
+    pruneDisconnectedSheetArtifacts(d, w, h);
   }
   sCtx.putImageData(imgData, 0, 0);
 
@@ -1014,15 +2023,53 @@ async function callGeminiImageGenerate(
   throw new Error('Gemini image request failed after fallback retry.');
 }
 
+function dataUrlToInlinePart(dataUrl: string | undefined): GeminiContentPart | null {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return null;
+  const meta = dataUrl.slice(5, commaIdx);
+  const mimeType = meta.split(';')[0] || 'image/png';
+  const data = dataUrl.slice(commaIdx + 1).trim();
+  if (!data) return null;
+  return { inlineData: { mimeType, data } };
+}
+
+function getCohesionAnchorParts(
+  bundle: CustomFactionBundle,
+  target?: BuilderArtTarget,
+): GeminiContentPart[] {
+  const refs: GeminiContentPart[] = [];
+  const pushRef = (url: string | undefined) => {
+    if (refs.length >= 2) return;
+    const part = dataUrlToInlinePart(url);
+    if (part) refs.push(part);
+  };
+
+  if (target?.kind === 'creaturePortrait') {
+    pushRef(bundle.assets.creatureSprites[target.id]?.dataUrl);
+  } else if (target?.kind === 'creatureSprite') {
+    pushRef(bundle.assets.creaturePortraits[target.id]?.dataUrl);
+  } else if (target?.kind === 'townMapIcon' || target?.kind === 'combatArena') {
+    pushRef(bundle.assets.townPanorama?.dataUrl);
+  }
+
+  // Always add faction crest or panorama as shared cohesion anchor when available
+  if (target?.kind !== 'crest') pushRef(bundle.assets.crest?.dataUrl);
+  if (target?.kind !== 'townPanorama') pushRef(bundle.assets.townPanorama?.dataUrl);
+  return refs;
+}
+
 export async function upgradeAssetWithGeminiImage(
   config: AiTokenConfig,
   bundle: CustomFactionBundle,
   target: BuilderArtTarget,
+  opts?: { customPrompt?: string; artDirection?: string },
 ): Promise<CustomFactionBundle> {
   if (config.provider !== 'gemini' || !isAiTokenReady(config)) {
     throw new Error('HD Raster Upgrade requires a Gemini API token.');
   }
   const spec = targetSpecForArt(bundle, target);
+  const effectiveDesc = opts?.customPrompt?.trim() || spec.desc;
   const preserveAlpha =
     target.kind === 'creatureSprite' ||
     target.kind === 'townMapIcon' ||
@@ -1040,10 +2087,14 @@ export async function upgradeAssetWithGeminiImage(
 
   const model = await discoverGeminiImageModel(config);
   const anchors = await loadStyleAnchorInlineData(bundle.visualTemplate, anchorCategory);
+  const cohesionRefs = getCohesionAnchorParts(bundle, target);
   const prompt = [
     STYLE_CORE_PROMPT,
-    `Match the painterly lighting and rendering quality of the attached reference image(s).`,
-    spec.desc,
+    buildFactionCohesionBrief(bundle, opts?.artDirection),
+    cohesionRefs.length > 0
+      ? 'Match the faction style, color palette, costume/armor motifs, and painterly rendering of the attached faction reference image(s).'
+      : 'Match the painterly lighting and rendering quality of the attached reference image(s).',
+    effectiveDesc,
     preserveAlpha
       ? 'Isolated centered subject on a solid flat pure magenta #FF00FF chroma-key background with zero shadows or gradients on the background.'
       : 'Rich cinematic dark-fantasy lighting, full frame composition.',
@@ -1052,7 +2103,7 @@ export async function upgradeAssetWithGeminiImage(
   const foundImg = await callGeminiImageGenerate(
     config,
     model,
-    [...anchors, { text: prompt }],
+    [...anchors, ...cohesionRefs, { text: prompt }],
     spec.aspectRatio,
   );
 
@@ -1077,7 +2128,7 @@ export async function upgradeAssetWithGeminiImage(
     dataUrl,
     width: spec.width,
     height: spec.height,
-    artPrompt: spec.desc,
+    artPrompt: effectiveDesc,
     generatorNote: `HD Raster via ${model}`,
   });
 }
@@ -1091,6 +2142,7 @@ export async function generateFactionArtSheet(
   config: AiTokenConfig,
   bundle: CustomFactionBundle,
   kind: ArtSheetKind,
+  opts?: { customPrompt?: string; artDirection?: string },
 ): Promise<{ bundle: CustomFactionBundle; updatedCount: number; model: string }> {
   if (config.provider !== 'gemini' || !isAiTokenReady(config)) {
     throw new Error('Batched HD Art Sheets require a Gemini API token.');
@@ -1099,66 +2151,8 @@ export async function generateFactionArtSheet(
     throw new Error('Batched HD Art Sheets require a browser Canvas environment.');
   }
 
-  let cols = 2;
-  let rows = 2;
-  let aspectRatio = '1:1';
-  let preserveAlpha = false;
-  let anchorCategory: 'portrait' | 'creature' | 'town' | 'arena' | 'icon' = 'portrait';
-  let entries: Array<{ target: BuilderArtTarget; label: string }> = [];
-
-  if (kind === 'heroes') {
-    cols = 2;
-    rows = 2;
-    aspectRatio = '1:1';
-    preserveAlpha = false;
-    anchorCategory = 'portrait';
-    entries = bundle.heroes.slice(0, 4).map((h) => ({
-      target: { kind: 'heroPortrait', id: h.id, label: h.name },
-      label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, serious grim dark-fantasy bust portrait, no smiling)`,
-    }));
-  } else if (kind === 'creatures_t1_t4') {
-    cols = 4;
-    rows = 2;
-    aspectRatio = '16:9';
-    preserveAlpha = true;
-    anchorCategory = 'creature';
-    entries = bundle.creatures
-      .filter((c) => c.tier >= 1 && c.tier <= 4)
-      .slice(0, 8)
-      .map((c) => ({
-        target: { kind: 'creatureSprite', id: c.id, label: c.name },
-        label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'})`,
-      }));
-  } else if (kind === 'creatures_t5_t7') {
-    cols = 3;
-    rows = 2;
-    aspectRatio = '16:9';
-    preserveAlpha = true;
-    anchorCategory = 'creature';
-    entries = bundle.creatures
-      .filter((c) => c.tier >= 5 && c.tier <= 7)
-      .slice(0, 6)
-      .map((c) => ({
-        target: { kind: 'creatureSprite', id: c.id, label: c.name },
-        label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'})`,
-      }));
-  } else {
-    cols = 2;
-    rows = 2;
-    aspectRatio = '1:1';
-    preserveAlpha = true;
-    anchorCategory = 'icon';
-    entries = [
-      { target: { kind: 'crest' }, label: `Heraldic shield crest for ${bundle.meta.name}` },
-      { target: { kind: 'townMapIcon' }, label: `3/4 isometric fortress icon for ${bundle.meta.name}` },
-      ...(bundle.spells[0]
-        ? [{ target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name }, label: `Spell emblem: ${bundle.spells[0].name}` }]
-        : []),
-      ...(bundle.artifacts[0]
-        ? [{ target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name }, label: `Relic icon: ${bundle.artifacts[0].name}` }]
-        : []),
-    ];
-  }
+  const { cols, rows, aspectRatio, preserveAlpha, anchorCategory, entries } =
+    getEntriesForSheetKind(bundle, kind);
 
   if (entries.length === 0) {
     return { bundle, updatedCount: 0, model: config.imageModel };
@@ -1166,28 +2160,39 @@ export async function generateFactionArtSheet(
 
   const model = await discoverGeminiImageModel(config);
   const anchors = await loadStyleAnchorInlineData(bundle.visualTemplate, anchorCategory);
-  const cellPrompt = entries
-    .map((e, idx) => `Cell ${idx + 1} (row ${Math.floor(idx / cols) + 1}, col ${(idx % cols) + 1}): ${e.label}`)
-    .join('\n');
+  const cohesionRefs = kind === 'icons' ? [] : getCohesionAnchorParts(bundle);
+  const shortTheme = extractVisualThemeSnippet(bundle);
+  const defaultCellPrompt = [
+    `Theme (${bundle.meta.name}): ${shortTheme}`,
+    ...entries.map((e, idx) => `Cell ${idx + 1} (row ${Math.floor(idx / cols) + 1}, col ${(idx % cols) + 1}): ${e.label}`),
+  ].join('\n');
+  const cellPrompt = opts?.customPrompt?.trim() || defaultCellPrompt;
 
   const prompt = [
     STYLE_CORE_PROMPT,
     `Generate a clean, evenly spaced ${cols}x${rows} sprite sheet grid with NO borders, NO grid lines, and NO labels.`,
-    `Faction theme: "${bundle.meta.name}" (${bundle.meta.subtitle}), accent ${bundle.meta.accentHex}, secondary ${bundle.meta.secondaryHex}, terrain ${bundle.meta.nativeTerrain}.`,
+    buildFactionCohesionBrief(bundle, opts?.artDirection),
+    'Keep lighting, proportions, materials, and faction heraldry cohesive across EVERY cell in this sheet.',
     preserveAlpha
-      ? 'Background MUST be completely solid flat pure magenta #FF00FF everywhere outside the subjects.'
-      : 'Each cell is a richly framed square bust portrait filling its cell evenly.',
+      ? 'Background MUST be completely solid flat pure magenta #FF00FF everywhere outside the subjects. CRITICAL LAYOUT: Keep every character, weapon, staff, wing, and prop strictly centered inside the inner 76% of its assigned grid cell with generous solid magenta #FF00FF margin on all 4 sides. NEVER let limbs, staffs, or effects touch or cross cell boundaries.'
+      : 'Each cell is a richly framed square bust portrait or icon filling its cell evenly with zero overlap between adjacent cells.',
     cellPrompt,
   ].join('\n');
 
   const foundImg = await callGeminiImageGenerate(
     config,
     model,
-    [...anchors, { text: prompt }],
+    [...anchors, ...cohesionRefs, { text: prompt }],
     aspectRatio,
   );
   const sheetImg = await decodeBase64ToImage(foundImg.data, foundImg.mime);
-  const rects = computeSheetGridRects(sheetImg.width, sheetImg.height, cols, rows, 0.025);
+  const rects = computeSheetGridRects(
+    sheetImg.width,
+    sheetImg.height,
+    cols,
+    rows,
+    preserveAlpha ? 0.035 : 0.025,
+  );
 
   let next = bundle;
   let updatedCount = 0;
@@ -1201,14 +2206,18 @@ export async function generateFactionArtSheet(
     if (!ctx) continue;
     ctx.drawImage(sheetImg, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
 
-    const outSize = entries[i].target.kind === 'spellIcon' || entries[i].target.kind === 'artifactIcon' ? 128 : 256;
-    const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha);
+    const kindName = entries[i].target.kind;
+    const outSize =
+      kindName === 'spellIcon' || kindName === 'artifactIcon' || kindName === 'buildingIcon'
+        ? 128
+        : 256;
+    const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha, true);
     next = applyArtAssetToBundle(next, entries[i].target, {
       format: 'image_data_url',
       dataUrl,
       width: outSize,
       height: outSize,
-      artPrompt: entries[i].label,
+      artPrompt: targetSpecForArt(bundle, entries[i].target).desc,
       generatorNote: `HD Sheet (${cols}x${rows}) via ${model}`,
     });
     updatedCount++;

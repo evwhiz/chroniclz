@@ -157,7 +157,7 @@ const TEMPLATE_HERO_PORTRAITS: Record<CoreFactionId, readonly string[]> = {
   castle: ['orrin', 'valeska', 'edric', 'sylvia', 'lord_haart', 'sorsha', 'christian', 'adela'],
   inferno: ['calh', 'fiona', 'marius', 'rashka', 'xarfax', 'zyidar', 'ayden', 'ash'],
   necropolis: ['straker', 'vokial', 'moandor', 'charna', 'tamika', 'isra', 'clavius', 'sandro'],
-  rampart: ['mephala', 'ivor', 'kyrre', 'ufretin', 'gem', 'elleshar', 'coronius', 'uland'],
+  rampart: ['mephala', 'ivor', 'kyrre', 'ufretin', 'ryland', 'gem', 'elleshar', 'coronius', 'uland'],
   tower: ['fafner', 'neela', 'josephine', 'torosar', 'solmyr', 'theodorus', 'astral', 'cyra'],
 };
 

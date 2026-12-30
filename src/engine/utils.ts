@@ -367,6 +367,25 @@ export function getHeroEffectiveStats(hero: HeroState): PrimaryStats {
     power: hero.stats.power,
     knowledge: hero.stats.knowledge,
   };
+  if (hero.specialty.kind === 'stats' && hero.specialty.targetId && hero.specialty.targetId !== 'ballista') {
+    const bonus = Math.max(
+      1,
+      Math.round((hero.specialty.flatBonus ?? 1) + hero.level * (hero.specialty.perLevelBonus ?? 0)),
+    );
+    if (hero.specialty.targetId === 'all') {
+      out.attack += bonus;
+      out.defense += bonus;
+      out.power += bonus;
+      out.knowledge += bonus;
+    } else if (
+      hero.specialty.targetId === 'attack' ||
+      hero.specialty.targetId === 'defense' ||
+      hero.specialty.targetId === 'power' ||
+      hero.specialty.targetId === 'knowledge'
+    ) {
+      out[hero.specialty.targetId] += bonus;
+    }
+  }
   for (const art of getEquippedArtifacts(hero)) {
     for (const e of art.effects) {
       if (e.kind === 'primary_stat' && e.stat) {
@@ -388,14 +407,18 @@ export function getHeroMaxMana(hero: HeroState): number {
   const intFrac = intBonus > 2 ? intBonus / 100 : intBonus;
   const specMult =
     hero.specialty.kind === 'skill' && hero.specialty.targetId === 'intelligence'
-      ? 1 + 0.05 * hero.level
+      ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
       : 1;
   return Math.max(10, Math.round(baseMana * (1 + intFrac * specMult)));
 }
 
 export function getHeroScoutingRadius(hero: HeroState): number {
   const scoutBonus = getHeroSkillValue(hero, 'scouting');
-  return BASE_SCOUTING_RADIUS + scoutBonus;
+  const specBonus =
+    hero.specialty.kind === 'skill' && hero.specialty.targetId === 'scouting'
+      ? Math.max(1, Math.floor(hero.level * (hero.specialty.perLevelBonus ?? 0.05) * 4))
+      : 0;
+  return BASE_SCOUTING_RADIUS + scoutBonus + specBonus;
 }
 
 export function getHeroMaxMovement(state: GameState, hero: HeroState): number {
@@ -404,7 +427,7 @@ export function getHeroMaxMovement(state: GameState, hero: HeroState): number {
     const navFrac = navVal > 2 ? navVal / 100 : navVal;
     const navSpecMult =
       hero.specialty.kind === 'skill' && hero.specialty.targetId === 'navigation'
-        ? 1 + 0.05 * hero.level
+        ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
         : 1;
     const navMult = 1 + navFrac * navSpecMult;
     const seaArtifactBonus = sumArtifactEffect(hero, 'sea_movement');
@@ -430,7 +453,7 @@ export function getHeroMaxMovement(state: GameState, hero: HeroState): number {
   // Specialty Logistics bonus
   const specMult =
     hero.specialty.kind === 'skill' && hero.specialty.targetId === 'logistics'
-      ? 1 + 0.05 * hero.level
+      ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
       : 1;
   const artBonus = sumArtifactEffect(hero, 'movement');
   const tempBonus = hero.temporaryBonuses.movementBonusThisWeek;
@@ -560,7 +583,7 @@ export function getHeroNecromancyPercent(
 
   // Specialty Necromancy (e.g. Isra, Vidomina: +5% per level)
   if (hero.specialty.kind === 'skill' && hero.specialty.targetId === 'necromancy') {
-    pct *= 1 + 0.05 * hero.level;
+    pct *= 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level;
   }
 
   // Artifacts (Amulet of the Undertaker +5%, Vampire's Cowl +10%, Dead Man's Boots +15%)
@@ -651,7 +674,7 @@ export function getPlayerDailyIncome(
     if (estatesGold > 0) {
       const estatesSpecMult =
         hero.specialty.kind === 'skill' && hero.specialty.targetId === 'estates'
-          ? 1 + 0.05 * hero.level
+          ? 1 + (hero.specialty.perLevelBonus ?? 0.05) * hero.level
           : 1;
       income.gold += Math.round(estatesGold * estatesSpecMult);
     }

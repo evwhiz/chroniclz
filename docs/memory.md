@@ -76,6 +76,7 @@
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-29: Added Rampart Ranger hero **Ryland** (HoMM3 spec: Leadership/Diplomacy, Dendroids specialty, 16 Centaur / 6 Dwarf / 3 Wood Elf), HD `256×256` portrait `ryland.png` (41 hero portraits / 587 PNGs), manifest sync & unit test updates.
 - 2026-12-29: Docs & skills sync — updated `README.md`, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, and all 4 `.agents/skills/chroniclz-*/SKILL.md` files post-PR #13 (`3325a89`); replaced stale "100% procedural" skill guidance.
 - 2026-12-29: PR #13 merged to `main` (`3325a89`, prod run `52617838184` GREEN) — shipped HD restoration, 12 `hd_v10` 512px assets & Iter 13 terrain cohesion.
 - 2026-12-29: Iter 13 — layered real-terrain `mountain_bed`/`forest_bed`/`site_pad`/`seam_wrap` cohesion, biome tints & soft SE shadows onto restored HD PNG adventure map (`terrainArt.ts`, `spriteFactory.ts`, `AdventureCanvas.ts`) + custom-faction dwelling key fallback + tests.
