@@ -49,7 +49,13 @@ export const GEMINI_IMAGE_MODEL_CANDIDATES = [
   'gemini-2.5-flash-image-preview',
 ] as const;
 
-export type ArtSheetKind = 'heroes' | 'creatures_t1_t4' | 'creatures_t5_t7' | 'icons';
+export type ArtSheetKind =
+  | 'heroes'
+  | 'creatures_t1_t4'
+  | 'creatures_t5_t7'
+  | 'icons'
+  | 'buildings_t1_t4'
+  | 'buildings_t5_special';
 
 export interface SheetRect {
   x: number;
@@ -716,10 +722,61 @@ interface RawArtBatchJson {
   assets?: Array<{ key: string; width: number; height: number; svg: string; note?: string }>;
 }
 
+function extractVisualThemeSnippet(bundle: CustomFactionBundle): string {
+  const name = bundle.meta.name.trim();
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rawSource = (bundle.conceptPrompt ?? '').trim();
+  if (rawSource) {
+    const sentences = rawSource
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const kept: string[] = [];
+    for (const s of sentences) {
+      if (escaped && new RegExp(`^(?:the\\s+)?${escaped}\\s+faction\\.?$`, 'i').test(s)) continue;
+      if (/^faction\s*(?:name)?\s*[:=-]/i.test(s)) continue;
+      if (/^(?:monsters?|creatures?|units?|troops?|roster|army)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+      if (/^(?:final\s+tier|tier\s*[1-7])\s*(?:monster|creature|unit)?/i.test(s)) continue;
+      if (/^(?:(?:one|two|three|four|five|six|seven|eight|\d+)\s+)?heroes?\b/i.test(s)) continue;
+      if (/^(?:spells?|another\s+spell|also\s+(?:a\s+)?spell)\b/i.test(s)) continue;
+      if (/^(?:artifacts?|relics?|items?)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+      if (/^this\s+is\s+a\s+(?:good|evil)\s+faction\b/i.test(s)) continue;
+      if (/^normally\s+dwelling\s+in\b/i.test(s)) continue;
+      if (/^[A-Za-z][A-Za-z0-9'-]+(?:\s*(?:,|and)\s*[A-Za-z][A-Za-z0-9'-]+)*\.?$/i.test(s) && s.split(/\s+/).length <= 5) continue;
+      const cleaned = s
+        .replace(/^(?:the\s+)?[A-Za-z][A-Za-z0-9\s'-]{1,28}\s+faction\.\s*/i, '')
+        .replace(/^(?:this\s+faction\s+(?:represents|is(?:\s+about)?)|a\s+faction\s+(?:of|about))\s+/i, '')
+        .replace(/\s*\byou\s+name(?:\s+it)?\.?$/i, '')
+        .replace(/[.!?]+$/, '')
+        .trim();
+      if (cleaned.length >= 6) kept.push(cleaned);
+    }
+    const joined = kept.join('; ').replace(/\s+/g, ' ').trim();
+    if (joined) {
+      return joined.length > 140 ? `${joined.slice(0, 140).replace(/\s+\S*$/, '')}` : joined;
+    }
+  }
+  const fallbackDesc = (bundle.meta.description ?? '').trim();
+  if (fallbackDesc) {
+    return fallbackDesc.length > 140 ? fallbackDesc.slice(0, 140).replace(/\s+\S*$/, '') : fallbackDesc;
+  }
+  return bundle.meta.subtitle || `${bundle.meta.alignment} ${bundle.meta.nativeTerrain} faction`;
+}
+
+function isLegacySynthesizerNotes(notes: string | undefined): boolean {
+  return Boolean(notes && /^Synthesized locally directly from your prompt/i.test(notes.trim()));
+}
+
 function targetSpecForArt(
   bundle: CustomFactionBundle,
   target: BuilderArtTarget,
 ): { key: string; width: number; height: number; desc: string; aspectRatio: string } {
+  const theme = extractVisualThemeSnippet(bundle);
+  const mood =
+    bundle.meta.alignment === 'Evil'
+      ? 'brooding dark-fantasy'
+      : 'determined heroic painterly fantasy';
+  const factionTag = `"${bundle.meta.name}" (${bundle.meta.subtitle}; theme: ${theme})`;
   switch (target.kind) {
     case 'crest':
       return {
@@ -727,7 +784,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Heraldic shield crest emblem for "${bundle.meta.name}" (${bundle.meta.subtitle}), accent ${bundle.meta.accentHex}, secondary ${bundle.meta.secondaryHex}, alignment ${bundle.meta.alignment}.`,
+        desc: `Heraldic shield crest emblem for ${factionTag}. Incorporate distinctive visual motifs from "${theme}" (NOT a generic medieval shield). Palette: ${bundle.meta.accentHex} primary, ${bundle.meta.secondaryHex} secondary, ${bundle.meta.alignment} ${bundle.meta.nativeTerrain} tone.`,
       };
     case 'townPanorama':
       return {
@@ -735,7 +792,7 @@ function targetSpecForArt(
         width: 1536,
         height: 864,
         aspectRatio: '16:9',
-        desc: `Wide dark-fantasy town skyline panorama for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain} terrain, central citadel, spires, dramatic chiaroscuro lighting, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
+        desc: `Wide painterly town skyline panorama for ${factionTag} built on ${bundle.meta.nativeTerrain} terrain. Architecture, banners, and landmarks unmistakably reflect "${theme}". Dramatic lighting, palette ${bundle.meta.accentHex} and ${bundle.meta.secondaryHex}.`,
       };
     case 'townMapIcon':
       return {
@@ -743,7 +800,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `3/4 isometric fortress map cutout for "${bundle.meta.name}" on ${bundle.meta.nativeTerrain}, warm top-left key light, slate-violet shadows, no ground grass skirt.`,
+        desc: `3/4 isometric fortress/town map icon cutout for ${factionTag} on ${bundle.meta.nativeTerrain}. Architecture and emblems unmistakably reflect "${theme}". Palette ${bundle.meta.accentHex} / ${bundle.meta.secondaryHex}, warm top-left key light, slate shadows, no ground grass skirt.`,
       };
     case 'combatArena':
       return {
@@ -751,7 +808,7 @@ function targetSpecForArt(
         width: 1536,
         height: 864,
         aspectRatio: '16:9',
-        desc: `Atmospheric battlefield arena horizon & ground for "${bundle.meta.name}" (${bundle.meta.nativeTerrain} terrain, distant fortress spires, moody dark-fantasy sky).`,
+        desc: `Atmospheric battlefield arena horizon & ground for ${factionTag} on ${bundle.meta.nativeTerrain} terrain. Distant town landmarks and props reflect "${theme}", painted fantasy sky, palette ${bundle.meta.accentHex} / ${bundle.meta.secondaryHex}.`,
       };
     case 'creatureSprite': {
       const c = bundle.creatures.find((x) => x.id === target.id);
@@ -760,7 +817,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Full-body dark-fantasy creature battle sprite facing RIGHT: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''}`,
+        desc: `Full-body painted fantasy creature battle sprite facing RIGHT for ${factionTag}: "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}, abilities: ${c?.abilities.join(', ') || 'none'}). ${c?.description ?? ''} Gear, colors (${bundle.meta.accentHex}/${bundle.meta.secondaryHex}), and attire match "${theme}".`,
       };
     }
     case 'creaturePortrait': {
@@ -770,7 +827,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Ornate framed dark-fantasy creature bust portrait of "${c?.name ?? target.label}" (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}), painted chiaroscuro lighting, matching ${bundle.meta.accentHex} metallic frame.`,
+        desc: `Ornate framed ${mood} creature bust portrait of "${c?.name ?? target.label}" from ${factionTag} (Tier ${c?.tier ?? 1}${c?.upgraded ? ' Upgraded' : ''}). ${c?.description ?? ''} Styled with "${theme}" motifs inside a matching ${bundle.meta.accentHex} metallic frame.`,
       };
     }
     case 'heroPortrait': {
@@ -780,7 +837,7 @@ function targetSpecForArt(
         width: 256,
         height: 256,
         aspectRatio: '1:1',
-        desc: `Grim, painterly dark-fantasy hero bust portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}). Serious stoic expression, weathered armor/robes, dramatic rim lighting. Palette: ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
+        desc: `Painterly ${mood} hero bust portrait of "${h?.name ?? target.label}" — ${h?.title ?? ''} (${h?.heroClassLabel ?? h?.heroClass ?? 'champion'}) from ${factionTag}. ${h?.biography ?? ''} Specialty: ${h?.specialty.label ?? 'command'}. Outfit, emblems, and lighting evoke "${theme}" in palette ${h?.portraitPalette.join(', ') ?? bundle.meta.accentHex}.`,
       };
     }
     case 'spellIcon': {
@@ -790,7 +847,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Square painted arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic). ${s?.description ?? ''}`,
+        desc: `Square painted arcane spellbook emblem icon for "${s?.name ?? target.label}" (${s?.school ?? 'water'} magic) of ${factionTag}. ${s?.description ?? ''} Iconography visually blends ${theme} motifs with ${bundle.meta.accentHex} energy.`,
       };
     }
     case 'buildingIcon': {
@@ -800,7 +857,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Painted architectural building icon for "${b?.name ?? target.label}" in "${bundle.meta.name}".`,
+        desc: `Painted architectural building icon for "${b?.name ?? target.label}" in ${factionTag} (${b?.description ?? ''}). ${bundle.meta.nativeTerrain} architecture, banners, and colors (${bundle.meta.accentHex}/${bundle.meta.secondaryHex}) reflect "${theme}".`,
       };
     }
     case 'artifactIcon': {
@@ -810,7 +867,7 @@ function targetSpecForArt(
         width: 128,
         height: 128,
         aspectRatio: '1:1',
-        desc: `Glowing painted ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}).`,
+        desc: `Glowing painted ${a?.rarity ?? 'major'} relic icon for "${a?.name ?? target.label}" (${a?.slotType ?? 'misc'}) of ${factionTag}. ${a?.description ?? ''} Craftsmanship and emblem reflect "${theme}" in ${bundle.meta.accentHex}/${bundle.meta.secondaryHex}.`,
       };
     }
   }
@@ -917,8 +974,11 @@ export function buildFactionCohesionBrief(
   bundle: CustomFactionBundle,
   customArtDirection?: string,
 ): string {
-  const dir = (customArtDirection ?? bundle.designNotes ?? '').trim();
-  const base = `Faction visual identity: "${bundle.meta.name}" (${bundle.meta.subtitle}), ${bundle.meta.alignment} alignment, homeland ${bundle.meta.nativeTerrain}, primary color ${bundle.meta.accentHex}, secondary color ${bundle.meta.secondaryHex}. Theme: ${(bundle.meta.description ?? '').slice(0, 180)}`;
+  const rawDir = (customArtDirection ?? bundle.designNotes ?? '').trim();
+  const dir = isLegacySynthesizerNotes(rawDir) ? '' : rawDir;
+  const theme = extractVisualThemeSnippet(bundle);
+  const desc = (bundle.meta.description ?? '').trim();
+  const base = `Faction visual identity: "${bundle.meta.name}" (${bundle.meta.subtitle}), ${bundle.meta.alignment} alignment, homeland ${bundle.meta.nativeTerrain}, primary color ${bundle.meta.accentHex}, secondary color ${bundle.meta.secondaryHex}. Core theme: ${theme}.${desc ? ` Lore: ${desc.slice(0, 180)}` : ''}`;
   return dir ? `${base} Art direction: ${dir}` : base;
 }
 
@@ -981,6 +1041,12 @@ function getEntriesForSheetKind(
   anchorCategory: 'portrait' | 'creature' | 'town' | 'arena' | 'icon';
   entries: Array<{ target: BuilderArtTarget; label: string }>;
 } {
+  const shortTheme = extractVisualThemeSnippet(bundle);
+  const mood =
+    bundle.meta.alignment === 'Evil'
+      ? 'brooding dark-fantasy bust portrait, no smiling'
+      : 'determined heroic painterly fantasy bust portrait';
+
   if (kind === 'heroes') {
     return {
       cols: 2,
@@ -990,7 +1056,7 @@ function getEntriesForSheetKind(
       anchorCategory: 'portrait',
       entries: bundle.heroes.slice(0, 4).map((h) => ({
         target: { kind: 'heroPortrait', id: h.id, label: h.name },
-        label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, serious grim dark-fantasy bust portrait, no smiling)`,
+        label: `${h.name} (${h.title}, ${h.heroClassLabel ?? h.heroClass}, specialty: ${h.specialty.label}, ${mood}; ${bundle.meta.name} theme: ${shortTheme})`,
       })),
     };
   }
@@ -1006,7 +1072,7 @@ function getEntriesForSheetKind(
         .slice(0, 8)
         .map((c) => ({
           target: { kind: 'creatureSprite', id: c.id, label: c.name },
-          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'})`,
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'melee'}, ${bundle.meta.name} theme: ${shortTheme})`,
         })),
     };
   }
@@ -1022,8 +1088,44 @@ function getEntriesForSheetKind(
         .slice(0, 6)
         .map((c) => ({
           target: { kind: 'creatureSprite', id: c.id, label: c.name },
-          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'})`,
+          label: `T${c.tier}${c.upgraded ? '+' : ''} ${c.name} (full-body creature facing RIGHT, ${c.abilities.join('/') || 'elite'}, ${bundle.meta.name} theme: ${shortTheme})`,
         })),
+    };
+  }
+  if (kind === 'buildings_t1_t4') {
+    const entries = bundle.buildings
+      .filter((b) => b.category === 'dwelling' && (b.dwellingTier ?? 1) >= 1 && (b.dwellingTier ?? 1) <= 4)
+      .slice(0, 8)
+      .map((b) => ({
+        target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
+        label: `Building icon: ${b.name} (${b.description}; ${bundle.meta.name} ${bundle.meta.nativeTerrain} architecture reflecting ${shortTheme})`,
+      }));
+    return {
+      cols: 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'town',
+      entries,
+    };
+  }
+  if (kind === 'buildings_t5_special') {
+    const entries = [
+      ...bundle.buildings.filter((b) => b.category === 'dwelling' && (b.dwellingTier ?? 1) >= 5),
+      ...bundle.buildings.filter((b) => b.category === 'special'),
+    ]
+      .slice(0, 10)
+      .map((b) => ({
+        target: { kind: 'buildingIcon' as const, id: b.id, label: b.name },
+        label: `Building icon: ${b.name} (${b.description}; ${bundle.meta.name} ${bundle.meta.nativeTerrain} architecture reflecting ${shortTheme})`,
+      }));
+    return {
+      cols: entries.length > 8 ? 5 : 4,
+      rows: 2,
+      aspectRatio: '16:9',
+      preserveAlpha: false,
+      anchorCategory: 'town',
+      entries,
     };
   }
   return {
@@ -1033,16 +1135,59 @@ function getEntriesForSheetKind(
     preserveAlpha: true,
     anchorCategory: 'icon',
     entries: [
-      { target: { kind: 'crest' }, label: `Heraldic shield crest for ${bundle.meta.name}` },
-      { target: { kind: 'townMapIcon' }, label: `3/4 isometric fortress icon for ${bundle.meta.name}` },
+      {
+        target: { kind: 'crest' },
+        label: `Heraldic shield crest for ${bundle.meta.name} featuring ${shortTheme} motifs (colors ${bundle.meta.accentHex}/${bundle.meta.secondaryHex})`,
+      },
+      {
+        target: { kind: 'townMapIcon' },
+        label: `3/4 isometric town map icon for ${bundle.meta.name} on ${bundle.meta.nativeTerrain} reflecting ${shortTheme} architecture & banners`,
+      },
       ...(bundle.spells[0]
-        ? [{ target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name }, label: `Spell emblem: ${bundle.spells[0].name}` }]
+        ? [{
+            target: { kind: 'spellIcon' as const, id: bundle.spells[0].id, label: bundle.spells[0].name },
+            label: `Spell emblem: ${bundle.spells[0].name} (${bundle.spells[0].description}; ${bundle.meta.name} theme: ${shortTheme})`,
+          }]
         : []),
       ...(bundle.artifacts[0]
-        ? [{ target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name }, label: `Relic icon: ${bundle.artifacts[0].name}` }]
+        ? [{
+            target: { kind: 'artifactIcon' as const, id: bundle.artifacts[0].id, label: bundle.artifacts[0].name },
+            label: `Relic icon: ${bundle.artifacts[0].name} (${bundle.artifacts[0].description}; ${bundle.meta.name} theme: ${shortTheme})`,
+          }]
         : []),
     ],
   };
+}
+
+function sheetTitleForKind(kind: ArtSheetKind): string {
+  switch (kind) {
+    case 'heroes':
+      return 'Hero Portraits Sheet';
+    case 'icons':
+      return 'Icons Sheet (Crest, Map Icon, Spell #1, Relic #1)';
+    case 'creatures_t1_t4':
+      return 'Creatures T1–T4 Sprite Sheet';
+    case 'creatures_t5_t7':
+      return 'Creatures T5–T7 Sprite Sheet';
+    case 'buildings_t1_t4':
+      return 'Town Dwellings T1–T4 Sheet';
+    case 'buildings_t5_special':
+      return 'Town Dwellings T5–T7 & Specials Sheet';
+  }
+}
+
+export function splitMultiSheetPrompt(customPrompt: string, kinds: ArtSheetKind[]): string[] {
+  if (kinds.length <= 1) return [customPrompt];
+  const headerRe = /^===\s*Sheet\s+\d+[^\n]*===\s*$/gim;
+  const matches = [...customPrompt.matchAll(headerRe)];
+  if (matches.length !== kinds.length) {
+    return kinds.map(() => customPrompt);
+  }
+  return matches.map((m, idx) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = idx + 1 < matches.length ? (matches[idx + 1].index ?? customPrompt.length) : customPrompt.length;
+    return customPrompt.slice(start, end).trim() || customPrompt;
+  });
 }
 
 export function getArtSheetPreviewSpec(
@@ -1051,8 +1196,12 @@ export function getArtSheetPreviewSpec(
 ): ArtSheetPreviewSpec {
   const affectedItems: Array<{ target: BuilderArtTarget; label: string; kind: ArtSheetKind }> = [];
   const promptLines: string[] = [];
-  for (const k of kinds) {
+  for (let sIdx = 0; sIdx < kinds.length; sIdx++) {
+    const k = kinds[sIdx];
     const { cols, entries } = getEntriesForSheetKind(bundle, k);
+    if (kinds.length > 1) {
+      promptLines.push(`=== Sheet ${sIdx + 1}: ${sheetTitleForKind(k)} ===`);
+    }
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
       const displayLabel = 'label' in e.target
@@ -1067,14 +1216,10 @@ export function getArtSheetPreviewSpec(
   const apiCalls = kinds.length;
   const title =
     kinds.length === 1
-      ? kinds[0] === 'heroes'
-        ? 'Hero Portraits Sheet'
-        : kinds[0] === 'icons'
-          ? 'Icons Sheet (Crest, Map Icon, Spell #1, Relic #1)'
-          : kinds[0] === 'creatures_t1_t4'
-            ? 'Creatures T1–T4 Sprite Sheet'
-            : 'Creatures T5–T7 Sprite Sheet'
-      : 'All 14 Creature Sprites (2 Sheets)';
+      ? sheetTitleForKind(kinds[0])
+      : kinds.includes('buildings_t1_t4') && kinds.includes('buildings_t5_special')
+        ? 'All Town Buildings (2 Sheets)'
+        : 'All 14 Creature Sprites (2 Sheets)';
 
   return {
     title,
@@ -1737,7 +1882,11 @@ export async function generateFactionArtSheet(
     if (!ctx) continue;
     ctx.drawImage(sheetImg, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
 
-    const outSize = entries[i].target.kind === 'spellIcon' || entries[i].target.kind === 'artifactIcon' ? 128 : 256;
+    const kindName = entries[i].target.kind;
+    const outSize =
+      kindName === 'spellIcon' || kindName === 'artifactIcon' || kindName === 'buildingIcon'
+        ? 128
+        : 256;
     const dataUrl = chromaKeyAndFitCanvas(cellCanvas, outSize, outSize, preserveAlpha);
     next = applyArtAssetToBundle(next, entries[i].target, {
       format: 'image_data_url',

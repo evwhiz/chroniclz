@@ -22,6 +22,7 @@ import {
   normalizeAiPatch,
   runFactionAdvisorTurn,
   runFullFactionForge,
+  splitMultiSheetPrompt,
   synthesizeFactionFromPrompt,
   validateAndNormalizeFactionBundle,
 } from '../factionBuilder';
@@ -472,5 +473,84 @@ describe('Iteration 14 — Faction Forge Usability & Prompt Synthesis', () => {
     expect(allCreaturesSheet.apiCalls).toBe(2);
     expect(allCreaturesSheet.affectedItems).toHaveLength(14);
     expect(allCreaturesSheet.scopeLabel).toBe('Updates 14 Assets · 2 API Calls');
+  });
+
+  it('synthesizes clean in-world faction lore and rich art direction without echoing raw prompts', () => {
+    const duplicatedPrompt = `The Sportagen faction. ${SPORTAGEN_PROMPT}`;
+    const bundle = synthesizeFactionFromPrompt(duplicatedPrompt);
+
+    expect(bundle.meta.name).toBe('Sportagen');
+    expect(bundle.meta.description).not.toMatch(/monsters?\s+include/i);
+    expect(bundle.meta.description).not.toMatch(/the\s+sportagen\s+faction.*sportagen\s+faction/i);
+    expect(bundle.meta.description).not.toMatch(/monsters\s+inc\.{0,3}$/i);
+    expect((bundle.meta.description ?? '').length).toBeLessThanOrEqual(240);
+    expect(bundle.meta.description).toMatch(/athletic family|sporting/i);
+    expect(bundle.meta.description).toMatch(/\.$/);
+
+    expect(bundle.designNotes).not.toMatch(/^Synthesized locally directly from your prompt/i);
+    expect(bundle.designNotes).toContain('Sportagen');
+    expect(bundle.designNotes).toMatch(/athletic|jerseys|pennants|trophies/i);
+    expect(bundle.designNotes).toContain(bundle.meta.accentHex);
+
+    expect(bundle.heroes[0].biography).toMatch(/athletic|sport|tournament/i);
+  });
+
+  it('carries forward faction theme into every single-asset and sheet art prompt with alignment-aware hero mood', () => {
+    const bundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const themePattern = /athletic|sport/i;
+
+    const singleTargets = [
+      { kind: 'crest' as const },
+      { kind: 'townMapIcon' as const },
+      { kind: 'townPanorama' as const },
+      { kind: 'combatArena' as const },
+      { kind: 'creatureSprite' as const, id: bundle.creatures[0].id, label: bundle.creatures[0].name },
+      { kind: 'heroPortrait' as const, id: bundle.heroes[0].id, label: bundle.heroes[0].name },
+      { kind: 'buildingIcon' as const, id: bundle.buildings[0].id, label: bundle.buildings[0].name },
+    ];
+    for (const target of singleTargets) {
+      const preview = getDefaultArtPrompt(bundle, target);
+      expect(preview.defaultPrompt).toMatch(themePattern);
+    }
+
+    const heroPrompt = getDefaultArtPrompt(bundle, {
+      kind: 'heroPortrait',
+      id: bundle.heroes[0].id,
+      label: bundle.heroes[0].name,
+    });
+    expect(heroPrompt.defaultPrompt).not.toMatch(/no smiling/i);
+
+    const iconsSheet = getArtSheetPreviewSpec(bundle, ['icons']);
+    expect(iconsSheet.defaultPrompt).toMatch(themePattern);
+
+    const heroesSheet = getArtSheetPreviewSpec(bundle, ['heroes']);
+    expect(heroesSheet.defaultPrompt).toMatch(themePattern);
+    expect(heroesSheet.defaultPrompt).not.toMatch(/no smiling/i);
+  });
+
+  it('builds batched Town Buildings AI sheets covering all buildings in 2 calls and splits multi-sheet prompts cleanly', () => {
+    const bundle = synthesizeFactionFromPrompt(SPORTAGEN_PROMPT);
+    const spec = getArtSheetPreviewSpec(bundle, ['buildings_t1_t4', 'buildings_t5_special']);
+
+    expect(spec.apiCalls).toBe(2);
+    expect(spec.affectedItems).toHaveLength(bundle.buildings.length);
+    expect(spec.scopeLabel).toBe(`Updates ${bundle.buildings.length} Assets · 2 API Calls`);
+    expect(spec.title).toBe('All Town Buildings (2 Sheets)');
+    expect(spec.defaultPrompt).toContain(bundle.buildings[0].name);
+    expect(spec.defaultPrompt).toMatch(/athletic|sport/i);
+
+    const parts = splitMultiSheetPrompt(spec.defaultPrompt, ['buildings_t1_t4', 'buildings_t5_special']);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toContain(bundle.buildings[0].name);
+    expect(parts[1]).toContain(bundle.buildings[bundle.buildings.length - 1].name);
+    expect(parts[0]).not.toContain('=== Sheet 1');
+    expect(parts[1]).not.toContain('=== Sheet 2');
+
+    // Custom single override without headers falls back safely to both sheets
+    const fallbackParts = splitMultiSheetPrompt('Unified green woodland stadium buildings', ['buildings_t1_t4', 'buildings_t5_special']);
+    expect(fallbackParts).toEqual([
+      'Unified green woodland stadium buildings',
+      'Unified green woodland stadium buildings',
+    ]);
   });
 });

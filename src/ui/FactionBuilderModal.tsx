@@ -84,6 +84,7 @@ import {
   sanitizeSvgMarkup,
   saveAiTokenConfig,
   slugifyFactionId,
+  splitMultiSheetPrompt,
   testAiConnection,
   upgradeAssetWithGeminiImage,
   validateAndNormalizeFactionBundle,
@@ -348,6 +349,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
   const [artEditorError, setArtEditorError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const stageBodyRef = useRef<HTMLDivElement>(null);
 
   const balance = useMemo(() => analyzeFactionBalance(bundle), [bundle]);
   const bundleJson = useMemo(() => exportCustomFactionJson(bundle), [bundle]);
@@ -487,10 +489,22 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     }
   };
 
+  const handleCloseWizard = () => {
+    setCreateWizardOpen(false);
+    stageBodyRef.current?.scrollTo({ top: 0 });
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
+  };
+
   const handleWizardForge = async () => {
     const parts: string[] = [];
-    if (wizardName.trim()) parts.push(`The ${wizardName.trim()} faction.`);
-    if (wizardDesc.trim()) parts.push(wizardDesc.trim());
+    const trimmedName = wizardName.trim();
+    const trimmedDesc = wizardDesc.trim();
+    const escapedName = trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const descHasName =
+      Boolean(trimmedName) &&
+      new RegExp(`\\b${escapedName}\\b`, 'i').test(trimmedDesc);
+    if (trimmedName && !descHasName) parts.push(`The ${trimmedName} faction.`);
+    if (trimmedDesc) parts.push(trimmedDesc);
     if (wizardAlignment !== 'auto') parts.push(`This is a ${wizardAlignment.toLowerCase()} faction.`);
     if (wizardTerrain !== 'auto') parts.push(`Normally dwelling in ${wizardTerrain === 'grass' ? 'The woodlands' : wizardTerrain}.`);
     const combined = parts.join(' ').trim();
@@ -522,12 +536,20 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     pushToast(`Created blank faction "${normalized.meta.name}".`);
   };
 
+  const getInitialArtDirection = () => {
+    const raw = (bundle.designNotes ?? '').trim();
+    if (!raw || /^Synthesized locally directly from your prompt/i.test(raw)) {
+      return buildFactionCohesionBrief(bundle, '');
+    }
+    return raw;
+  };
+
   const handleOpenSingleArt = (target: BuilderArtTarget) => {
     const asset = getAssetForTarget(bundle, target);
     const preview = getDefaultArtPrompt(bundle, target);
     setArtStudio({ mode: 'single', target });
     setArtPromptDraft(asset?.artPrompt?.trim() || preview.defaultPrompt);
-    setArtDirectionDraft(bundle.designNotes ?? '');
+    setArtDirectionDraft(getInitialArtDirection());
     setArtAdvancedSvgOpen(false);
     setArtStudioFeedback(null);
     setArtEditorSvg(asset?.svg ?? '');
@@ -538,7 +560,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     const spec = getArtSheetPreviewSpec(bundle, kinds);
     setArtStudio({ mode: 'sheet', kinds });
     setArtPromptDraft(spec.defaultPrompt);
-    setArtDirectionDraft(bundle.designNotes ?? '');
+    setArtDirectionDraft(getInitialArtDirection());
     setArtAdvancedSvgOpen(false);
     setArtStudioFeedback(null);
     setArtEditorSvg('');
@@ -576,12 +598,14 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
         pushToast(`Updated ${label} to HD art!`);
       } else {
         const calls = artStudio.kinds.length;
+        const perSheetPrompts = splitMultiSheetPrompt(artPromptDraft, artStudio.kinds);
         let next = baseBundle;
         let totalUpdated = 0;
         let lastModel = tokenConfig.imageModel;
-        for (const k of artStudio.kinds) {
+        for (let idx = 0; idx < artStudio.kinds.length; idx++) {
+          const k = artStudio.kinds[idx];
           const res = await generateFactionArtSheet(tokenConfig, next, k, {
-            customPrompt: artPromptDraft,
+            customPrompt: perSheetPrompts[idx],
             artDirection: trimmedDir,
           });
           next = res.bundle;
@@ -758,6 +782,10 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
     for (const a of bundle.artifacts) {
       const ai = bundle.assets.artifactIcons[a.id];
       rows.push({ label: `Relic: ${a.name}`, format: ai?.format ?? 'template', size: assetByteSize(ai), target: { kind: 'artifactIcon', id: a.id, label: a.name } });
+    }
+    for (const b of bundle.buildings) {
+      const bi = bundle.assets.buildingIcons[b.id];
+      rows.push({ label: `Building: ${b.name}`, format: bi?.format ?? 'template', size: assetByteSize(bi), target: { kind: 'buildingIcon', id: b.id, label: b.name } });
     }
     return rows;
   }, [bundle]);
@@ -1229,7 +1257,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
             ))}
           </nav>
 
-          <div className="fb-stage-body">
+          <div ref={stageBodyRef} className="fb-stage-body">
             {lastUpdateBanner && (
               <div className="fb-update-banner" role="status">
                 <Check size={15} />
@@ -2234,7 +2262,42 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
 
             {/* TOWN & BUILDINGS TAB */}
             {activeTab === 'town' && (
-              <div className="fb-overview-grid">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="fb-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h3 className="fb-card-title" style={{ margin: 0 }}>Town Buildings Art Studio</h3>
+                    <div className="fb-muted" style={{ fontSize: '0.75rem', marginTop: 2 }}>
+                      Generate cohesive architectural icons for all dwellings and special buildings together — or customize individual buildings below.
+                    </div>
+                  </div>
+                  <div className="fb-inline-actions">
+                    <button
+                      type="button"
+                      className="hud-icon-btn fb-accent-btn"
+                      disabled={busy}
+                      onClick={() => handleOpenSheetArt(['buildings_t1_t4', 'buildings_t5_special'])}
+                    >
+                      <Sparkles size={13} /> AI Sheet: All Town Buildings (2 calls)
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-icon-btn"
+                      disabled={busy}
+                      onClick={() => handleOpenSheetArt(['buildings_t1_t4'])}
+                    >
+                      <Sparkles size={13} /> Dwellings T1–T4 (1 call)
+                    </button>
+                    <button
+                      type="button"
+                      className="hud-icon-btn"
+                      disabled={busy}
+                      onClick={() => handleOpenSheetArt(['buildings_t5_special'])}
+                    >
+                      <Sparkles size={13} /> T5–T7 &amp; Specials (1 call)
+                    </button>
+                  </div>
+                </div>
+                <div className="fb-overview-grid">
                 <div className="fb-card">
                   <h3 className="fb-card-title">Dwellings (Tiers 1–7)</h3>
                   {bundle.buildings.filter((b) => b.category === 'dwelling').map((b) => {
@@ -2374,6 +2437,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
                     );
                   })}
                 </div>
+              </div>
               </div>
             )}
 
@@ -2593,7 +2657,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
       {createWizardOpen && (
         <div
           className="fb-wizard-backdrop"
-          onClick={() => setCreateWizardOpen(false)}
+          onClick={handleCloseWizard}
           role="dialog"
           aria-modal="true"
           aria-labelledby="fb-wizard-title"
@@ -2606,7 +2670,7 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
               <button
                 type="button"
                 className="hud-icon-btn"
-                onClick={() => setCreateWizardOpen(false)}
+                onClick={handleCloseWizard}
                 aria-label="Close Create Faction wizard"
               >
                 <X size={15} />
@@ -2707,9 +2771,9 @@ export const FactionBuilderModal: React.FC<FactionBuilderModalProps> = ({
               <button
                 type="button"
                 className="homm-btn"
-                onClick={() => setCreateWizardOpen(false)}
+                onClick={handleCloseWizard}
               >
-                <span>Keep Editing Current</span>
+                <span>Continue Editing Current</span>
               </button>
             </div>
 

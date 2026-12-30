@@ -71,6 +71,8 @@ Return ONLY valid JSON matching the requested schema:
 CRITICAL Rules:
 - ALWAYS include a non-empty "patch" object whenever the user asks to create, rename, draft, or edit any faction element. NEVER claim in "reply" that you created or updated something unless those exact updates are inside "patch".
 - Preserve every monster, hero, spell, artifact, alignment, and terrain name explicitly requested by the user!
+- Write meta.description as a concise 1–2 sentence in-world faction lore blurb (never paste the user's raw prompt or repeat the faction name).
+- Write designNotes as a 1–2 sentence Shared Faction Art Direction describing the faction's visual motifs, costumes, architecture, and palette from the user's concept.
 - Keep stats balanced against the core curve unless the player asks otherwise.
 - When creating/updating creatures, always keep pairs (base upgraded:false + upgraded upgraded:true) using INTEGER tier 1..7 and keep shooter abilities synced with shots >= 8.
 - Never output <script>, <foreignObject>, external URLs, or event handlers inside SVG strings.
@@ -114,8 +116,8 @@ export function buildFullForgePhase1Prompt(
     `USER CONCEPT:\n"${conceptPrompt}"`,
     `STARTING BASELINE (preserve all user-named entities, refine flavor, lore, stats, and names cohesively):\n${summarizeBundleForAi(baseline)}`,
     `Return patch with:`,
-    `1. meta (name, subtitle, alignment, nativeTerrain, accentHex, secondaryHex, grailBuildingName, grailBonusKind, resourceSiloResource, description — short punchy faction name, cohesive colors, clear lore).`,
-    `2. townNames (6 thematic town names) and designNotes (1-2 sentence shared visual art direction for cohesive creatures/heroes/town art).`,
+    `1. meta (name, subtitle, alignment, nativeTerrain, accentHex, secondaryHex, grailBuildingName, grailBonusKind, resourceSiloResource, description — short punchy faction name, cohesive colors, concise 1–2 sentence in-world lore blurb, NEVER paste the raw prompt or repeat the faction name).`,
+    `2. townNames (6 thematic town names) and designNotes (1–2 sentence Shared Faction Art Direction describing visual motifs, costumes, architecture, and palette from the user's concept).`,
     `3. creatures (EXACTLY 14 entries: tiers 1..7, each with upgraded:false AND upgraded:true, integer tier 1..7, crisp unique names <= 32 chars, NEVER use "<Faction> Tier N").`,
     `4. buildings (dwelling_1..dwelling_7 and dwelling_1_upg..dwelling_7_upg matching the creature names).`,
   ].join('\n\n');

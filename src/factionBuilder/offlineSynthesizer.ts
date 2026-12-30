@@ -520,6 +520,56 @@ function deriveFallbackTopicName(prompt: string): string {
   return titleCase(words.slice(0, 2).join(' ')).slice(0, 32);
 }
 
+function capAtBoundary(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastPeriod = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('; '));
+  if (lastPeriod >= Math.floor(maxLen * 0.55)) {
+    return slice.slice(0, lastPeriod).trim();
+  }
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return cut.replace(/[,;:\s—–-]+$/, '').trim();
+}
+
+function extractThemePitch(rawPrompt: string, factionName: string): string {
+  const sentences = rawPrompt
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const escapedName = factionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const kept: string[] = [];
+  for (const s of sentences) {
+    // Drop pure faction-name header sentences like "The Sportagen faction."
+    if (new RegExp(`^(?:the\\s+)?${escapedName}\\s+faction\\.?$`, 'i').test(s)) continue;
+    if (/^faction\s*(?:name)?\s*[:=-]/i.test(s)) continue;
+    // Drop structural entity list & directive sentences
+    if (/^(?:monsters?|creatures?|units?|troops?|roster|army)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+    if (/^(?:final\s+tier|tier\s*[1-7])\s*(?:monster|creature|unit)?/i.test(s)) continue;
+    if (/^(?:(?:one|two|three|four|five|six|seven|eight|\d+)\s+)?heroes?\b/i.test(s)) continue;
+    if (/^(?:spells?|another\s+spell|also\s+(?:a\s+)?spell)\b/i.test(s)) continue;
+    if (/^(?:artifacts?|relics?|items?)\s*(?:include|are|featuring|:|-)/i.test(s)) continue;
+    if (/^this\s+is\s+a\s+(?:good|evil)\s+faction\b/i.test(s)) continue;
+    if (/^normally\s+dwelling\s+in\b/i.test(s)) continue;
+    // Drop bare proper-name pairs that immediately followed "Two heroes." (e.g. "Johnsavius and JoAnus.")
+    if (/^[A-Za-z][A-Za-z0-9'-]+(?:\s*(?:,|and)\s*[A-Za-z][A-Za-z0-9'-]+)*\.?$/i.test(s) && s.split(/\s+/).length <= 5) continue;
+
+    // Clean filler intros & stray trailing labels
+    let cleaned = s
+      .replace(/^(?:the\s+)?[A-Za-z][A-Za-z0-9\s'-]{1,28}\s+faction\.\s*/i, '')
+      .replace(/^(?:this\s+faction\s+(?:represents|is(?:\s+about)?)|a\s+faction\s+(?:of|about))\s+/i, '')
+      .replace(/\s*\byou\s+name(?:\s+it)?\.?$/i, '')
+      .replace(/[.!?]+$/, '')
+      .trim();
+
+    if (cleaned.length >= 6) kept.push(cleaned);
+  }
+
+  return capAtBoundary(kept.join(' — '), 165);
+}
+
 interface ParsedSpellSpec {
   name: string;
   desc: string;
@@ -995,6 +1045,9 @@ function buildBundleFromParsedPrompt(parsed: ParsedFactionPrompt): CustomFaction
     };
   });
 
+  const themePitch = extractThemePitch(parsed.rawPrompt, factionName);
+  const terrainLabel = parsed.terrain === 'grass' ? 'woodland' : parsed.terrain;
+
   // Heroes: honor exact list if user named them; otherwise synthesize 4 themed heroes
   const heroDefs: Array<{ name: string; title: string; cls: HeroClassId; label: string; bio: string }> =
     parsed.extractedHeroes.length > 0
@@ -1003,12 +1056,16 @@ function buildBundleFromParsedPrompt(parsed: ParsedFactionPrompt): CustomFaction
           title: i % 2 === 0 ? `Captain of ${factionName}` : `Strategist of ${factionName}`,
           cls: parsed.alignment === 'Evil' ? (i % 2 === 0 ? 'death_knight' : 'necromancer') : (i % 2 === 0 ? 'knight' : 'druid'),
           label: parsed.isAthletic ? (i % 2 === 0 ? 'Team Captain' : 'Playcaller') : (i % 2 === 0 ? 'Marshal' : 'Mystic'),
-          bio: `${hName} leads the forces of ${factionName} across the ${parsed.terrain} realms.`,
+          bio: parsed.isAthletic
+            ? `${hName} rallies ${factionName}'s ${terrainLabel} athletic family squads, balancing nonstop tournament runs with ${i % 2 === 0 ? 'fearless sideline leadership' : 'clutch game-day tactics'}.`
+            : themePitch
+              ? `${hName} leads ${factionName} across the ${terrainLabel} frontier, championing ${capAtBoundary(themePitch, 96).replace(/\.$/, '')}.`
+              : `${hName} leads the forces of ${factionName} across the ${terrainLabel} realms.`,
         }))
       : [
           { name: `${shortName} Marshal`, title: `Vanguard of ${factionName}`, cls: parsed.alignment === 'Evil' ? 'death_knight' : 'knight', label: 'Marshal', bio: `Battle-hardened commander sworn to ${factionName}.` },
           { name: `${shortName} Seer`, title: `Spellkeeper of ${factionName}`, cls: parsed.alignment === 'Evil' ? 'necromancer' : 'wizard', label: 'Seer', bio: `Master of ${factionName}'s signature magic.` },
-          { name: `${shortName} Scout`, title: `Pathfinder of ${factionName}`, cls: 'ranger', label: 'Scout', bio: `Swift outrider patrolling the ${parsed.terrain} borders.` },
+          { name: `${shortName} Scout`, title: `Pathfinder of ${factionName}`, cls: 'ranger', label: 'Scout', bio: `Swift outrider patrolling the ${terrainLabel} borders.` },
           { name: `${shortName} Elder`, title: `Keeper of ${factionName}`, cls: 'druid', label: 'Elder', bio: `Guards the ancient banners and traditions of ${factionName}.` },
         ];
 
@@ -1163,16 +1220,35 @@ function buildBundleFromParsedPrompt(parsed: ParsedFactionPrompt): CustomFaction
     ? [`${shortName} Stadium`, `Home Turf`, `Victory Park`, `Championship Field`, `Highland Courts`, `All-Star Arena`]
     : [`${shortName} Citadel`, `High ${shortName}`, `${shortName} Keep`, `New ${shortName}`, `${shortName} Spire`, `Dawnwatch`];
 
-  const desc = parsed.rawPrompt.length > 260
-    ? `${parsed.rawPrompt.slice(0, 257).trim()}...`
-    : parsed.rawPrompt;
+  const heroLead =
+    heroes.length >= 2
+      ? `${heroes[0].name} and ${heroes[1].name}`
+      : heroes[0]?.name ?? `${shortName} champions`;
+  const firstUnit = creatures[0]?.pluralName ?? 'footmen';
+  const lastUnit = creatures[creatures.length - 2]?.name ?? creatures[creatures.length - 1]?.name ?? 'champion';
+  const pitchSentence = themePitch
+    ? `A ${parsed.alignment} ${terrainLabel} faction built around ${capAtBoundary(themePitch, 128).replace(/[.!]+$/, '')}.`
+    : parsed.isAthletic
+      ? `A ${parsed.alignment} ${terrainLabel} faction riffing on the nonstop modern athletic family chasing the next game.`
+      : `A ${parsed.alignment} ${terrainLabel} faction rising across the ${terrainLabel} frontier.`;
+  const descCandidate = `${pitchSentence} Led by ${heroLead}, their roster marches from ${firstUnit} to the ${lastUnit}.`;
+  const desc = descCandidate.length <= 240
+    ? descCandidate
+    : `${capAtBoundary(descCandidate, 236).replace(/[.!]+$/, '')}.`;
+
+  const motifHints = parsed.isAthletic
+    ? 'athletic jerseys, team pennants, championship trophies, whistles, balls/sticks/hoops, and field-side banners blended into painterly woodland fantasy architecture and armor'
+    : themePitch
+      ? `costumes, heraldic banners, weaponry, and ${terrainLabel} architecture directly evoking ${capAtBoundary(themePitch, 110).replace(/[.!]+$/, '')}`
+      : `cohesive ${parsed.alignment.toLowerCase()} heraldry, weathered armor, and ${terrainLabel} architecture`;
+  const designNotes = `${factionName} (${parsed.alignment} ${terrainLabel} realm) visual direction: ${motifHints}. Palette: primary ${parsed.accentHex}, secondary ${parsed.secondaryHex}. Keep all creatures, heroes, icons, and town buildings unmistakably grounded in this theme.`;
 
   return validateAndNormalizeFactionBundle({
     id: factionId,
     conceptPrompt: parsed.rawPrompt,
     visualTemplate: parsed.visualTemplate,
     audioTheme: parsed.audioTheme,
-    designNotes: `Synthesized locally directly from your prompt (${parsed.extractedCreatures.length + Object.keys(parsed.pinnedTierCreatures).length} custom units, ${parsed.extractedHeroes.length || heroes.length} heroes, ${parsed.extractedSpells.length || spells.length} spells).`,
+    designNotes,
     meta: {
       id: factionId,
       name: factionName,
