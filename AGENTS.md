@@ -18,6 +18,7 @@ Persistent project memory lives in [`docs/memory.md`](docs/memory.md): architect
 | [`README.md`](README.md) | Feature overview, codebase map, local dev/subpath preview, Pixel 11 Pro Fold guide, CI/Drive telemetry |
 | [`docs/art-direction.md`](docs/art-direction.md) | Visual identity, immutable style anchors, lighting/cutout rules, runtime cohesion, asset status queue |
 | [`docs/hd-asset-workflow.md`](docs/hd-asset-workflow.md) | 4-tier credit-first HD asset pipeline, staging, QA contact sheets & promotion gate |
+| [`docs/audio-asset-workflow.md`](docs/audio-asset-workflow.md) | 4-tier credit-first Lyria 3 audio pipeline, lazy hybrid fallback (`MusicComposer`/`SfxSynth`) & 3-track gate |
 | [`.agents/skills/`](.agents/skills/chroniclz-verify-release/SKILL.md) | Domain-specific operating guides for engine, renderer/UI, assets, and verification/release |
 
 ## Model Orchestration

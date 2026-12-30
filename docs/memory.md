@@ -71,11 +71,13 @@
 
 ## 7. Open Items / Watchlist
 - `origin/main` is at `3325a89` (PR #13: HD restoration + promoted `hd_v10` assets + Iter 13 terrain cohesion); `dev` fast-forwarded to `3325a89`.
+- **Audio asset pipeline (`docs/audio-asset-workflow.md`) [fact]:** 0 audio files in `public/assets/`; `src/audio/` has 6,147 LOC synth (15 `MusicMood`s, 30 `SfxName`s). Next step: Tier 0 lazy hybrid fallback in `AudioEngine.ts` + Tier 1 `scripts/audio-manifest.json`/`generate-audio.mjs` + Tier 2 3-track `lyria-3-clip-preview` vertical slice (`menu`, `town_castle`, `combat_castle`, `--budget=3`). No Gemini SFX endpoint exists — keep `SfxSynth.ts`; `ffmpeg`/`numpy` not preinstalled.
 - CI also writes a bounded summary to Google Drive (`chroniclz_cicd_run_summary.json`, ≤20 runs, ≤32 KB) via `scripts/update-drive-ci-log.mjs`. Don't expand it.
 - `generate-assets.mjs` / `process-assets.py` are legacy (v1–v5); use the `-v6` scripts + `scripts/asset-sheets.json`.
 - No ESLint/Prettier configured; style = match surrounding code.
 
 ## 8. Session Log (newest first, ≤1 line each, prune past ~15)
+- 2026-12-30: Added `docs/audio-asset-workflow.md`, linked in `AGENTS.md` & `docs/memory.md` — 4-tier credit-first Lyria 3.5/3-clip audio strategy (lazy fallback + 3-track slice, keep `SfxSynth.ts`).
 - 2026-12-29: Added Rampart Ranger hero **Ryland** (HoMM3 spec: Leadership/Diplomacy, Dendroids specialty, 16 Centaur / 6 Dwarf / 3 Wood Elf), HD `256×256` portrait `ryland.png` (41 hero portraits / 587 PNGs), manifest sync & unit test updates.
 - 2026-12-29: Docs & skills sync — updated `README.md`, `AGENTS.md`, `docs/art-direction.md`, `docs/hd-asset-workflow.md`, and all 4 `.agents/skills/chroniclz-*/SKILL.md` files post-PR #13 (`3325a89`); replaced stale "100% procedural" skill guidance.
 - 2026-12-29: PR #13 merged to `main` (`3325a89`, prod run `52617838184` GREEN) — shipped HD restoration, 12 `hd_v10` 512px assets & Iter 13 terrain cohesion.
